@@ -4,10 +4,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/cd-services-azure.yml"
 CI_WORKFLOW="$ROOT/.github/workflows/ci.yml"
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
-for required in 'workflow_dispatch:' 'brazil-isolated' 'chile-shared' 'azure-h5-chile' 'azure-h5-pilot-234' 'PILOT_SELF_REVIEW_SCOPE_REJECTED' 'id-token: write' 'cancel-in-progress: false' 'max-parallel: 1' 'packages: write' 'azure/login@v2' 'container-apps/deploy.sh' 'smoke-service.sh' 'reconcile-recovery.sh' 'g6-azure-h5-' 'publish-g6-ghcr-' 'ops/shared/ensure-ghcr-sha-image.sh'; do
+for required in 'workflow_dispatch:' 'chile-shared' 'azure-h5-chile' 'azure-h5-pilot-234' 'PILOT_SELF_REVIEW_SCOPE_REJECTED' 'id-token: write' 'cancel-in-progress: false' 'max-parallel: 1' 'packages: write' 'azure/login@v2' 'container-apps/deploy.sh' 'smoke-service.sh' 'reconcile-recovery.sh' 'g6-azure-h5-' 'publish-g6-ghcr-' 'ops/shared/ensure-ghcr-sha-image.sh'; do
   grep -Fq "$required" "$WORKFLOW" || fail "falta $required"
 done
-grep -Fq 'default: brazil-isolated' "$WORKFLOW" || fail 'Brazil no se conserva como destino por defecto'
+grep -Fq 'default: chile-shared' "$WORKFLOW" || fail 'Chile debe ser el único destino activo por defecto'
+if grep -Fq 'brazil-isolated' "$WORKFLOW"; then fail 'workflow todavía expone el destino retirado de Brasil'; fi
 grep -Fq 'resolve-deployment-target.sh' "$WORKFLOW" || fail 'falta validación explícita del destino'
 grep -Fq 'g5-labelled' "$WORKFLOW" || fail 'falta perfil etiquetado G5'
 grep -Fq 'G5_LABELLED_ROUTE_SCOPE_REJECTED' "$WORKFLOW" || fail 'perfil G5 no queda limitado a Chile/api-gateway'

@@ -6,13 +6,12 @@ readonly REPOSITORY='ghcr.io/taller-sw-web/g6-productos-ofertas-backend'
 fail() { printf 'Despliegue Azure fallido: %s\n' "$1" >&2; exit 1; }
 
 TARGETS="$(dirname "$0")/deployment-targets.json"
-destination="${H5_DEPLOY_DESTINATION:-brazil-isolated}"
+destination="${H5_DEPLOY_DESTINATION:-chile-shared}"
 environment="${H5_DEPLOY_ENVIRONMENT:-}"
 pilot="${H5_PILOT_SELF_REVIEW:-false}"
 gateway_route_profile="${H5_GATEWAY_ROUTE_PROFILE:-standard}"
 case "$environment:$destination:$pilot" in
-  azure-h5:brazil-isolated:false) target_key=destinations.brazil-isolated ;;
-  azure-h5-pilot-234:brazil-isolated:true) target_key=pilot ;;
+  azure-h5-pilot-234:chile-shared:true) target_key=pilot ;;
   azure-h5-chile:chile-shared:false) target_key=destinations.chile-shared ;;
   *) fail 'combinación de destino y GitHub Environment no autorizada' ;;
 esac
