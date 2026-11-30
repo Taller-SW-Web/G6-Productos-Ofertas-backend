@@ -11,6 +11,7 @@ export const PROFILES = {
 };
 
 const DEFAULT_THRESHOLD = 5;
+const THRESHOLD_PLUS_ONE_SKU_OVERRIDE = 4;
 const DEFAULT_UTC = '2026-11-26T00:00:00.000Z';
 
 function sha256Hex(input) {
@@ -207,7 +208,7 @@ export function generateInventoryFixtureData(options = {}) {
         } else if (skuObj.group === 'EXACT_THRESHOLD') {
           onHand = DEFAULT_THRESHOLD;
         } else if (skuObj.group === 'THRESHOLD_PLUS_ONE') {
-          onHand = DEFAULT_THRESHOLD + 1;
+          onHand = THRESHOLD_PLUS_ONE_SKU_OVERRIDE + 1;
         } else if (skuObj.group === 'PARTIAL_RESERVED') {
           onHand = 20;
           reserved = 7;
@@ -247,7 +248,7 @@ export function generateInventoryFixtureData(options = {}) {
       id: deterministicUuid(seed, 'threshold:sku-1'),
       sku_id: skus[2].sku,
       location_id: null,
-      umbral_efectivo: 4,
+      umbral_efectivo: THRESHOLD_PLUS_ONE_SKU_OVERRIDE,
     },
   ];
 

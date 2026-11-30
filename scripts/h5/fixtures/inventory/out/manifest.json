@@ -13,10 +13,10 @@
     "thresholds": 2
   },
   "aggregate": {
-    "totalOnHand": 4038,
+    "totalOnHand": 4037,
     "totalReserved": 18,
     "totalBlocked": 4,
-    "totalAvailable": 4016
+    "totalAvailable": 4015
   },
   "mandatory_groups": {
     "available_zero_sku": "SYN-232104-SMP-0001",
@@ -51,11 +51,11 @@
   ],
   "artifacts": {
     "sql_file": "inventory-fixture.sql",
-    "sql_sha256": "55c128c09c448ccc55066dbee7a4522f5ec6e9eed5ffb288798743ac38d2a411",
+    "sql_sha256": "9b4b4237ea4c82057ca321ed362a8fe0d9eed0d4dbab704629ec8c8c222b3976",
     "cleanup_sql_file": "inventory-fixture-cleanup.sql",
     "cleanup_sql_sha256": "bb1e92183d6848c07e8189c5e1cacb73b5f078d6a84d65e19b4ab85e52dd97c8",
     "csv_file": "inventory-fixture.csv",
-    "csv_sha256": "00bc0b7835101f125c467021ebc9e62028323af31998141b2ba5ece41b6212e3"
+    "csv_sha256": "33f346af68695407c1d85776301e900ca38f3b2f84966e939216993aa3cb97db"
   },
   "commands": {
     "generate": "node scripts/h5/fixtures/inventory/generate-inventory-fixture.mjs --mode generate --seed 20261126 --profile baseline",
