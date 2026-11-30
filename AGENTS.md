@@ -2,7 +2,7 @@
 
 ## Objetivo académico vigente — Hito 6
 
-La entrega está prevista para el 12/12/2026. La fuente normativa de objetivos y criterios es [Docs: HITO_6.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/HITO_6.md); no dupliques su rúbrica aquí. H5 y sus identificadores permanecen como antecedente técnico/histórico. Los contratos se rigen por su versión y aprobación técnica. Estado APIM fechado: APIM Chile se retiró el 29/11/2026; Frontend usa temporalmente Gateway HTTPS directo y se prevé restaurar APIM poco antes de la presentación. No afirmes que está desplegado sin evidencia runtime actual.
+La entrega está prevista para el 12/12/2026. La fuente normativa de objetivos y criterios es [Docs: HITO_6.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/trabajo/castilla/expediente-hito-6/hitos/HITO_6.md); no dupliques su rúbrica aquí. H5 y sus identificadores permanecen como antecedente técnico/histórico. Los contratos se rigen por su versión y aprobación técnica. Estado APIM fechado: APIM Chile se retiró el 29/11/2026; Frontend usa temporalmente Gateway HTTPS directo y se prevé restaurar APIM poco antes de la presentación. No afirmes que está desplegado sin evidencia runtime actual.
 
 > **LEER COMPLETO ANTES DE EDITAR.** Este documento rige el desarrollo backend en el monorepo NestJS de **Productos y Ofertas (G6)**.
 

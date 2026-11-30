@@ -9,7 +9,7 @@ Repositorio de documentación normativa: [G6-Productos-Ofertas-docs](https://git
 
 ## Objetivo académico vigente — Hito 6
 
-La entrega está prevista para el **12 de diciembre de 2026**. Consulta el expediente normativo, sus ocho criterios y estados en [Docs: HITO_6.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/HITO_6.md). Hito 5 y sus artefactos permanecen como historial técnico; la vigencia contractual procede de versión/aprobación, no del hito. El estado APIM/ Gateway es temporal: APIM Chile fue retirado el 29/11/2026 y se prevé restaurarlo antes de la presentación. La configuración y scripts de esa transición no se ejecutan ni alteran en este cambio documental.
+La entrega está prevista para el **12 de diciembre de 2026**. Consulta el expediente normativo, sus ocho criterios y estados en [Docs: HITO_6.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/trabajo/castilla/expediente-hito-6/hitos/HITO_6.md). Hito 5 y sus artefactos permanecen como historial técnico; la vigencia contractual procede de versión/aprobación, no del hito. El estado APIM/ Gateway es temporal: APIM Chile fue retirado el 29/11/2026 y se prevé restaurarlo antes de la presentación. La configuración y scripts de esa transición no se ejecutan ni alteran en este cambio documental.
 
 ---
 
