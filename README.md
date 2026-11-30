@@ -7,11 +7,9 @@ Monorepo NestJS oficial con TypeScript y npm para el backend de **Productos y Of
 
 Repositorio de documentación normativa: [G6-Productos-Ofertas-docs](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs)
 
-## Objetivo vigente — Hito 5
+## Objetivo académico vigente — Hito 6
 
-> CI/CD incluyendo revision Seguridad — Evidencia de Pruebas de integración — Evidencia de Pruebas de performance — Uso de API Management y Mecanismo asincrónico entre Microservicios
-
-Los cuatro criterios de aceptación —CI/CD con revisión de seguridad, pruebas de integración, pruebas de performance y uso de APIM junto con mensajería entre microservicios— se siguen de forma independiente en [Docs: HITO_5.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/pull/130). El acuerdo y la matriz Marketplace H4 siguen siendo referencias históricas aplicables a la compatibilidad HTTP actual. Oracle describe procedimientos heredados y no es el destino operativo vigente.
+La entrega está prevista para el **12 de diciembre de 2026**. Consulta el expediente normativo, sus ocho criterios y estados en [Docs: HITO_6.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/HITO_6.md). Hito 5 y sus artefactos permanecen como historial técnico; la vigencia contractual procede de versión/aprobación, no del hito. El estado APIM/ Gateway es temporal: APIM Chile fue retirado el 29/11/2026 y se prevé restaurarlo antes de la presentación. La configuración y scripts de esa transición no se ejecutan ni alteran en este cambio documental.
 
 ---
 
