@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY apps ./apps
+COPY libs ./libs
 COPY nest-cli.json tsconfig.json ./
 COPY ops/shared ./ops/shared
 ARG SERVICE_NAME
@@ -20,7 +21,7 @@ COPY package.json package-lock.json ./
 # El runtime ejecuta Node directamente. npm solo instala dependencias durante el build.
 RUN npm ci --omit=dev && npm cache clean --force \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
-COPY --from=build --chown=node:node /app/dist/apps ./dist/apps
+COPY --from=build --chown=node:node /app/dist ./dist
 
 USER node
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \

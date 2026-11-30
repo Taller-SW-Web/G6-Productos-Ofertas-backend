@@ -361,7 +361,7 @@ Inventario (Taco) y arquitectura de integración para el ingreso HTTPS.
 | BULK-IMP-01 | R03/R14 y autenticación HTTP pasaron 19 pruebas. El runner de admisión comprobó persistencia y migración 0010 en PostgreSQL 17 descartable. En la prueba de navegador con el stack aislado, un CSV llegó a `COMPLETED` y recibió confirmación de Catálogo, Pricing e Inventario. |
 | SEC-01 y CI-01 | La revisión y la CI integral se tramitan sobre los HEAD candidatos. El G7 aislado permite verificar rotación y navegación durante las pruebas. La política temporal de refresh por pestaña conserva su revisión externa de seguridad. |
 
-**Exportación completa — BLOQUEADO_ESPECÍFICO.** Catálogo e Inventario deben
+**Estado histórico anterior a la decisión de la sección 9.** Catálogo e Inventario deben
 publicar las operaciones autorizadas para enumerar productos activos con variantes
 y leer saldos físicos por ubicación. G7 debe confirmar la identidad del worker,
 la audiencia y el permiso de cada operación. El módulo devuelve
@@ -373,3 +373,37 @@ La verificación local usa credenciales de prueba, PostgreSQL descartable y
 transporte H5 aislado. El transporte aislado no acredita Azure Service Bus real.
 La configuración de Azure, Supabase productivo y los estados Ready y merge
 quedan fuera de este trabajo.
+
+## Reauditoría Vera del 29/11/2026 · V-01 a V-06
+
+Puntos de partida en Draft: Backend #323 en `d83954d469b010c9d2ce72e00b7e023e44879f3a`
+y Frontend #111 en `ff79d9af24ba35620a795b0ba7cd0eac03edee4e`.
+La autorización del líder en la sección 9 sustituye el bloqueo histórico de
+credenciales para el tramo Bulk → Catálogo/Pricing/Inventario. El contrato privado,
+la rotación y los límites están en [Contrato de exportación interna](CONTRATO_EXPORTACION_INTERNA_G6.md).
+
+| Hallazgo | Evidencia local | Límite |
+|---|---|---|
+| V-01 | Bulk identifica 503 antes de admitir. Gateway conserva el type versionado solo en el POST de exportación y el navegador libera la intención. Las unitarias verifican que 503 genérico y timeout no provoquen otro POST. | Si se pierde el export_id, la API publicada carece de conciliación de exportación por correlación. La intención incierta se conserva. |
+| V-02 | Chromium abre /precios con 40 y 101 productos, carga variantes únicamente bajo demanda y comprueba 25 s sin solicitudes nuevas. Otro escenario verifica edición, programaciones, histórico y las dos rutas de importación con lecturas puntuales y reposo. | Laboratorio con respuestas controladas; las escrituras mantienen sus comprobaciones frescas. |
+| V-03 | PostgreSQL 17 descartable verifica cola de espera con dos conexiones ocupadas, timeout, rollback, liberación de locks y 12 lecturas concurrentes tras recuperar el pool. | El límite máximo sigue siendo dos. No se extrapolan latencias del laboratorio al entorno de operación. |
+| V-04 | El stack con los cuatro servicios y Gateway valida JWT G6 de corta duración. Solicitudes desde Chromium llegan a COMPLETED y descargan CSV/XLSX para 0, 1, 101 y 500 productos. Se verifican precios al corte, variante activa y saldos de dos ubicaciones. Se deniega la ruta por Gateway y se rechaza G7 en la ruta interna. | Ingress y TLS operativos requieren verificación externa. El laboratorio utiliza PostgreSQL descartable y Storage privado aislado. |
+| V-05 | Pricing cubre cada SKU con precio o ausencia explícita. Bulk valida la paginación y detecta duplicados al consolidar. Devuelve marcas reales de observación, conserva versiones de dataset vacías y falla ante deriva detectable o dependencia inválida. | El consolidado es observado. Las fuentes no exponen un snapshot de conjunto. |
+| V-06 | El enlace directo usa presencia real de variantes y nombre del padre cuando Catálogo lo publica. | Validación de tipos y flujos de Pricing. |
+
+Comandos reproducibles desde los worktrees correspondientes:
+
+- Backend `npm test` (en Windows, OpenSSL en PATH), `npm run typecheck`,
+  `npm run build:all`, `npm run lint` y `git diff --check`.
+- Backend `PRICING_TEST_POSTGRES=1 npm run test:e2e -- apps/pricing-svc/test/pricing-pool.postgres.e2e-spec.ts`.
+- Frontend `npm test`, `npm run typecheck`, `npm run lint` y `npm run build` con
+  `VITE_DATA_MODE=api`. Para las pruebas de red, `npx playwright test tests/auth-general.spec.ts --grep 'Pricing .*|rutas secundarias'`.
+- Frontend `npx playwright test -c playwright.real.config.ts bulk-export.real.spec.ts`
+  y `npx playwright test -c playwright.bulk-preadmission.config.ts`.
+  Ambos requieren `G6_BACKEND_ROOT` y `G6_DOCS_ROOT` locales y Docker.
+  Los informes se escriben en `test-results/real-stack-results.json` y
+  `test-results/bulk-preadmission-results.json`.
+
+Revisión técnica de Catálogo (Poma), Inventario (Taco) y Pricing (Vera) pendiente.
+La CI obligatoria se evalúa al autorizar Ready. Los jobs de Draft por sí solos
+no acreditan el gate integral, el transporte Service Bus externo ni el despliegue.

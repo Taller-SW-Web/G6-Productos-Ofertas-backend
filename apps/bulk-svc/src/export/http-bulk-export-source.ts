@@ -1,3 +1,9 @@
+import {
+  bulkExportPath,
+  bulkExportSigner,
+  type BulkExportDomain,
+  type BulkExportPriceTarget,
+} from '#g6-internal-http';
 import type {
   BulkExportSource,
   ExportCatalogRecord,
@@ -6,10 +12,86 @@ import type {
   ExportStockRecord,
 } from './bulk-export-source.js';
 
-type Domain = 'catalog' | 'pricing' | 'inventory';
-type HttpBulkExportConfig = Record<Domain, string> & {
-  getToken(domain: Domain, signal: AbortSignal): Promise<string>;
+type HttpBulkExportConfig = Record<BulkExportDomain, string> & {
+  getToken(domain: BulkExportDomain): string;
 };
+
+const domains = ['catalog', 'pricing', 'inventory'] as const;
+const maxResponseBytes = 8 * 1024 * 1024;
+
+function internalOrigin(raw: string, localTest: boolean): string {
+  const url = new URL(raw);
+  const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+  if (
+    url.username ||
+    url.password ||
+    raw !== url.origin ||
+    (url.protocol !== 'https:' &&
+      !(localTest && loopback && url.protocol === 'http:'))
+  )
+    throw new Error('Invalid G6 internal export origin');
+  return url.origin;
+}
+
+export function configureBulkExportSource(
+  env: NodeJS.ProcessEnv = process.env,
+): HttpBulkExportSource | null {
+  const allowlist = env.G6_INTERNAL_BULK_EXPORT_ALLOWED_ORIGINS;
+  const kid = env.G6_INTERNAL_BULK_EXPORT_KID;
+  const key = env.G6_INTERNAL_BULK_EXPORT_PRIVATE_KEY;
+  const origins = domains.map(
+    (domain) =>
+      env['G6_INTERNAL_BULK_EXPORT_' + domain.toUpperCase() + '_ORIGIN'],
+  );
+  if (!allowlist && !kid && !key && origins.every((origin) => !origin))
+    return null;
+  if (!allowlist || !kid || !key || origins.some((origin) => !origin))
+    throw new Error('Incomplete G6 internal Bulk export configuration');
+  const localTest = env.NODE_ENV === 'test';
+  const allowed = new Set(
+    allowlist
+      .split(',')
+      .map((origin) => internalOrigin(origin.trim(), localTest)),
+  );
+  const endpoints = origins.map((origin) => internalOrigin(origin!, localTest));
+  if (
+    new Set(endpoints).size !== domains.length ||
+    endpoints.some((origin) => !allowed.has(origin))
+  )
+    throw new Error(
+      'G6 internal Bulk export origins must be distinct and allowlisted',
+    );
+  return new HttpBulkExportSource({
+    catalog: endpoints[0]!,
+    pricing: endpoints[1]!,
+    inventory: endpoints[2]!,
+    getToken: bulkExportSigner(kid, key),
+  });
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (
+    !reader ||
+    response.headers.get('content-type')?.split(';')[0] !== 'application/json'
+  )
+    throw new Error('Export source returned a non-JSON response');
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxResponseBytes)
+        throw new Error('Export source exceeded response size limit');
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'));
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
@@ -91,26 +173,33 @@ function observedPage<T>(items: T[], nextCursor: string | null): ExportPage<T> {
 export class HttpBulkExportSource implements BulkExportSource {
   constructor(private readonly config: HttpBulkExportConfig) {}
 
-  private async get(
-    domain: Domain,
+  private async read(
+    domain: BulkExportDomain,
     path: string,
-    params: URLSearchParams,
     signal: AbortSignal,
+    params?: URLSearchParams,
+    payload?: object,
   ): Promise<Record<string, unknown>> {
-    const token = await this.config.getToken(domain, signal);
-    if (!token) throw new Error('Export source token is unavailable');
-    const url = new URL('/api/v1' + path, this.config[domain]);
-    url.search = params.toString();
+    signal.throwIfAborted();
+    const url = new URL(bulkExportPath + path, this.config[domain]);
+    if (params) url.search = params.toString();
     const response = await fetch(url, {
       signal,
       redirect: 'error',
-      headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
+      ...(payload ? { method: 'POST', body: JSON.stringify(payload) } : {}),
+      headers: {
+        authorization: 'Bearer ' + this.config.getToken(domain),
+        accept: 'application/json',
+        ...(payload ? { 'content-type': 'application/json' } : {}),
+      },
     });
-    if (!response.ok)
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(
         'BULK_EXPORT_' + domain.toUpperCase() + '_FAILED_' + response.status,
       );
-    return object(await response.json());
+    }
+    return object(await readJson(response));
   }
 
   async catalog(
@@ -122,11 +211,11 @@ export class HttpBulkExportSource implements BulkExportSource {
     // Variant reads are per product. Keep each provider call within the
     // worker's per-page deadline and avoid a burst of concurrent reads.
     const size = Math.min(limit, 20);
-    const body = await this.get(
+    const body = await this.read(
       'catalog',
       '/productos',
-      new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
       signal,
+      new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
     );
     const { result, total } = readPage(body, body, page, size, previousTotal);
     const records: ExportCatalogRecord[] = [];
@@ -175,15 +264,11 @@ export class HttpBulkExportSource implements BulkExportSource {
     const size = 100;
     let total: number | undefined;
     for (let page = 1; page <= 1000; page++) {
-      const body = await this.get(
+      const body = await this.read(
         'catalog',
         '/productos/' + encodeURIComponent(productId) + '/variantes',
-        new URLSearchParams({
-          pagina: String(page),
-          tamanio: String(size),
-          estado: 'ACTIVA',
-        }),
         signal,
+        new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
       );
       const result = readPage(body, object(body.meta), page, size, total);
       total = result.total;
@@ -205,22 +290,16 @@ export class HttpBulkExportSource implements BulkExportSource {
     limit: number,
     signal: AbortSignal,
     at: string,
-    skus: readonly string[],
+    targets: readonly BulkExportPriceTarget[],
   ): Promise<ExportPage<ExportPriceRecord>> {
     const start = cursor === null ? 0 : Number(cursor);
-    const selected = skus.slice(start, start + Math.min(limit, 100));
+    const selected = targets.slice(start, start + Math.min(limit, 100));
     if (!selected.length) return observedPage([], null);
-    if (selected.some((sku) => sku.includes(',')))
-      throw new Error(
-        'A catalog SKU cannot be represented by the Pricing batch query',
-      );
-    const requested = new Set(selected);
-    const body = await this.get(
-      'pricing',
-      '/precios',
-      new URLSearchParams({ skus: selected.join(','), at }),
-      signal,
-    );
+    const requested = new Set(selected.map((target) => target.sku));
+    const body = await this.read('pricing', '/precios', signal, undefined, {
+      targets: selected,
+      at,
+    });
     const result = items(body.items).map((dto) => {
       const sku = text(dto.sku);
       if (!requested.delete(sku) || dto.channel_id !== null)
@@ -248,8 +327,16 @@ export class HttpBulkExportSource implements BulkExportSource {
         offerEndsAt: offer === null ? null : until,
       };
     });
+    if (
+      !Array.isArray(body.missing) ||
+      body.missing.some(
+        (sku) => typeof sku !== 'string' || !requested.delete(sku),
+      ) ||
+      requested.size
+    )
+      throw new Error('Pricing source did not account for every requested SKU');
     const next = start + selected.length;
-    return observedPage(result, next < skus.length ? String(next) : null);
+    return observedPage(result, next < targets.length ? String(next) : null);
   }
 
   async inventory(
@@ -261,11 +348,11 @@ export class HttpBulkExportSource implements BulkExportSource {
     if (!skus.size) return observedPage([], null);
     const [page, previousTotal] = pagination(cursor);
     const size = Math.min(limit, 100);
-    const body = await this.get(
+    const body = await this.read(
       'inventory',
-      '/inventario/administracion/saldos',
-      new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
+      '/saldos',
       signal,
+      new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
     );
     const { result, total } = readPage(
       body,

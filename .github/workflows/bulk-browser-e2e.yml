@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/bulk-browser-e2e.yml'
       - 'apps/bulk-svc/**'
+      - 'libs/g6-internal-http/**'
       - 'apps/catalog-svc/**'
       - 'apps/api-gateway/**'
   workflow_dispatch:

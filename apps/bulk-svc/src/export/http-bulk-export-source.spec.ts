@@ -1,6 +1,10 @@
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { HttpBulkExportSource } from './http-bulk-export-source.js';
+import { bulkExportPath } from '#g6-internal-http';
+import {
+  configureBulkExportSource,
+  HttpBulkExportSource,
+} from './http-bulk-export-source.js';
 import {
   consolidateExportRows,
   createExportCsv,
@@ -50,15 +54,16 @@ async function fixture(count: number) {
       blocked: 1,
     })),
   );
-  const requests: URL[] = [];
+  const requestedCuts: string[] = [];
   const modes: {
     fail?: 'catalog' | 'pricing' | 'inventory';
     invalid?: boolean;
     drift?: boolean;
+    redirect?: boolean;
+    partialPrices?: boolean;
   } = {};
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://127.0.0.1');
-    requests.push(url);
     const page = Number(url.searchParams.get('pagina'));
     const size = Number(url.searchParams.get('tamanio'));
     const pageRows = <T>(rows: T[]) =>
@@ -70,7 +75,13 @@ async function fixture(count: number) {
         .end(JSON.stringify(body));
     if (request.headers.authorization !== 'Bearer loopback-fixture')
       return send(403, {});
-    if (url.pathname === '/api/v1/productos') {
+    if (modes.redirect && url.pathname === bulkExportPath + '/productos') {
+      response.writeHead(302, { location: '/redirect-target' }).end();
+      return;
+    }
+    if (url.pathname === '/redirect-target')
+      throw new Error('Fixture must never receive a redirect');
+    if (url.pathname === bulkExportPath + '/productos') {
       if (modes.fail === 'catalog') return send(503, {});
       return send(200, {
         ...meta(products.length + (modes.drift && page > 1 ? 1 : 0)),
@@ -80,19 +91,28 @@ async function fixture(count: number) {
       });
     }
     if (url.pathname.endsWith('/variantes')) {
-      if (url.searchParams.get('estado') !== 'ACTIVA') return send(400, {});
       return send(200, {
         items: variants.map((sku) => ({ sku, status: 'ACTIVA' })),
         meta: meta(2),
       });
     }
-    if (url.pathname === '/api/v1/precios') {
+    if (url.pathname === bulkExportPath + '/precios') {
       if (modes.fail === 'pricing') return send(503, {});
-      if (url.searchParams.get('at') !== at) return send(400, {});
-      const prices = (url.searchParams.get('skus') ?? '')
-        .split(',')
-        .filter((sku) => skus.includes(sku));
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+        at: string;
+        targets: Array<{ sku: string; productId: string; isVariant: boolean }>;
+      };
+      if (request.method !== 'POST' || body.at !== at) return send(400, {});
+      requestedCuts.push(body.at);
+      const prices = modes.partialPrices
+        ? []
+        : body.targets
+            .map(({ sku }) => sku)
+            .filter((sku) => skus.includes(sku));
       return send(200, {
+        missing: [],
         items: prices.map((sku) => ({
           sku,
           precio_regular: 19.25,
@@ -105,7 +125,7 @@ async function fixture(count: number) {
         })),
       });
     }
-    if (url.pathname === '/api/v1/inventario/administracion/saldos') {
+    if (url.pathname === bulkExportPath + '/saldos') {
       if (modes.fail === 'inventory') return send(503, {});
       return send(200, {
         items: pageRows(balances),
@@ -125,10 +145,10 @@ async function fixture(count: number) {
       catalog: origin,
       pricing: origin,
       inventory: origin,
-      getToken: async () => 'loopback-fixture',
+      getToken: () => 'loopback-fixture',
     }),
     modes,
-    requests,
+    requestedCuts,
     skus,
     close: () =>
       new Promise<void>((resolve, reject) =>
@@ -141,17 +161,20 @@ describe('Bulk export HTTP adapter over isolated contract providers', () => {
   it.each([0, 1, 101, 500])(
     'exports all sellable SKUs and physical locations for %i products',
     async (count) => {
-      const { source, requests, skus, close } = await fixture(count);
+      const { source, requestedCuts, skus, close } = await fixture(count);
       try {
         const catalog = await collect((cursor) =>
           source.catalog(cursor, 250, signal),
         );
-        const selected = catalog.map((row) => row.variantSku ?? row.skuBase);
+        const targets = catalog.map((row) => ({
+          sku: row.variantSku ?? row.skuBase,
+          productId: row.productId,
+          isVariant: row.variantSku !== null,
+        }));
+        const selected = targets.map(({ sku }) => sku);
         expect(selected).toEqual(skus);
         const [prices, stock] = await Promise.all([
-          collect((cursor) =>
-            source.pricing(cursor, 250, signal, at, selected),
-          ),
+          collect((cursor) => source.pricing(cursor, 250, signal, at, targets)),
           collect((cursor) =>
             source.inventory(cursor, 250, signal, new Set(selected)),
           ),
@@ -187,23 +210,58 @@ describe('Bulk export HTTP adapter over isolated contract providers', () => {
           expect(csv.split('\r\n')[1]).toContain('"19.25","13.5"');
           expect(xlsx).toContain('<v>19.25</v>');
         }
-        expect(
-          requests
-            .filter((url) => url.pathname === '/api/v1/precios')
-            .every((url) => url.searchParams.get('at') === at),
-        ).toBe(true);
+        expect(requestedCuts.every((cut) => cut === at)).toBe(true);
       } finally {
         await close();
       }
     },
   );
 
+  it('rejects unlocked production origins and never follows redirects', async () => {
+    expect(configureBulkExportSource({ NODE_ENV: 'production' })).toBeNull();
+    const config = {
+      NODE_ENV: 'production',
+      G6_INTERNAL_BULK_EXPORT_ALLOWED_ORIGINS:
+        'https://catalog.test,https://pricing.test,https://inventory.test',
+      G6_INTERNAL_BULK_EXPORT_CATALOG_ORIGIN: 'https://outside.test',
+      G6_INTERNAL_BULK_EXPORT_PRICING_ORIGIN: 'https://pricing.test',
+      G6_INTERNAL_BULK_EXPORT_INVENTORY_ORIGIN: 'https://inventory.test',
+      G6_INTERNAL_BULK_EXPORT_KID: 'test',
+      G6_INTERNAL_BULK_EXPORT_PRIVATE_KEY:
+        'test-placeholder-unused-on-invalid-origin',
+    };
+    expect(() => configureBulkExportSource(config)).toThrow('allowlisted');
+    expect(() =>
+      configureBulkExportSource({
+        ...config,
+        G6_INTERNAL_BULK_EXPORT_CATALOG_ORIGIN: 'http://127.0.0.1:4321',
+      }),
+    ).toThrow('origin');
+    expect(() =>
+      configureBulkExportSource({
+        ...config,
+        G6_INTERNAL_BULK_EXPORT_CATALOG_ORIGIN: 'https://catalog.test/redirect',
+      }),
+    ).toThrow('origin');
+    const { source, modes, close } = await fixture(1);
+    try {
+      modes.redirect = true;
+      await expect(source.catalog(null, 100, signal)).rejects.toThrow();
+    } finally {
+      await close();
+    }
+  });
+
   it('keeps concurrent SKU selections separate and rejects provider failures or drift', async () => {
     const { source, modes, close } = await fixture(101);
     try {
       const [first, second] = await Promise.all([
-        source.pricing(null, 100, signal, at, ['SKU-V1']),
-        source.pricing(null, 100, signal, at, ['SKU-100']),
+        source.pricing(null, 100, signal, at, [
+          { sku: 'SKU-V1', productId: 'product-0', isVariant: true },
+        ]),
+        source.pricing(null, 100, signal, at, [
+          { sku: 'SKU-100', productId: 'product-100', isVariant: false },
+        ]),
       ]);
       expect(first.items.map((row) => row.sku)).toEqual(['SKU-V1']);
       expect(second.items.map((row) => row.sku)).toEqual(['SKU-100']);
@@ -221,8 +279,17 @@ describe('Bulk export HTTP adapter over isolated contract providers', () => {
       );
       modes.fail = 'pricing';
       await expect(
-        source.pricing(null, 100, signal, at, ['SKU-V1']),
+        source.pricing(null, 100, signal, at, [
+          { sku: 'SKU-V1', productId: 'product-0', isVariant: true },
+        ]),
       ).rejects.toThrow('PRICING_FAILED_503');
+      delete modes.fail;
+      modes.partialPrices = true;
+      await expect(
+        source.pricing(null, 100, signal, at, [
+          { sku: 'SKU-V1', productId: 'product-0', isVariant: true },
+        ]),
+      ).rejects.toThrow('did not account for every requested SKU');
       modes.fail = 'inventory';
       await expect(
         source.inventory(null, 100, signal, new Set(['SKU-V1'])),

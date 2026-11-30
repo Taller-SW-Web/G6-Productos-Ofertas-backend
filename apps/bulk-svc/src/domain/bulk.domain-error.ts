@@ -15,7 +15,8 @@ export type BulkDomainErrorCode =
   | 'STORAGE_UNAVAILABLE'
   | 'PERSISTENCE_FAILURE'
   | 'EXPORT_NOT_FOUND'
-  | 'EXPORT_NOT_READY';
+  | 'EXPORT_NOT_READY'
+  | 'EXPORT_NOT_ADMITTED';
 
 export class BulkDomainError extends Error {
   constructor(

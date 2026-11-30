@@ -13,7 +13,7 @@ describe('BulkExportService (isolated)', () => {
     const repository = { createExportJob: vi.fn() };
     const service = new BulkExportService(repository as never);
     await expect(service.create('CSV', ownerSub)).rejects.toMatchObject({
-      code: 'DEPENDENCY_PENDING',
+      code: 'EXPORT_NOT_ADMITTED',
     });
     expect(repository.createExportJob).not.toHaveBeenCalled();
   });
@@ -244,7 +244,11 @@ describe('BulkExportService (isolated)', () => {
           250,
           expect.any(AbortSignal),
           job.createdAt.toISOString(),
-          products.map((product) => product.skuBase),
+          products.map((product) => ({
+            sku: product.skuBase,
+            productId: product.productId,
+            isVariant: false,
+          })),
         );
         expect(manifest?.role).toBe('RESULTADO_EXPORTACION');
         expect(manifest).toMatchObject({

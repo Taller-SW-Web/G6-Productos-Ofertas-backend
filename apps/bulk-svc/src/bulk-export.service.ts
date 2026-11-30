@@ -85,7 +85,7 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
     }
     if (!this.source || !this.storage) {
       throw new BulkDomainError(
-        'DEPENDENCY_PENDING',
+        'EXPORT_NOT_ADMITTED',
         'La fuente de exportación completa no está disponible.',
       );
     }
@@ -274,13 +274,17 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
         const catalog = await this.readAll((cursor, limit, signal) =>
           source.catalog(cursor, limit, signal),
         );
-        const skus = catalog.items.map((row) => row.variantSku ?? row.skuBase);
-        const skuSet = new Set(skus);
-        if (skuSet.size !== skus.length)
+        const targets = catalog.items.map((row) => ({
+          sku: row.variantSku ?? row.skuBase,
+          productId: row.productId,
+          isVariant: row.variantSku !== null,
+        }));
+        const skuSet = new Set(targets.map(({ sku }) => sku));
+        if (skuSet.size !== targets.length)
           throw new Error('Duplicate sellable SKU identity');
         const [pricing, inventory] = await Promise.all([
           this.readAll((cursor, limit, signal) =>
-            source.pricing(cursor, limit, signal, requestedAt, skus),
+            source.pricing(cursor, limit, signal, requestedAt, targets),
           ),
           this.readAll((cursor, limit, signal) =>
             source.inventory(cursor, limit, signal, skuSet),

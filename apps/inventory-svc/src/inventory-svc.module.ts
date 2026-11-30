@@ -1,3 +1,4 @@
+import { InventoryBulkExportController } from './dashboard/bulk-export.controller.js';
 import { Module } from '@nestjs/common';
 import { InventorySvcController } from './inventory-svc.controller.js';
 import { InventoryController } from './inventory.controller.js';
@@ -60,6 +61,7 @@ import { OfflineReconciliationService } from './conciliacion/offline-reconciliat
 @Module({
   imports: [],
   controllers: [
+    InventoryBulkExportController,
     InventorySvcController,
     InventoryController,
     InventoryCouponEvidenceController,

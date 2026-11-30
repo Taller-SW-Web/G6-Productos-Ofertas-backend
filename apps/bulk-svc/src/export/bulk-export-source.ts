@@ -1,3 +1,5 @@
+import type { BulkExportPriceTarget } from '#g6-internal-http';
+
 export const BULK_EXPORT_SOURCE = Symbol('BULK_EXPORT_SOURCE');
 
 export interface ExportCatalogRecord {
@@ -47,7 +49,7 @@ export interface BulkExportSource {
     limit: number,
     signal: AbortSignal,
     at: string,
-    skus: readonly string[],
+    targets: readonly BulkExportPriceTarget[],
   ): Promise<ExportPage<ExportPriceRecord>>;
   inventory(
     cursor: string | null,

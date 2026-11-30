@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
+import { performance } from 'node:perf_hooks';
 import { PricingDatabase } from '../src/persistence/pricing.database.js';
 import { validateEnvironment } from '../src/config/environment.js';
 import { IsolatedPostgres } from './isolated-postgres.js';
@@ -39,7 +40,21 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         }
         const outcomes = Promise.allSettled(holders);
         await Promise.all(entered.map((item) => item.promise));
-        await expect(db.execute(sql`SELECT 1`)).rejects.toThrow();
+        const started = performance.now();
+        const blocked = Promise.resolve(db.execute(sql`SELECT 1`));
+        const outcome = expect(blocked).rejects.toThrow();
+        await vi.waitFor(() =>
+          expect(database!.poolState()).toEqual({
+            limit: 2,
+            total: 2,
+            idle: 0,
+            waiting: 1,
+          }),
+        );
+        await outcome;
+        const saturatedMs = Math.round(performance.now() - started);
+        expect(saturatedMs).toBeGreaterThanOrEqual(1700);
+        expect(saturatedMs).toBeLessThan(5000);
         expect((await outcomes).map((outcome) => outcome.status)).toEqual([
           'rejected',
           'rejected',
@@ -49,6 +64,25 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         );
         expect(locks.rows[0]?.acquired).toBe(true);
         await expect(database.check()).resolves.toBe(true);
+        const recovered = performance.now();
+        const reads = await Promise.all(
+          Array.from({ length: 12 }, () =>
+            db.execute(sql`SELECT pg_sleep(0.015)`),
+          ),
+        );
+        const recoveredBatchMs = Math.round(performance.now() - recovered);
+        expect(reads).toHaveLength(12);
+        expect(recoveredBatchMs).toBeLessThan(2000);
+        expect(database.poolState()).toMatchObject({
+          limit: 2,
+          total: 2,
+          waiting: 0,
+        });
+        console.log('Pricing disposable PostgreSQL', {
+          saturatedMs,
+          recoveredBatchMs,
+          ...database.poolState(),
+        });
       } finally {
         await database?.onApplicationShutdown();
         await postgres.stop();

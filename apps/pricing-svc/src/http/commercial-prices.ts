@@ -1,4 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import type { BulkExportPriceTarget } from '#g6-internal-http';
 import { resolvePrice } from '../domain/resolve-price.js';
 import { PriceRuleError } from '../domain/price.js';
 import { PricingRepository } from '../persistence/pricing.repository.js';
@@ -271,7 +272,35 @@ export class CommercialPrices {
       if (failed) throw failure;
     }
 
-    const eligibleContexts = uniqueSkus.flatMap((sku) => {
+    return this.readBatch(skus, contexts, channel, at, historical);
+  }
+
+  // The private Bulk export route authenticates the worker and validates the
+  // identities it acquired using the private Catalog export reads.
+  async exportAt(targets: readonly BulkExportPriceTarget[], at: Date) {
+    const contexts = new Map(
+      targets.map(
+        (target) =>
+          [target.sku, { ...target, active: true, eligible: true }] as const,
+      ),
+    );
+    const skus = targets.map((target) => target.sku);
+    const { items } = await this.readBatch(skus, contexts, undefined, at, true);
+    const priced = new Set(items.map(({ sku }) => sku));
+    return { items, missing: skus.filter((sku) => !priced.has(sku)) };
+  }
+
+  private async readBatch(
+    skus: readonly string[],
+    contexts: ReadonlyMap<
+      string,
+      Awaited<ReturnType<PricingCatalogContext['resolve']>>
+    >,
+    channel: (typeof channels)[number] | undefined,
+    at: Date,
+    historical: boolean,
+  ) {
+    const eligibleContexts = [...contexts.keys()].flatMap((sku) => {
       const context = contexts.get(sku);
       return context && context.active && context.eligible
         ? [{ sku, productId: context.productId, context }]

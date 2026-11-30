@@ -10,6 +10,7 @@ on:
       - 'scripts/ci/verify-bulk-h5-e2e.mjs'
       - 'scripts/ci/verify-bulk-h5-e2e.test.mjs'
       - 'apps/bulk-svc/**'
+      - 'libs/g6-internal-http/**'
       - 'apps/catalog-svc/**'
       - 'apps/api-gateway/test/bulk-postgres.gateway.e2e-spec.ts'
       - 'apps/api-gateway/test/support/phase1-postgres.ts'

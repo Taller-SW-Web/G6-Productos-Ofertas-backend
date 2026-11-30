@@ -9,6 +9,64 @@ import {
 
 export const PRICING_CONFIG = Symbol('PRICING_CONFIG');
 
+export const pricingPoolDefaults = {
+  max: 2,
+  connectionTimeoutMillis: 2000,
+  statementTimeoutMillis: 2000,
+  idleTransactionTimeoutMillis: 10_000,
+} as const;
+
+export interface PricingPoolConfig {
+  max: number;
+  connectionTimeoutMillis: number;
+  statementTimeoutMillis: number;
+  idleTransactionTimeoutMillis: number;
+}
+
+function pricingPoolFromEnvironment(env: NodeJS.ProcessEnv): PricingPoolConfig {
+  const integer = (
+    name: string,
+    fallback: number,
+    min: number,
+    max: number,
+  ) => {
+    const raw = env[name];
+    if (raw === undefined) return fallback;
+    const value = Number(raw);
+    if (
+      !/^[1-9]\d*$/.test(raw) ||
+      !Number.isSafeInteger(value) ||
+      value < min ||
+      value > max
+    )
+      throw new InvalidPricingConfig(
+        name + ' debe ser un entero entre ' + min + ' y ' + max + '.',
+      );
+    return value;
+  };
+  return {
+    max: integer('PRICING_PG_POOL_MAX', pricingPoolDefaults.max, 1, 2),
+    connectionTimeoutMillis: integer(
+      'PRICING_PG_POOL_CONNECT_MS',
+      pricingPoolDefaults.connectionTimeoutMillis,
+      250,
+      5000,
+    ),
+    statementTimeoutMillis: integer(
+      'PRICING_PG_STATEMENT_MS',
+      pricingPoolDefaults.statementTimeoutMillis,
+      500,
+      5000,
+    ),
+    idleTransactionTimeoutMillis: integer(
+      'PRICING_PG_IDLE_TRANSACTION_MS',
+      pricingPoolDefaults.idleTransactionTimeoutMillis,
+      5000,
+      30_000,
+    ),
+  };
+}
+
 export interface PricingConfig {
   serviceBus?: PricingServiceBusConfig;
   securityMode: 'SIMULATED_AUTH' | 'G7_AUTHENTICATED';
@@ -17,6 +75,7 @@ export interface PricingConfig {
   port: number;
   databaseUrl: string;
   databaseSsl: false | ConnectionOptions;
+  pool?: PricingPoolConfig;
   auth?: { issuer: string; jwksUrl: string };
   amqpUrl?: string;
   priceChangedPublishingEnabled?: boolean;
@@ -269,6 +328,7 @@ export function validateEnvironment(env: NodeJS.ProcessEnv): PricingConfig {
     port,
     databaseUrl: url.toString(),
     databaseSsl,
+    pool: pricingPoolFromEnvironment(env),
     ...(amqpUrl ? { amqpUrl } : {}),
     ...(priceChangedPublishingEnabled
       ? { priceChangedPublishingEnabled: true }

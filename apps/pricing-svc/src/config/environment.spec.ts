@@ -1,4 +1,8 @@
-import { InvalidPricingConfig, validateEnvironment } from './environment.js';
+import {
+  InvalidPricingConfig,
+  pricingPoolDefaults,
+  validateEnvironment,
+} from './environment.js';
 import { writeFileSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -111,12 +115,35 @@ describe('Pricing configuration', () => {
         InvalidPricingConfig,
       );
   });
+  it('valida los límites del pool y la espera mínima para el relay', () => {
+    expect(
+      validateEnvironment({
+        ...valid,
+        PRICING_PG_POOL_MAX: '1',
+        PRICING_PG_POOL_CONNECT_MS: '350',
+        PRICING_PG_STATEMENT_MS: '1000',
+        PRICING_PG_IDLE_TRANSACTION_MS: '6000',
+      }).pool,
+    ).toEqual({
+      max: 1,
+      connectionTimeoutMillis: 350,
+      statementTimeoutMillis: 1000,
+      idleTransactionTimeoutMillis: 6000,
+    });
+    expect(() =>
+      validateEnvironment({ ...valid, PRICING_PG_POOL_MAX: '3' }),
+    ).toThrow(InvalidPricingConfig);
+    expect(() =>
+      validateEnvironment({ ...valid, PRICING_PG_IDLE_TRANSACTION_MS: '1000' }),
+    ).toThrow(InvalidPricingConfig);
+  });
   it('acepta configuración válida y prioriza el puerto propio', () => {
     expect(validateEnvironment({ ...valid, PORT: '3000' })).toEqual({
       nodeEnv: 'test',
       port: 3002,
       databaseUrl: valid.DATABASE_URL,
       databaseSsl: false,
+      pool: pricingPoolDefaults,
       securityMode: 'G7_AUTHENTICATED',
       publicOperations: [],
     });

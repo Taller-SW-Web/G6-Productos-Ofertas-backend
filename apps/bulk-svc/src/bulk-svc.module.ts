@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { BulkSvcController } from './bulk-svc.controller.js';
 import { BulkSvcService } from './bulk-svc.service.js';
 import { BulkImportService } from './bulk-import.service.js';
@@ -30,6 +30,7 @@ import {
 import { BulkContractResultDispatcherService } from './messaging/bulk-contract-result-dispatcher.js';
 import { BulkServiceBusRuntime } from './messaging/bulk-service-bus.runtime.js';
 import { BULK_EXPORT_SOURCE } from './export/bulk-export-source.js';
+import { configureBulkExportSource } from './export/http-bulk-export-source.js';
 
 @Module({
   imports: [],
@@ -41,7 +42,25 @@ import { BULK_EXPORT_SOURCE } from './export/bulk-export-source.js';
     BulkContentService,
     // G7 has no approved Bulk worker access to enumerate Catalog and
     // read physical balances by location. Keep this off until homologated.
-    { provide: BULK_EXPORT_SOURCE, useValue: null },
+    {
+      provide: BULK_EXPORT_SOURCE,
+      useFactory: () => {
+        if (
+          !process.env.SUPABASE_URL ||
+          !process.env.SUPABASE_SERVICE_ROLE_KEY ||
+          !process.env.BULK_STORAGE_BUCKET
+        )
+          return null;
+        try {
+          return configureBulkExportSource();
+        } catch {
+          new Logger(BulkSvcModule.name).error(
+            'Configuración del proveedor de exportación interna inválida.',
+          );
+          return null;
+        }
+      },
+    },
     BulkStorageService,
     BulkUserBearerGuard,
     BulkServiceBearerGuard,

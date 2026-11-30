@@ -24,6 +24,7 @@
   },
   "files": [],
   "references": [
+    { "path": "./libs/g6-internal-http" },
     {
       "path": "./apps/catalog-svc/tsconfig.app.json"
     },

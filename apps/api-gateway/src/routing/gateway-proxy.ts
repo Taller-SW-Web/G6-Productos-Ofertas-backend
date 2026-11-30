@@ -330,6 +330,7 @@ export class GatewayProxy {
           await finished(req, { signal: controller.signal, cleanup: true });
         }
         let code = '';
+        let providerProblemType: unknown;
         try {
           const problem: unknown = JSON.parse(payload.toString('utf8'));
           if (
@@ -337,8 +338,17 @@ export class GatewayProxy {
             typeof problem === 'object' &&
             'code' in problem &&
             typeof problem.code === 'string'
-          )
+          ) {
             code = problem.code;
+            if (
+              'type' in problem &&
+              'status' in problem &&
+              problem.status === response.status &&
+              response.headers.get('content-type')?.split(';')[0] ===
+                'application/problem+json'
+            )
+              providerProblemType = problem.type;
+          }
         } catch {
           /* Never forward raw upstream failures. */
         }
@@ -352,6 +362,7 @@ export class GatewayProxy {
           code,
           correlationId,
           'provider',
+          providerProblemType,
         ).status;
         return;
       }
