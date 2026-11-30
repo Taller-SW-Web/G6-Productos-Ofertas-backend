@@ -4750,6 +4750,8 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
 ${readFileSync(resolve('apps/bulk-svc/migrations/0005_actor_ownership.sql'), 'utf8')}
 ${readFileSync(resolve('apps/bulk-svc/migrations/0008_h5_outbox_delivery.sql'), 'utf8')}
 ${readFileSync(resolve('apps/bulk-svc/migrations/0009_h5_outbox_delivery_all_destinations.sql'), 'utf8')}
+${readFileSync(resolve('apps/bulk-svc/migrations/0010_import_admission_invariant.sql'), 'utf8')}
+${readFileSync(resolve('apps/bulk-svc/migrations/0011_export_admission_correlation.sql'), 'utf8')}
 GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA bulk TO bulk_fixture_app; GRANT USAGE ON ALL SEQUENCES IN SCHEMA bulk TO bulk_fixture_app;`,
       );
       writeFileSync(

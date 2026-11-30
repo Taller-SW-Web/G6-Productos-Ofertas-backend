@@ -40,8 +40,7 @@ import { configureBulkExportSource } from './export/http-bulk-export-source.js';
     BulkImportService,
     BulkExportService,
     BulkContentService,
-    // G7 has no approved Bulk worker access to enumerate Catalog and
-    // read physical balances by location. Keep this off until homologated.
+    // Las lecturas del worker requieren JWT interno G6 y almacenamiento privado.
     {
       provide: BULK_EXPORT_SOURCE,
       useFactory: () => {

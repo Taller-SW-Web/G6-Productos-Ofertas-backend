@@ -24,6 +24,7 @@ export async function verifySessionGatewayFlow({
   const config = join(directory, 'vite.session.config.mjs');
   const options = {
     root: frontend,
+    cacheDir: join(directory, 'vite-session-cache'),
     envFile: false,
     clearScreen: false,
     define: {
@@ -147,11 +148,12 @@ export default options;`,
       'session browser flow; see session-browser-results.log',
     );
     const counts = fixture.snapshot();
+    // Reload reuses the tab session by refreshing once, without another login.
     assert.deepEqual(counts, {
-      login: 7,
+      login: 6,
       send: 1,
       verify: 2,
-      refresh: 2,
+      refresh: 3,
       logout: 2,
       reuse: 0,
     });

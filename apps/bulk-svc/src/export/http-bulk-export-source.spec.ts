@@ -45,6 +45,7 @@ async function fixture(count: number) {
   const skus = count
     ? [...variants, ...products.slice(1).map((row) => row.sku_base)]
     : [];
+  const knownSkus = new Set(skus);
   const balances = skus.flatMap((sku) =>
     ['north', 'south'].map((locationId) => ({
       sku,
@@ -55,15 +56,18 @@ async function fixture(count: number) {
     })),
   );
   const requestedCuts: string[] = [];
+  const calls: Record<string, number> = {};
   const modes: {
     fail?: 'catalog' | 'pricing' | 'inventory';
     invalid?: boolean;
     drift?: boolean;
     redirect?: boolean;
     partialPrices?: boolean;
+    emptyVariants?: boolean;
   } = {};
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, 'http://127.0.0.1');
+    calls[url.pathname] = (calls[url.pathname] ?? 0) + 1;
     const page = Number(url.searchParams.get('pagina'));
     const size = Number(url.searchParams.get('tamanio'));
     const pageRows = <T>(rows: T[]) =>
@@ -91,9 +95,20 @@ async function fixture(count: number) {
       });
     }
     if (url.pathname.endsWith('/variantes')) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      if (request.method !== 'POST') return send(400, {});
+      const { productIds } = JSON.parse(Buffer.concat(chunks).toString()) as {
+        productIds: string[];
+      };
+      if (productIds.length !== 1 || productIds[0] !== 'product-0')
+        return send(400, {});
+      const selected = modes.emptyVariants
+        ? []
+        : variants.map((sku) => ({ sku, product_id: 'product-0' }));
       return send(200, {
-        items: variants.map((sku) => ({ sku, status: 'ACTIVA' })),
-        meta: meta(2),
+        items: pageRows(selected),
+        meta: meta(selected.length),
       });
     }
     if (url.pathname === bulkExportPath + '/precios') {
@@ -110,7 +125,7 @@ async function fixture(count: number) {
         ? []
         : body.targets
             .map(({ sku }) => sku)
-            .filter((sku) => skus.includes(sku));
+            .filter((sku) => knownSkus.has(sku));
       return send(200, {
         missing: [],
         items: prices.map((sku) => ({
@@ -127,9 +142,18 @@ async function fixture(count: number) {
     }
     if (url.pathname === bulkExportPath + '/saldos') {
       if (modes.fail === 'inventory') return send(503, {});
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      if (request.method !== 'POST') return send(400, {});
+      const { skus: requested } = JSON.parse(
+        Buffer.concat(chunks).toString(),
+      ) as { skus: string[] };
+      if (!requested.length || requested.length > 100) return send(400, {});
+      const selection = new Set(requested);
+      const selected = balances.filter((row) => selection.has(row.sku));
       return send(200, {
-        items: pageRows(balances),
-        meta: meta(balances.length),
+        items: pageRows(selected),
+        meta: meta(selected.length),
       });
     }
     return send(404, {});
@@ -149,6 +173,7 @@ async function fixture(count: number) {
     }),
     modes,
     requestedCuts,
+    calls,
     skus,
     close: () =>
       new Promise<void>((resolve, reject) =>
@@ -158,6 +183,66 @@ async function fixture(count: number) {
 }
 
 describe('Bulk export HTTP adapter over isolated contract providers', () => {
+  it('BULK-02 rechaza de forma controlada una página mixta sin SKU activo para un padre', async () => {
+    const { source, modes, close } = await fixture(2);
+    try {
+      modes.emptyVariants = true;
+      await expect(source.catalog(null, 100, signal)).rejects.toThrow(
+        'sin variantes vendibles',
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  it.each([500, 5_000, 10_000])(
+    'BULK-03 acota solicitudes y mide latencia para %i productos',
+    async (count) => {
+      const { source, calls, close } = await fixture(count);
+      const elapsed: number[] = [];
+      async function timed<T>(request: Promise<T>): Promise<T> {
+        const start = performance.now();
+        const result = await request;
+        elapsed.push(performance.now() - start);
+        return result;
+      }
+      try {
+        const before = process.memoryUsage().rss;
+        const catalog = await collect((cursor) =>
+          timed(source.catalog(cursor, 250, signal)),
+        );
+        const skus = new Set(
+          catalog.map((row) => row.variantSku ?? row.skuBase),
+        );
+        const balances = await collect((cursor) =>
+          timed(source.inventory(cursor, 250, signal, skus)),
+        );
+        expect(balances).toHaveLength(skus.size * 2);
+        expect(calls[bulkExportPath + '/productos']).toBe(
+          Math.ceil(count / 100),
+        );
+        expect(calls[bulkExportPath + '/variantes']).toBe(1);
+        expect(calls[bulkExportPath + '/saldos']).toBe(
+          Math.ceil(balances.length / 100),
+        );
+        const sorted = elapsed.toSorted((a, b) => a - b);
+        console.info(
+          JSON.stringify({
+            products: count,
+            providerCalls: calls,
+            pageP95Ms:
+              Math.round(sorted[Math.ceil(sorted.length * 0.95) - 1]! * 100) /
+              100,
+            rssDeltaBytes: process.memoryUsage().rss - before,
+          }),
+        );
+      } finally {
+        await close();
+      }
+    },
+    30_000,
+  );
+
   it.each([0, 1, 101, 500])(
     'exports all sellable SKUs and physical locations for %i products',
     async (count) => {

@@ -124,11 +124,14 @@ describe.skipIf(process.env.G6_PERFORMANCE_HTTP !== '1')(
         resolve('apps/bulk-svc/migrations/0008_h5_outbox_delivery.sql'),
         'utf8',
       );
-      const allDeliveryDestinations = await readFile(
-        resolve(
-          'apps/bulk-svc/migrations/0009_h5_outbox_delivery_all_destinations.sql',
+      const laterMigrations = await Promise.all(
+        [
+          '0009_h5_outbox_delivery_all_destinations.sql',
+          '0010_import_admission_invariant.sql',
+          '0011_export_admission_correlation.sql',
+        ].map((file) =>
+          readFile(resolve('apps/bulk-svc/migrations', file), 'utf8'),
         ),
-        'utf8',
       );
       const actorOwnership = await readFile(
         resolve('apps/bulk-svc/migrations/0005_actor_ownership.sql'),
@@ -167,7 +170,7 @@ ${actorOwnership}
 ${ownerCorrelation}
 ${retry}
 ${serviceBusDelivery}
-${allDeliveryDestinations}
+${laterMigrations.join('\n')}
 GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA bulk TO bulk_fixture_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA bulk TO bulk_fixture_app;`,

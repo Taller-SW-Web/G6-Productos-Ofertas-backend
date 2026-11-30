@@ -171,6 +171,11 @@ function observedPage<T>(items: T[], nextCursor: string | null): ExportPage<T> {
 
 /** Requires an authorized provider identity for each operation before binding. */
 export class HttpBulkExportSource implements BulkExportSource {
+  private readonly stockSelections = new WeakMap<
+    ReadonlySet<string>,
+    string[]
+  >();
+
   constructor(private readonly config: HttpBulkExportConfig) {}
 
   private async read(
@@ -208,9 +213,7 @@ export class HttpBulkExportSource implements BulkExportSource {
     signal: AbortSignal,
   ): Promise<ExportPage<ExportCatalogRecord>> {
     const [page, previousTotal] = pagination(cursor);
-    // Variant reads are per product. Keep each provider call within the
-    // worker's per-page deadline and avoid a burst of concurrent reads.
-    const size = Math.min(limit, 20);
+    const size = Math.min(limit, 100);
     const body = await this.read(
       'catalog',
       '/productos',
@@ -220,7 +223,7 @@ export class HttpBulkExportSource implements BulkExportSource {
     const { result, total } = readPage(body, body, page, size, previousTotal);
     const records: ExportCatalogRecord[] = [];
     const productIds = new Set<string>();
-    for (const dto of result) {
+    const products = result.map((dto) => {
       const productId = text(dto.product_id);
       if (productIds.has(productId) || typeof dto.tiene_variantes !== 'boolean')
         throw new Error('Catalog source returned an invalid product identity');
@@ -237,18 +240,24 @@ export class HttpBulkExportSource implements BulkExportSource {
         brandId: text(dto.marca_id),
         productTypeId: text(dto.tipo_producto_id),
       };
-      if (!dto.tiene_variantes) {
+      return { ...record, hasVariants: dto.tiene_variantes };
+    });
+    const variantIds = products
+      .filter((row) => row.hasVariants)
+      .map((row) => row.productId);
+    const variants = await this.variants(variantIds, signal);
+    for (const { hasVariants, ...record } of products) {
+      if (!hasVariants) {
         records.push({ ...record, variantSku: null });
         continue;
       }
-      const variants = await this.variants(productId, signal);
-      if (!variants.length)
+      const skus = variants.get(record.productId);
+      if (!skus?.length) {
         throw new Error(
-          'Catalog source published a product without sellable variants',
+          'El catálogo tiene un producto activo sin variantes vendibles o cambió durante la lectura.',
         );
-      records.push(
-        ...variants.map((variantSku) => ({ ...record, variantSku })),
-      );
+      }
+      for (const variantSku of skus) records.push({ ...record, variantSku });
     }
     return observedPage(
       records,
@@ -257,28 +266,30 @@ export class HttpBulkExportSource implements BulkExportSource {
   }
 
   private async variants(
-    productId: string,
+    productIds: string[],
     signal: AbortSignal,
-  ): Promise<string[]> {
-    const variants: string[] = [];
-    const size = 100;
+  ): Promise<Map<string, string[]>> {
+    const variants = new Map(productIds.map((id) => [id, [] as string[]]));
+    if (!productIds.length) return variants;
+    const size = 200;
     let total: number | undefined;
     for (let page = 1; page <= 1000; page++) {
       const body = await this.read(
         'catalog',
-        '/productos/' + encodeURIComponent(productId) + '/variantes',
+        '/variantes',
         signal,
         new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
+        { productIds },
       );
       const result = readPage(body, object(body.meta), page, size, total);
       total = result.total;
       for (const item of result.result) {
-        if (
-          item.status !== 'ACTIVA' ||
-          (item.product_id !== undefined && item.product_id !== productId)
-        )
-          throw new Error('Catalog source returned an ineligible variant');
-        variants.push(text(item.sku));
+        const group = variants.get(text(item.product_id));
+        if (!group)
+          throw new Error(
+            'Catalog source returned a variant outside the requested selection',
+          );
+        group.push(text(item.sku));
       }
       if (page * size >= total) return variants;
     }
@@ -346,13 +357,24 @@ export class HttpBulkExportSource implements BulkExportSource {
     skus: ReadonlySet<string>,
   ): Promise<ExportPage<ExportStockRecord>> {
     if (!skus.size) return observedPage([], null);
-    const [page, previousTotal] = pagination(cursor);
+    let selection = this.stockSelections.get(skus);
+    if (!selection) {
+      selection = [...skus];
+      this.stockSelections.set(skus, selection);
+    }
+    const [offset, page, previousTotal] =
+      cursor === null
+        ? ([0, 1, undefined] as const)
+        : (cursor.split(':').map(Number) as [number, number, number?]);
+    const selected = selection.slice(offset, offset + 100);
+    const requested = new Set(selected);
     const size = Math.min(limit, 100);
     const body = await this.read(
       'inventory',
       '/saldos',
       signal,
       new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
+      { skus: selected },
     );
     const { result, total } = readPage(
       body,
@@ -361,18 +383,26 @@ export class HttpBulkExportSource implements BulkExportSource {
       size,
       previousTotal,
     );
-    const records = result
-      .map((dto) => ({
-        sku: text(dto.sku),
-        locationId: text(object(dto.ubicacion).locationId),
-        onHand: quantity(dto.onHand),
-        reserved: quantity(dto.reserved),
-        blocked: quantity(dto.blocked),
-      }))
-      .filter((row) => skus.has(row.sku));
+    const records = result.map((dto) => ({
+      sku: text(dto.sku),
+      locationId: text(object(dto.ubicacion).locationId),
+      onHand: quantity(dto.onHand),
+      reserved: quantity(dto.reserved),
+      blocked: quantity(dto.blocked),
+    }));
+    if (records.some((row) => !requested.has(row.sku))) {
+      throw new Error(
+        'Inventory source returned a SKU outside the requested selection',
+      );
+    }
+    const nextOffset = offset + selected.length;
     return observedPage(
       records,
-      page * size < total ? String(page + 1) + ':' + total : null,
+      page * size < total
+        ? `${offset}:${page + 1}:${total}`
+        : nextOffset < selection.length
+          ? `${nextOffset}:1`
+          : null,
     );
   }
 }

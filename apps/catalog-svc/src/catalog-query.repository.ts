@@ -455,6 +455,39 @@ export class CatalogQueryRepository {
     );
   }
 
+  exportVariantIdentities(productIds: string[], page: number, size: number) {
+    const selected = and(
+      inArray(variants.product_id, productIds),
+      eq(variants.estado, 'ACTIVA'),
+      eq(products.estado, 'ACTIVO'),
+      eq(products.tiene_variantes, true),
+    );
+    return this.database.read((db) =>
+      db.transaction(
+        async (tx) => {
+          const [count] = await tx
+            .select({ total: sql<number>`count(*)::integer` })
+            .from(variants)
+            .innerJoin(products, eq(products.id, variants.product_id))
+            .where(selected);
+          const items = await tx
+            .select({ product_id: variants.product_id, sku: variants.sku })
+            .from(variants)
+            .innerJoin(products, eq(products.id, variants.product_id))
+            .where(selected)
+            .orderBy(asc(variants.product_id), asc(variants.id))
+            .limit(size)
+            .offset((page - 1) * size);
+          return {
+            items,
+            meta: { pagina: page, tamanio: size, total: count?.total ?? 0 },
+          };
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      ),
+    );
+  }
+
   listVariants(
     productId: string,
     page: number,

@@ -1,6 +1,6 @@
 import { BULK_TEMPLATE_HEADERS } from '../../src/domain/bulk-template-v2.js';
 
-export function createValidBulkCsv(sku = 'SKU-HTTP-CSV'): Buffer {
+export function createValidBulkCsv(sku = 'SKU-HTTP-CSV', stock = 0): Buffer {
   const values = [
     'ALTA',
     '',
@@ -17,7 +17,7 @@ export function createValidBulkCsv(sku = 'SKU-HTTP-CSV'): Buffer {
     '[]',
     '',
     '',
-    '0',
+    String(stock),
   ];
   return Buffer.from(
     `${BULK_TEMPLATE_HEADERS.join(',')}\r\n${values.map((value) => `"${value.replace(/"/g, '""')}"`).join(',')}\r\n`,
@@ -25,7 +25,7 @@ export function createValidBulkCsv(sku = 'SKU-HTTP-CSV'): Buffer {
   );
 }
 
-export function createValidBulkXlsx(sku = 'SKU-XLSX'): Buffer {
+export function createValidBulkXlsx(sku = 'SKU-XLSX', stock = 0): Buffer {
   const headers = [...BULK_TEMPLATE_HEADERS];
   const data = [
     'ALTA',
@@ -43,7 +43,7 @@ export function createValidBulkXlsx(sku = 'SKU-XLSX'): Buffer {
     '[]',
     '',
     '',
-    '0',
+    String(stock),
   ];
   const cell = (value: string, index: number, row: number) => {
     let number = index + 1;

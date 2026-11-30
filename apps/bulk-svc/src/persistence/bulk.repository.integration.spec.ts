@@ -557,6 +557,47 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
     ).rejects.toBeInstanceOf(Error);
   });
 
+  it('INT-01 concilia una sola admisión durable ante dos despachos simultáneos', async () => {
+    const correlationId = randomUUID();
+    const otherOwner = randomUUID();
+    expect(
+      await repository.findOwnedExportJobByCorrelation(
+        TEST_OWNER_SUB,
+        correlationId,
+      ),
+    ).toBeNull();
+    const [first, second] = await Promise.all(
+      [randomUUID(), randomUUID()].map((exportId) =>
+        repository.createExportJob({
+          exportId,
+          ownerSub: TEST_OWNER_SUB,
+          format: 'CSV',
+          correlationId,
+        }),
+      ),
+    );
+    expect(first.exportId).toBe(second.exportId);
+    expect(
+      await repository.findOwnedExportJobByCorrelation(
+        TEST_OWNER_SUB,
+        correlationId,
+      ),
+    ).toMatchObject({ exportId: first.exportId, format: 'CSV' });
+    expect(
+      await repository.findOwnedExportJobByCorrelation(
+        otherOwner,
+        correlationId,
+      ),
+    ).toBeNull();
+    const distinctOwner = await repository.createExportJob({
+      exportId: randomUUID(),
+      ownerSub: otherOwner,
+      format: 'XLSX',
+      correlationId,
+    });
+    expect(distinctOwner.exportId).not.toBe(first.exportId);
+  });
+
   it('rejects incompatible file role/format combinations and completes exports atomically', async () => {
     const previousBucket = process.env.BULK_STORAGE_BUCKET;
     process.env.BULK_STORAGE_BUCKET = 'bulk-private-test';

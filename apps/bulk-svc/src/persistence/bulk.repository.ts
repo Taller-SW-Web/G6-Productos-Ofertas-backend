@@ -87,6 +87,7 @@ export interface CreateExportJobInput {
   exportId: string;
   ownerSub: string;
   format: BulkFileFormat;
+  correlationId?: string;
 }
 export interface ExportSnapshotMetadata {
   requestedAt: string;
@@ -2894,10 +2895,21 @@ export class BulkPersistenceRepository {
           exportId: input.exportId,
           ownerSub: input.ownerSub,
           format: input.format,
+          correlationId: input.correlationId,
+        })
+        .onConflictDoNothing({
+          target: [exportJobs.ownerSub, exportJobs.correlationId],
         })
         .returning();
-      if (!job) throw new Error('Export insert returned no row');
-      return job;
+      if (job) return job;
+      if (input.correlationId) {
+        const existing = await this.findOwnedExportJobByCorrelation(
+          input.ownerSub,
+          input.correlationId,
+        );
+        if (existing) return existing;
+      }
+      throw new Error('Export insert returned no row');
     } catch (error) {
       throw persistenceError(error);
     }
@@ -2930,6 +2942,27 @@ export class BulkPersistenceRepository {
           and(
             eq(exportJobs.exportId, exportId),
             eq(exportJobs.ownerSub, ownerSub),
+          ),
+        )
+        .limit(1);
+      return job ?? null;
+    } catch (error) {
+      throw persistenceError(error);
+    }
+  }
+
+  async findOwnedExportJobByCorrelation(
+    ownerSub: string,
+    correlationId: string,
+  ): Promise<typeof exportJobs.$inferSelect | null> {
+    try {
+      const [job] = await this.db
+        .select()
+        .from(exportJobs)
+        .where(
+          and(
+            eq(exportJobs.ownerSub, ownerSub),
+            eq(exportJobs.correlationId, correlationId),
           ),
         )
         .limit(1);

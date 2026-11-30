@@ -186,7 +186,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: .ci/G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Configurar Node.js
@@ -218,7 +218,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: .ci/G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Configurar Python
@@ -230,7 +230,7 @@ jobs:
     - name: Probar fallos contractuales y validar OpenAPI/AsyncAPI H5
       run: |
         python -m unittest scripts/ci/test_check_h5_contracts.py -v
-        python scripts/ci/check-h5-contracts.py .ci/G6-Productos-Ofertas-docs 5f30802129ba4bbc0674dcc5878f10065f443118
+        python scripts/ci/check-h5-contracts.py .ci/G6-Productos-Ofertas-docs 06c2065a239b6c5b6d83209bb9a4d96a050389e0
     - name: Probar validadores documentales de Marketplace H4
       run: python -m unittest discover -s tests/docs -p "test_*.py" -v
     - name: Validar datos iniciales y resultados del agregador
@@ -272,7 +272,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: .ci/G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Configurar Node.js para las comprobaciones de arranque
@@ -464,13 +464,13 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: .ci/G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Verificar correspondencia estructural de rutas Taxonomy
       run: |
         set -euo pipefail
-        test "$(git -C .ci/G6-Productos-Ofertas-docs rev-parse HEAD)" = '5f30802129ba4bbc0674dcc5878f10065f443118'
+        test "$(git -C .ci/G6-Productos-Ofertas-docs rev-parse HEAD)" = '06c2065a239b6c5b6d83209bb9a4d96a050389e0'
         test "$(git -C .ci/G6-Productos-Ofertas-docs rev-parse HEAD:contratos/http/openapi.yaml)" = '685accbf771071b182bbdda552057a41babdf551'
         node scripts/ci/check-taxonomy-contract.mjs .ci/G6-Productos-Ofertas-docs/contratos/http/openapi.yaml
     - name: Rechazar URL de base aportada antes de acceder a Docker
@@ -499,7 +499,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Configurar Node.js
@@ -543,7 +543,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: docs
         persist-credentials: 'false'
     - name: Configurar Node.js
@@ -675,7 +675,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: docs
         persist-credentials: 'false'
     - name: Configurar Node.js
@@ -723,7 +723,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: docs
         persist-credentials: 'false'
     - name: Configurar Node.js
@@ -737,7 +737,7 @@ jobs:
     - name: Verificar contrato OpenAPI H5 0.7.0-rc.3 de Combos
       run: |
         set -euo pipefail
-        test "$(git -C ../docs rev-parse HEAD)" = '5f30802129ba4bbc0674dcc5878f10065f443118'
+        test "$(git -C ../docs rev-parse HEAD)" = '06c2065a239b6c5b6d83209bb9a4d96a050389e0'
         test "$(git -C ../docs rev-parse HEAD:contratos/http/openapi.yaml)" = '685accbf771071b182bbdda552057a41babdf551'
         node scripts/ci/check-combos-contract.mjs ../docs/contratos/http/openapi.yaml
     - name: Ejecutar suite PostgreSQL 17 TLS de Combos sin RabbitMQ
@@ -791,7 +791,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: .ci/G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Configurar Node.js
@@ -900,7 +900,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 5f30802129ba4bbc0674dcc5878f10065f443118
+        ref: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         path: .ci/G6-Productos-Ofertas-docs
         persist-credentials: 'false'
     - name: Configurar Python 3.12
@@ -917,7 +917,7 @@ jobs:
           --openapi .ci/G6-Productos-Ofertas-docs/contratos/http/openapi.yaml \
           --gateway-routes apps/api-gateway/src/routing/contract-routes.ts \
           --g5-routes apps/api-gateway/src/routing/g5-h5-routes.ts \
-          --docs-sha 5f30802129ba4bbc0674dcc5878f10065f443118 \
+          --docs-sha 06c2065a239b6c5b6d83209bb9a4d96a050389e0 \
           --gateway-sha "$GITHUB_SHA" --enable-g5 --g5-authorized \
           --output "${RUNNER_TEMP}/apim-candidate/openapi/gateway-filtered.json" \
           --compact-output "${RUNNER_TEMP}/apim-candidate/openapi/gateway-filtered.compact.json" \
@@ -939,7 +939,7 @@ jobs:
         --source-openapi .ci/G6-Productos-Ofertas-docs/contratos/http/openapi.yaml
         --gateway-routes apps/api-gateway/src/routing/contract-routes.ts
         --g5-routes apps/api-gateway/src/routing/g5-h5-routes.ts
-        --expected-docs-sha 5f30802129ba4bbc0674dcc5878f10065f443118
+        --expected-docs-sha 06c2065a239b6c5b6d83209bb9a4d96a050389e0
         --expected-gateway-sha "${GITHUB_SHA}"
         --filtered-openapi "${RUNNER_TEMP}/apim-candidate/openapi/gateway-filtered.json"
         --manifest "${RUNNER_TEMP}/apim-candidate/openapi/operation-security.json"

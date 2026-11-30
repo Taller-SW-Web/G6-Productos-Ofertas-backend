@@ -68,6 +68,25 @@ describe('Ajuste absoluto interno Bulk', () => {
     expect(database.outbox).toHaveLength(1);
   });
 
+  it.each(['ausente', 'inactiva'])(
+    'BULK-01 rechaza de forma durable una ubicación %s',
+    async (state) => {
+      const command = input();
+      const location = database.locations.find((row) => row.id === locationId)!;
+      if (state === 'ausente') command.location_id = randomUUID();
+      else location.active = false;
+      const result = await service.apply(command);
+      expect(result).toMatchObject({
+        status: 'REJECTED',
+        code: 'UBICACION_NO_ENCONTRADA',
+      });
+      location.active = true;
+      expect(await service.apply(command)).toEqual(result);
+      expect(database.kardex).toHaveLength(0);
+      expect(database.outbox).toHaveLength(0);
+    },
+  );
+
   it('rechaza versión obsoleta y protege reserved/blocked ante targets insuficientes', async () => {
     const command = input();
     expect(

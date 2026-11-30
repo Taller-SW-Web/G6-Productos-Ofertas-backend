@@ -211,6 +211,7 @@ export class DashboardService {
   async listarSaldosFisicos(
     query: Record<string, unknown>,
     correlationId?: string,
+    selectedSkus?: readonly string[],
   ) {
     const invalid = () =>
       ProblemDetailsException.validation(
@@ -259,7 +260,7 @@ export class DashboardService {
       Math.floor(Number.MAX_SAFE_INTEGER / tamanio),
     );
     const params = [
-      sku ?? null,
+      selectedSkus ?? (typeof sku === 'string' ? [sku] : null),
       locationId ?? null,
       loadInventoryConfig().defaultLowStockThreshold,
       estado ?? null,
@@ -296,7 +297,7 @@ export class DashboardService {
           LEFT JOIN inventory.sku_lifecycle sl ON sl.sku_id = s.sku_id
           LEFT JOIN inventory.stock_threshold_override global_threshold
             ON global_threshold.sku_id IS NULL AND global_threshold.location_id IS NULL
-          WHERE ($1::text IS NULL OR s.sku_id = $1)
+          WHERE ($1::text[] IS NULL OR s.sku_id = ANY($1))
             AND ($2::uuid IS NULL OR s.location_id = $2)
         ), clasificado AS (
           SELECT saldo.*, CASE

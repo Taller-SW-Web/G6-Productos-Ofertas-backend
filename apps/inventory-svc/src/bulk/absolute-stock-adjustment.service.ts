@@ -31,6 +31,7 @@ export interface AbsoluteStockAdjustmentResult {
   code:
     | 'VERSION_STALE'
     | 'SKU_LOCATION_NOT_FOUND'
+    | 'UBICACION_NO_ENCONTRADA'
     | 'TARGET_BELOW_COMMITTED_UNITS'
     | null;
   on_hand: number | null;
@@ -112,6 +113,28 @@ export class AbsoluteStockAdjustmentService {
         return result;
       }
 
+      const {
+        rows: [location],
+      } = await client.query<{ active: boolean }>(
+        'SELECT active FROM inventory.locations WHERE id = $1 FOR SHARE',
+        [input.location_id],
+      );
+      if (!location?.active) {
+        const result = this.result(
+          input,
+          'REJECTED',
+          'UBICACION_NO_ENCONTRADA',
+        );
+        await this.persist(
+          client,
+          input,
+          clientId,
+          idempotencyKey,
+          fingerprint,
+          result,
+        );
+        return result;
+      }
       const balance = await this.stock.findBySkuAndLocationForUpdate(
         client,
         input.sku,

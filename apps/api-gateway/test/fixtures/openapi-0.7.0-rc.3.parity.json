@@ -1,9 +1,9 @@
 {
-  "docsSha": "490172c11cb4b83ddd1996f8d5834d0402184cf8",
+  "docsSha": "06c2065a239b6c5b6d83209bb9a4d96a050389e0",
   "contractState": "MASTER_MERGED",
   "openApiVersion": "0.7.0-rc.3",
   "approvalStatus": "APPROVED_G6",
-  "operationCount": 154,
+  "operationCount": 156,
   "operations": [
     {
       "method": "POST",
@@ -9332,6 +9332,150 @@
           ],
           "codes": [
             "SERVICIO_NO_DISPONIBLE"
+          ],
+          "headers": []
+        }
+      },
+      "internal": false,
+      "runtimeStatus": null,
+      "errorCodesDeclared": true,
+      "unclassifiedErrorStatuses": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/precios/administracion/productos/{productoId}",
+      "operationId": "obtenerDefinicionPrecioProductoAdministracion",
+      "service": "pricing-svc",
+      "security": [
+        "userBearer"
+      ],
+      "scope": null,
+      "audience": null,
+      "clients": null,
+      "role": null,
+      "introspection": false,
+      "headers": [
+        {
+          "name": "x-correlation-id",
+          "required": false,
+          "minLength": null,
+          "maxLength": null
+        }
+      ],
+      "requestTypes": [],
+      "responses": {
+        "200": {
+          "types": [
+            "application/json"
+          ],
+          "codes": [],
+          "headers": []
+        },
+        "400": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "VALIDACION"
+          ],
+          "headers": []
+        },
+        "401": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "TOKEN_INVALIDO"
+          ],
+          "headers": []
+        },
+        "403": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "SCOPE_INSUFICIENTE"
+          ],
+          "headers": []
+        },
+        "404": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "PRECIO_NO_ENCONTRADO"
+          ],
+          "headers": []
+        }
+      },
+      "internal": false,
+      "runtimeStatus": null,
+      "errorCodesDeclared": true,
+      "unclassifiedErrorStatuses": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/precios/administracion/skus/{sku}",
+      "operationId": "obtenerDefinicionPrecioSkuAdministracion",
+      "service": "pricing-svc",
+      "security": [
+        "userBearer"
+      ],
+      "scope": null,
+      "audience": null,
+      "clients": null,
+      "role": null,
+      "introspection": false,
+      "headers": [
+        {
+          "name": "x-correlation-id",
+          "required": false,
+          "minLength": null,
+          "maxLength": null
+        }
+      ],
+      "requestTypes": [],
+      "responses": {
+        "200": {
+          "types": [
+            "application/json"
+          ],
+          "codes": [],
+          "headers": []
+        },
+        "400": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "VALIDACION"
+          ],
+          "headers": []
+        },
+        "401": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "TOKEN_INVALIDO"
+          ],
+          "headers": []
+        },
+        "403": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "SCOPE_INSUFICIENTE"
+          ],
+          "headers": []
+        },
+        "404": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "PRECIO_NO_ENCONTRADO"
           ],
           "headers": []
         }

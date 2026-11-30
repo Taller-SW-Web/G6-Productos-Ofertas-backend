@@ -350,6 +350,8 @@ export async function verifyGatewayFlow(resources, baseConfig, directory) {
           ) +
           ';\nexport default {root:' +
           JSON.stringify(frontend) +
+          ',cacheDir:' +
+          JSON.stringify(join(directory, 'vite-cache')) +
           ',clearScreen:false,plugins:[react()],server:' +
           JSON.stringify({
             host: '127.0.0.1',

@@ -6,8 +6,9 @@ Las rutas de esta tabla requieren el JWT del worker de Bulk. El manifiesto públ
 |---|---|---|
 | Poma · Catálogo | GET /productos | pagina y tamanio (máximo 100). Retorna items, pagina, tamanio y total. Solo productos ACTIVO elegibles. Identificadores product_id, sku_base, tiene_variantes, name, description, categoria_id, marca_id y tipo_producto_id. |
 | Poma · Catálogo | GET /productos/{productId}/variantes | UUID, pagina y tamanio (máximo 100). Retorna items con sku y status ACTIVA y meta con pagina, tamanio y total. Solo para productos activos. |
+| Poma · Catálogo | POST /variantes | JSON con productIds de 1–100 UUID distintos; pagina y tamanio (máximo 200) por query. Retorna items {product_id, sku} y meta con pagina, tamanio y total. Lee identidades activas de padres activos con variantes sin cargar atributos ni imágenes. |
 | Vera · Pricing | POST /precios | JSON con at ISO 8601 y targets de 1–100 entradas únicas {sku, productId, isVariant} procedentes de las lecturas privadas de Catálogo. Devuelve items con precios globales en el corte [valid_from, valid_until), en el DTO comercial existente. Los SKU sin precio aplicable se enumeran en missing. Bulk exige que items y missing cubran exactamente los SKU solicitados. Esta lectura no muta estado. |
-| Taco · Inventario | GET /saldos | pagina y tamanio (máximo 100). Retorna items con sku, ubicacion.locationId, onHand, reserved y blocked, y meta con pagina, tamanio y total. Bulk conserva solo los SKU elegibles de su trabajo. |
+| Taco · Inventario | POST /saldos | JSON con skus de 1–100 SKU distintos; pagina y tamanio (máximo 100) por query. Filtra en PostgreSQL y devuelve sku, ubicación, cantidades y meta. El GET privado se conserva para consumidores existentes. |
 
 Los errores HTTP invalidan la lectura. Validación 400, credencial inválida 401, permiso faltante 403, producto ausente 404, dependencia no disponible 503. Una falla después de admitir el trabajo impide publicar un archivo completo. El adaptador limita respuesta JSON a 8 MiB, rechaza redirecciones, y el worker cancela cada lectura de página a los 15 s y limita el archivo a 100 000 filas y 64 MiB. No hay reenvío automático de solicitudes de exportación humanas.
 
@@ -21,6 +22,19 @@ Los errores HTTP invalidan la lectura. Validación 400, credencial inválida 401
 
 ## Admisión y consolidado
 
-Un 503 SERVICIO_NO_DISPONIBLE emitido por Bulk antes de escribir el trabajo incluye el type de Problem Details /errores/bulk-exportacion-no-admitida/v1. El Gateway propaga ese type solo para crearExportacionGeneralProductos. Un 5xx genérico, timeout o pérdida de respuesta conserva incertidumbre. La API pública de exportación permite recuperar por export_id cuando se conoce.
+La extensión G6 de admisión acepta un UUID en `X-Correlation-Id` al crear una exportación. La migración 0011 registra el identificador en el mismo trabajo y garantiza unicidad por `owner_sub` y correlación. Repetir el POST con esa identidad y formato devuelve el mismo trabajo. Cambiar el formato devuelve 409 `IDEMPOTENCY_CONFLICT`. Los trabajos históricos conservan la lectura por `export_id`.
+
+Después de una desconexión, `GET /api/v1/carga-masiva/productos/exportaciones/por-correlacion/{correlationId}` devuelve el mismo DTO de seguimiento con `Cache-Control: private, no-store`. Solo el G7 propietario puede obtenerlo. Una intención aún no visible y una de otro propietario devuelven el mismo 404 `LOTE_NO_ENCONTRADO`. El frontend conserva la correlación ante un 404. Cualquier nuevo despacho exige una acción explícita y reutiliza esa correlación.
+
+Un 503 `SERVICIO_NO_DISPONIBLE` de preadmisión incluye el tipo `/errores/bulk-exportacion-no-admitida/v1`. El Gateway conserva el tipo en el POST de creación. Un 5xx genérico, timeout o pérdida de respuesta conserva incertidumbre.
 
 Pricing usa el requested_at durable. Catálogo e Inventario se observan durante la paginación y el archivo informa la última observación por fuente. Los proveedores no publican un identificador de snapshot de dataset. Se conservan vacías las versiones de dataset y se comprueba el total, el tamaño y los duplicados detectables. Un reemplazo concurrente que mantiene total e identidades sin cambios detectables puede alterar el contenido observado entre páginas. No se afirma aislamiento entre servicios.
+
+El padre de variantes no es un SKU vendible. Catálogo desactiva el padre al quitar la última variante activa. Si durante la lectura aparece un padre activo sin variantes vendibles, el trabajo termina en `FAILED_GENERAL` sin archivo y el registro del worker identifica el motivo. La colección mixta conserva la misma regla de integridad.
+
+## Verificación pendiente en ambiente conectado
+
+- Registrar revisión y digest OCI de Gateway, Bulk, Catálogo, Pricing e Inventario.
+- Confirmar orígenes privados, TLS con cadena y nombre válidos, y 404 en Gateway para las rutas de worker.
+- Verificar secretos PEM por referencia, alcance exclusivo de clave privada a Bulk y rotación con ambos `kid` durante el solapamiento.
+- Comprobar Storage privado, presupuesto de conexiones y exportación íntegra con identidad autorizada. Mantener cada evidencia ligada al SHA y digest efectivos.

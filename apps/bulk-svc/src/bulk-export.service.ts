@@ -43,10 +43,12 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
   private static readonly LEASE_RENEW_INTERVAL_MS = 20_000;
   private static readonly MAX_EXPORT_ROWS = 100_000;
   private static readonly MAX_EXPORT_BYTES = 64 * 1024 * 1024;
+  private static readonly MAX_CONCURRENT_JOBS = 2;
   private static readonly RETRY_BASE_MS = 250;
   private static readonly RETRY_MAX_MS = 30_000;
   private recoveryFailures = 0;
   private destroyed = false;
+  private backlog = false;
   private readonly scheduled = new Set<string>();
   private readonly failureFences = new Map<string, string>();
   private readonly retryCounts = new Map<string, number>();
@@ -76,27 +78,60 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
     this.retryTimers.clear();
   }
 
-  async create(format: ExportFormat, ownerSub: string) {
+  async create(format: ExportFormat, ownerSub: string, correlationId?: string) {
     if (format !== 'CSV' && format !== 'XLSX') {
       throw new BulkDomainError(
         'INVALID_INPUT',
         'formato debe ser CSV o XLSX.',
       );
     }
-    if (!this.source || !this.storage) {
-      throw new BulkDomainError(
-        'EXPORT_NOT_ADMITTED',
-        'La fuente de exportación completa no está disponible.',
-      );
-    }
     try {
-      const exportId = randomUUID();
-      const job = await this.repository.createExportJob({
-        exportId,
+      let job = correlationId
+        ? await this.repository.findOwnedExportJobByCorrelation(
+            ownerSub,
+            correlationId,
+          )
+        : null;
+      if (!job) {
+        if (!this.source || !this.storage) {
+          throw new BulkDomainError(
+            'EXPORT_NOT_ADMITTED',
+            'La fuente de exportación completa no está disponible.',
+          );
+        }
+        job = await this.repository.createExportJob({
+          exportId: randomUUID(),
+          ownerSub,
+          format,
+          correlationId,
+        });
+      }
+      if (job.format !== format) {
+        throw new BulkDomainError(
+          'IDEMPOTENCY_CONFLICT',
+          'La correlación ya pertenece a una exportación con otro formato.',
+        );
+      }
+      if (job.status === 'QUEUED' && this.source && this.storage) {
+        this.schedule(job.exportId);
+      }
+      return this.toDto(job);
+    } catch (error) {
+      throw mapBulkPersistenceError(error);
+    }
+  }
+
+  async getByCorrelation(ownerSub: string, correlationId: string) {
+    try {
+      const job = await this.repository.findOwnedExportJobByCorrelation(
         ownerSub,
-        format,
-      });
-      this.schedule(exportId);
+        correlationId,
+      );
+      if (!job)
+        throw new BulkDomainError(
+          'EXPORT_NOT_FOUND',
+          'La exportación no existe.',
+        );
       return this.toDto(job);
     } catch (error) {
       throw mapBulkPersistenceError(error);
@@ -200,7 +235,11 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
   }
 
   private schedule(exportId: string): void {
-    if (this.scheduled.has(exportId)) return;
+    if (this.destroyed || this.scheduled.has(exportId)) return;
+    if (this.scheduled.size >= BulkExportService.MAX_CONCURRENT_JOBS) {
+      this.backlog = true;
+      return;
+    }
     this.scheduled.add(exportId);
     setImmediate(() => {
       void this.process(exportId)
@@ -214,7 +253,13 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
           }
           this.retry(exportId);
         })
-        .finally(() => this.scheduled.delete(exportId));
+        .finally(() => {
+          this.scheduled.delete(exportId);
+          if (this.backlog && !this.destroyed) {
+            this.backlog = false;
+            this.scheduleRecovery(0);
+          }
+        });
     });
   }
 

@@ -1,8 +1,11 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Get,
+  HttpCode,
   Param,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -27,6 +30,28 @@ export class CatalogBulkExportController {
     return this.commercial.list(
       parseProductQuery({ ...query, estado: 'ACTIVO' }, false, false),
     );
+  }
+
+  @Post('variantes')
+  @HttpCode(200)
+  selectedVariants(
+    @Query() query: Record<string, unknown>,
+    @Body() body: { productIds?: unknown } | undefined,
+  ) {
+    const productIds = body?.productIds;
+    if (
+      Object.keys(query).some((key) => key !== 'pagina' && key !== 'tamanio') ||
+      !body ||
+      Object.keys(body).length !== 1 ||
+      !Array.isArray(productIds) ||
+      productIds.length < 1 ||
+      productIds.length > 100 ||
+      productIds.some((id) => typeof id !== 'string' || !UUID.test(id)) ||
+      new Set(productIds).size !== productIds.length
+    ) {
+      throw new BadRequestException();
+    }
+    return this.queries.exportVariantIdentities(productIds, query);
   }
 
   @Get('productos/:productId/variantes')

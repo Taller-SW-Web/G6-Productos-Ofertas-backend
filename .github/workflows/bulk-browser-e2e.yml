@@ -13,12 +13,15 @@ on:
   workflow_dispatch:
     inputs:
       frontend_ref:
-        description: SHA completo (40 hex) de Frontend; vacío resuelve master y registra el SHA efectivo
+        description: SHA completo de Frontend; vacío resuelve el candidato asociado al PR
         required: false
         type: string
 
 permissions:
   contents: read
+
+env:
+  DOCS_SHA: 06c2065a239b6c5b6d83209bb9a4d96a050389e0
 
 concurrency:
   group: bulk-browser-e2e-${{ github.event.pull_request.number || github.ref }}
@@ -45,14 +48,23 @@ jobs:
     steps:
       - name: Checkout Backend
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Resolver y validar SHA de Frontend
         env:
           FRONTEND_REF_INPUT: ${{ inputs.frontend_ref || '' }}
+          BACKEND_PR: ${{ github.event.pull_request.number || '' }}
         run: |
           set -euo pipefail
           if [[ -z "$FRONTEND_REF_INPUT" ]]; then
-            FRONTEND_REF_INPUT="$(git ls-remote https://github.com/Taller-SW-Web/G6-Productos-Ofertas-frontend.git refs/heads/master | cut -f1)"
+            frontend_ref=refs/heads/master
+            if [[ "$BACKEND_PR" == 323 || "$GITHUB_REF" == refs/heads/trabajo/castilla/correcciones-auditoria-funcional ]]; then
+              frontend_ref=refs/pull/111/head
+              echo "CANDIDATE_FRONTEND_REF=$frontend_ref" >> "$GITHUB_ENV"
+            fi
+            FRONTEND_REF_INPUT="$(git ls-remote --exit-code https://github.com/Taller-SW-Web/G6-Productos-Ofertas-frontend.git "$frontend_ref" | cut -f1)"
           fi
           if [[ ! "$FRONTEND_REF_INPUT" =~ ^[0-9a-f]{40}$ ]]; then
             echo "ERROR: frontend_ref debe ser un SHA completo de 40 caracteres hexadecimales (recibido: '$FRONTEND_REF_INPUT')" >&2
@@ -66,10 +78,23 @@ jobs:
           repository: Taller-SW-Web/G6-Productos-Ofertas-frontend
           ref: ${{ env.EXPECTED_FRONTEND_SHA }}
           path: _frontend
+          persist-credentials: false
+
+      - name: Checkout Docs
+        uses: actions/checkout@v4
+        with:
+          repository: Taller-SW-Web/G6-Productos-Ofertas-docs
+          ref: ${{ env.DOCS_SHA }}
+          path: _docs
+          persist-credentials: false
 
       - name: Verificar SHA exacto de Frontend y registrar metadatos
+        env:
+          EXPECTED_BACKEND_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_BACKEND_SHA"
+          test "$(git -C _docs rev-parse HEAD)" = "$DOCS_SHA"
           actual_frontend_sha="$(git -C _frontend rev-parse HEAD)"
           if [[ "$actual_frontend_sha" != "$EXPECTED_FRONTEND_SHA" ]]; then
             echo "ERROR: HEAD de _frontend ($actual_frontend_sha) no coincide con $EXPECTED_FRONTEND_SHA" >&2
@@ -78,8 +103,9 @@ jobs:
           mkdir -p .ci/evidence
           cat > .ci/evidence/run-metadata.json <<EOF
           {
-            "backend_sha": "${GITHUB_SHA}",
+            "backend_sha": "${EXPECTED_BACKEND_SHA}",
             "frontend_sha": "${actual_frontend_sha}",
+            "docs_sha": "${DOCS_SHA}",
             "workflow": "${GITHUB_WORKFLOW}",
             "run_id": "${GITHUB_RUN_ID}",
             "event": "${GITHUB_EVENT_NAME}"
@@ -87,9 +113,15 @@ jobs:
           EOF
           {
             echo "### Trazabilidad de SHAs certificados (MK-001 Bulk E2E)"
-            echo "- **Backend SHA:** \`${GITHUB_SHA}\`"
+            echo "- **Backend SHA:** \`${EXPECTED_BACKEND_SHA}\`"
             echo "- **Frontend SHA:** \`${actual_frontend_sha}\`"
+            echo "- **Docs SHA:** \`${DOCS_SHA}\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verificar OpenAPI y AsyncAPI del corte
+        run: |
+          python -m pip install --disable-pip-version-check PyYAML==6.0.2
+          python scripts/ci/check-h5-contracts.py _docs "$DOCS_SHA" > .ci/evidence/docs-contracts.json
 
       - uses: actions/setup-node@v4
         with:
@@ -142,7 +174,9 @@ jobs:
             apps/bulk-svc/migrations/0006_owner_correlation_identity.sql \
             apps/bulk-svc/migrations/0007_bulk_retry_v1.sql \
             apps/bulk-svc/migrations/0008_h5_outbox_delivery.sql \
-            apps/bulk-svc/migrations/0009_h5_outbox_delivery_all_destinations.sql
+            apps/bulk-svc/migrations/0009_h5_outbox_delivery_all_destinations.sql \
+            apps/bulk-svc/migrations/0010_import_admission_invariant.sql \
+            apps/bulk-svc/migrations/0011_export_admission_correlation.sql
           psql "$ADMIN_URL" -v ON_ERROR_STOP=1 <<'SQL'
           GRANT USAGE ON SCHEMA catalog TO catalog_app;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA catalog TO catalog_app;
@@ -204,6 +238,13 @@ jobs:
         run: |
           npm run typecheck
           npm run build:bulk-svc
+
+      - name: Rechazar un candidato cruzado obsoleto
+        if: env.CANDIDATE_FRONTEND_REF != ''
+        run: |
+          set -euo pipefail
+          actual="$(git ls-remote --exit-code https://github.com/Taller-SW-Web/G6-Productos-Ofertas-frontend.git "$CANDIDATE_FRONTEND_REF" | cut -f1)"
+          test "$actual" = "$EXPECTED_FRONTEND_SHA"
 
       - name: Conservar evidencias y trazas Playwright
         if: always()

@@ -84,6 +84,7 @@ class IsolatedBulkPostgres {
       '../migrations/0008_h5_outbox_delivery.sql',
       '../migrations/0009_h5_outbox_delivery_all_destinations.sql',
       '../migrations/0010_import_admission_invariant.sql',
+      '../migrations/0011_export_admission_correlation.sql',
     ];
     for (const rel of sqlFiles) {
       if (rel.endsWith('0010_import_admission_invariant.sql')) {

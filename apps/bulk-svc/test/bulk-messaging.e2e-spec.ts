@@ -110,6 +110,15 @@ integration('bulk-svc disposable PostgreSQL 17 + RabbitMQ 4.2.9', () => {
     await pool.query(retryMigration);
     await pool.query(serviceBusDeliveryMigration);
     await pool.query(serviceBusAllDestinationsMigration);
+    await pool.query(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          'apps/bulk-svc/migrations/0011_export_admission_correlation.sql',
+        ),
+        'utf8',
+      ),
+    );
     const retryTables = await pool.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'bulk' AND table_name IN ('batch_resume_requests','retry_commands','domain_attempts') ORDER BY table_name",
     );

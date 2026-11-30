@@ -150,6 +150,14 @@ export class CatalogQueryService {
     return product;
   }
 
+  exportVariantIdentities(
+    productIds: string[],
+    query: Record<string, unknown>,
+  ) {
+    const { pagina, tamanio } = parseVariantPage(query);
+    return this.repository.exportVariantIdentities(productIds, pagina, tamanio);
+  }
+
   async physicalData(body: unknown) {
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new BadRequestException();

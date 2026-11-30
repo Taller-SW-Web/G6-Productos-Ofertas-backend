@@ -303,6 +303,7 @@ export const exportJobs = bulk.table(
     exportId: uuid('export_id').notNull(),
     // Nullable only for historical rows; public reads never expose null-owned jobs.
     ownerSub: uuid('owner_sub'),
+    correlationId: uuid('correlation_id'),
     status: jobStatus('status').notNull().default('QUEUED'),
     format: text('format').notNull(),
     outputFileId: uuid('output_file_id'),
@@ -320,6 +321,10 @@ export const exportJobs = bulk.table(
       foreignColumns: [fileManifests.id],
     }).onDelete('restrict'),
     unique('uq_export_jobs_export_id').on(t.exportId),
+    uniqueIndex('uq_export_jobs_owner_correlation').on(
+      t.ownerSub,
+      t.correlationId,
+    ),
     index('ix_export_jobs_owner_created_at').on(t.ownerSub, t.createdAt),
     unique('uq_export_jobs_output_file_id').on(t.outputFileId),
     check('ck_export_jobs_format', sql`${t.format} IN ('CSV','XLSX')`),
