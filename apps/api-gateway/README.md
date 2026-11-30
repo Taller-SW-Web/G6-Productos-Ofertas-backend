@@ -1,4 +1,8 @@
-# API Gateway (`apps/api-gateway`) — Hito 5
+# API Gateway (`apps/api-gateway`) — transición H5/H6
+
+El objetivo académico vigente es Hito 6; los detalles y estados están en [Docs: expediente H6](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/HITO_6.md). Las etiquetas H5 descritas abajo identifican overlays, operaciones y compatibilidad técnica, y se conservan como identificadores del runtime.
+
+APIM Chile fue retirado el 29/11/2026 según el corte operativo documentado. El modo temporal usa Frontend/consumidores → Gateway HTTPS → microservicios; la restauración APIM se prevé antes de la presentación y requiere verificación runtime. Este README no afirma disponibilidad actual de APIM.
 
 Pasarela HTTP NestJS (`GatewayProxy`) para **G6 Productos y Ofertas**. Enruta exclusivamente pares `método + ruta + operationId` registrados de forma estática a los ocho microservicios internos y aplica validación JWT/G7, correlación, streaming, CORS y sanitización de errores en el borde del clúster.
 
