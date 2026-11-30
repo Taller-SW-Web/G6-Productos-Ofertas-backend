@@ -398,10 +398,10 @@ Comandos reproducibles desde los worktrees correspondientes:
 - Backend `PRICING_TEST_POSTGRES=1 npm run test:e2e -- apps/pricing-svc/test/pricing-pool.postgres.e2e-spec.ts`.
 - Frontend `npm test`, `npm run typecheck`, `npm run lint` y `npm run build` con
   `VITE_DATA_MODE=api`. Para las pruebas de red, `npx playwright test tests/auth-general.spec.ts --grep 'Pricing .*|rutas secundarias'`.
-- Frontend `npx playwright test -c playwright.real.config.ts bulk-export.real.spec.ts`
+- Frontend `npx playwright test -c playwright.bulk-export.config.ts`
   y `npx playwright test -c playwright.bulk-preadmission.config.ts`.
   Ambos requieren `G6_BACKEND_ROOT` y `G6_DOCS_ROOT` locales y Docker.
-  Los informes se escriben en `test-results/real-stack-results.json` y
+  Los informes se escriben en `test-results/bulk-export-results.json` y
   `test-results/bulk-preadmission-results.json`.
 
 Revisión técnica de Catálogo (Poma), Inventario (Taco) y Pricing (Vera) pendiente.
