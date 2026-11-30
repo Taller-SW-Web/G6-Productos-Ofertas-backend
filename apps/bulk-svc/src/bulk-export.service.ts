@@ -83,6 +83,12 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
         'formato debe ser CSV o XLSX.',
       );
     }
+    if (!this.source || !this.storage) {
+      throw new BulkDomainError(
+        'DEPENDENCY_PENDING',
+        'La fuente de exportación completa no está disponible.',
+      );
+    }
     try {
       const exportId = randomUUID();
       const job = await this.repository.createExportJob({
@@ -213,9 +219,6 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async process(exportId: string): Promise<void> {
-    console.error(
-      `[bulk-export] error=NONE process(${exportId}) source=${Boolean(this.source)} storage=${Boolean(this.storage)}`,
-    );
     let fence = this.failureFences.get(exportId);
     if (
       fence &&
@@ -267,17 +270,20 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
         if (!job || (job.format !== 'CSV' && job.format !== 'XLSX'))
           throw new Error('Export format is invalid');
         const requestedAt = job.createdAt.toISOString();
-        const [catalog, pricing, inventory] = await Promise.all([
+        const source = this.source;
+        const catalog = await this.readAll((cursor, limit, signal) =>
+          source.catalog(cursor, limit, signal),
+        );
+        const skus = catalog.items.map((row) => row.variantSku ?? row.skuBase);
+        const skuSet = new Set(skus);
+        if (skuSet.size !== skus.length)
+          throw new Error('Duplicate sellable SKU identity');
+        const [pricing, inventory] = await Promise.all([
           this.readAll((cursor, limit, signal) =>
-            this.source!.catalog(cursor, limit, signal),
-          ),
-          this.readAll(
-            (cursor, limit, signal, at) =>
-              this.source!.pricing(cursor, limit, signal, at!),
-            requestedAt,
+            source.pricing(cursor, limit, signal, requestedAt, skus),
           ),
           this.readAll((cursor, limit, signal) =>
-            this.source!.inventory(cursor, limit, signal),
+            source.inventory(cursor, limit, signal, skuSet),
           ),
         ]);
         snapshot = {
@@ -315,7 +321,10 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
           `exports/${exportId}/${fence}/${attemptId}.${job.format.toLowerCase()}`,
         );
         file = { format: job.format, contentRef };
-      } catch {
+      } catch (error) {
+        this.logger.warn(
+          `Exportación ${exportId} sin archivo: ${error instanceof Error ? error.message : 'fuente no disponible'}`,
+        );
         await this.repository.failProcessingExportJob(exportId, fence);
         this.failureFences.delete(exportId);
         this.retryCounts.delete(exportId);
@@ -449,22 +458,20 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
       cursor: string | null,
       limit: number,
       signal: AbortSignal,
-      at?: string,
     ) => Promise<ExportPage<T>>,
-    at?: string,
-  ): Promise<{ items: T[]; observedAt: string; version: string }> {
+  ): Promise<{ items: T[]; observedAt: string; version: string | null }> {
     const items: T[] = [];
     const cursors = new Set<string>();
     let cursor: string | null = null;
     let observedAt: string | undefined;
-    let version: string | undefined;
+    let version: string | null | undefined;
     do {
       const controller = new AbortController();
       let timer: NodeJS.Timeout;
       let page: ExportPage<T>;
       try {
         page = await Promise.race([
-          read(cursor, 250, controller.signal, at),
+          read(cursor, 250, controller.signal),
           new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => {
               controller.abort();
@@ -485,18 +492,25 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
         ) ||
         typeof page.observedAt !== 'string' ||
         !Number.isFinite(Date.parse(page.observedAt)) ||
-        typeof page.version !== 'string' ||
-        page.version.length === 0
+        !(
+          page.version === null ||
+          (typeof page.version === 'string' && page.version.length > 0)
+        )
       )
         throw new Error('Invalid export provider page');
       if (items.length + page.items.length > BulkExportService.MAX_EXPORT_ROWS)
         throw new Error('Export exceeds the configured safe row limit');
       if (
-        observedAt !== undefined &&
-        (observedAt !== page.observedAt || version !== page.version)
+        version !== undefined &&
+        (version !== page.version ||
+          (version !== null && observedAt !== page.observedAt))
       )
         throw new Error('Provider snapshot changed between pages');
-      observedAt = page.observedAt;
+      if (
+        observedAt === undefined ||
+        Date.parse(page.observedAt) > Date.parse(observedAt)
+      )
+        observedAt = page.observedAt;
       version = page.version;
       items.push(...page.items);
       if (
@@ -590,10 +604,11 @@ function isExportManifestForJob(
     metadata.requested_at === createdAt.toISOString() &&
     expected.every(
       (key) =>
-        typeof metadata[key] === 'string' &&
-        (key.endsWith('_observed_at')
-          ? Number.isFinite(Date.parse(metadata[key] as string))
-          : !key.endsWith('_version') || (metadata[key] as string).length > 0),
+        (key.endsWith('_version') && metadata[key] === null) ||
+        (typeof metadata[key] === 'string' &&
+          (key.endsWith('_observed_at')
+            ? Number.isFinite(Date.parse(metadata[key]))
+            : metadata[key].length > 0)),
     )
   );
 }

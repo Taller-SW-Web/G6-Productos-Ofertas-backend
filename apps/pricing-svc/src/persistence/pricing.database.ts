@@ -29,7 +29,19 @@ export class PricingDatabase implements OnApplicationShutdown {
       idleTimeoutMillis: 10000,
       query_timeout: 2000,
       statement_timeout: 2000,
+      // Headroom for the legacy relay's 2 s bounded confirmation inside a tx.
+      idle_in_transaction_session_timeout: 10_000,
       options: '-c search_path=pg_catalog,pricing',
+    });
+    // pg-pool monitors idle clients. Checked-out clients can also lose
+    // their connection while waiting between queries inside a transaction.
+    this.pool.on('connect', (client) => {
+      client.on('error', (error: Error & { code?: string }) => {
+        if (error.code === '25P03')
+          this.logger.warn(
+            'PostgreSQL cerró una transacción inactiva de Pricing.',
+          );
+      });
     });
     this.pool.on('error', () =>
       this.logger.warn('Conexión PostgreSQL inactiva no disponible.'),

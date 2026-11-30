@@ -93,9 +93,9 @@ export interface ExportSnapshotMetadata {
   catalogObservedAt: string;
   pricingObservedAt: string;
   inventoryObservedAt: string;
-  catalogVersion: string;
-  pricingVersion: string;
-  inventoryVersion: string;
+  catalogVersion: string | null;
+  pricingVersion: string | null;
+  inventoryVersion: string | null;
 }
 export interface OutboxInput {
   messageId: string;

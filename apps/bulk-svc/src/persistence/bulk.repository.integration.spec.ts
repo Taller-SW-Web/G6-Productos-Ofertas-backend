@@ -1136,11 +1136,13 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
       const before = await pool.query(
         "SELECT count(*)::int AS count FROM bulk.file_manifests WHERE role = 'RESULTADO_EXPORTACION'",
       );
-      const accepted = await service.create('CSV', TEST_OWNER_SUB);
-      const terminal = await waitForExport(
-        accepted.export_id,
-        'FAILED_GENERAL',
-      );
+      const queued = await repository.createExportJob({
+        exportId: randomUUID(),
+        ownerSub: TEST_OWNER_SUB,
+        format: 'CSV',
+      });
+      service.onModuleInit();
+      const terminal = await waitForExport(queued.exportId, 'FAILED_GENERAL');
       expect(terminal.outputFileId).toBeNull();
       expect(terminal.status).toBe('FAILED_GENERAL');
       const after = await pool.query(

@@ -342,3 +342,34 @@ integración Bulk–Catalog PostgreSQL 17 y E2E integral Bulk. El siguiente comm
 backend modifica únicamente este seguimiento y el inventario de evidencia;
 los nueve blobs de código ensayados permanecen idénticos. Los checks de ese
 commit se registran en #323; no se extrapolan a la CI integral diferida por Draft.
+
+## Remediación de la auditoría independiente del 29/11/2026
+
+El punto de partida fue Backend #323 en `a1e90412aca41cfb988db5ac3860b742aae823ae`
+y [Frontend #111](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-frontend/pull/111)
+en `5144ea6b99160251fbc7fdfac9d5b3d38030c551`. Backend se sincronizó con
+`49059de5ebeb9581e745314e12c3b7a4051e9e68`, que contiene #327.
+Owners primarios para revisión: Bulk (Castilla), Pricing (Vera), Catálogo (Poma),
+Inventario (Taco) y arquitectura de integración para el ingreso HTTPS.
+
+| Hallazgo | Resultado y límite de la evidencia |
+|---|---|
+| INT-01 | Frontend alinea rewrite, resolver y build API con Gateway HTTPS directo. Siete pruebas de configuración y conversión local oficial de Vercel verificaron rutas profundas, JS, caché y 404 de chunks. |
+| PRI-01 | En el HEAD auditado, Chromium observó 40 lecturas de variantes al abrir un fixture de 40 productos y 240 SKU. El candidato consulta una página y un precio al entrar, y carga variantes del producto elegido bajo demanda. Dos escenarios con catálogo de una y varias páginas verificaron 25 segundos de reposo y manejo acotado de 401/429/503. El síntoma histórico de un bucle infinito no quedó reproducido. |
+| PRI-02 | PostgreSQL descartable recuperó el pool de dos conexiones después de cerrar las dos transacciones ociosas. La prueba registra saturación, rollback y reutilización tras el límite de 10 segundos. |
+| BULK-EXP-01 a 07 | El adaptador HTTP del laboratorio decodifica DTO publicados, usa `requested_at` en Pricing y consolida por SKU y ubicación. Las lecturas tienen selección propia por trabajo. Las versiones de conjunto ausentes se registran como nulas. El adaptador y el generador se probaron para 0, 1, 101 y 500 productos. Una lectura independiente del OOXML cotejó 202 filas contra el CSV. |
+| BULK-IMP-01 | R03/R14 y autenticación HTTP pasaron 19 pruebas. El runner de admisión comprobó persistencia y migración 0010 en PostgreSQL 17 descartable. En la prueba de navegador con el stack aislado, un CSV llegó a `COMPLETED` y recibió confirmación de Catálogo, Pricing e Inventario. |
+| SEC-01 y CI-01 | La revisión y la CI integral se tramitan sobre los HEAD candidatos. El G7 aislado permite verificar rotación y navegación durante las pruebas. La política temporal de refresh por pestaña conserva su revisión externa de seguridad. |
+
+**Exportación completa — BLOQUEADO_ESPECÍFICO.** Catálogo e Inventario deben
+publicar las operaciones autorizadas para enumerar productos activos con variantes
+y leer saldos físicos por ubicación. G7 debe confirmar la identidad del worker,
+la audiencia y el permiso de cada operación. El módulo devuelve
+`503 SERVICIO_NO_DISPONIBLE` sin admitir un trabajo mientras falte esa fuente.
+Los fixtures autorizados verifican el adaptador y la salida local. La homologación
+externa y la disponibilidad en el entorno operativo quedan pendientes.
+
+La verificación local usa credenciales de prueba, PostgreSQL descartable y
+transporte H5 aislado. El transporte aislado no acredita Azure Service Bus real.
+La configuración de Azure, Supabase productivo y los estados Ready y merge
+quedan fuera de este trabajo.
