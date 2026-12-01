@@ -23,11 +23,11 @@ La recuperación supervisada solo retira `g5-h5` y el flag H5 si el recibo ident
 
 Este perfil no abre la ventana ni aprueba un despliegue. Sigue requiriendo el Environment `azure-h5-chile`, su aprobación humana, `AZURE_CHILE_DEPLOY_ENABLED=true` y un SHA vigente de `master` con CI aprobada.
 
-## Verificación de Gateway bajo Modalidad B
+## Verificación de Gateway directo (sin APIM)
 
-Para el release general usa el perfil estándar y conserva la revisión y la URL de la etiqueta G5. El smoke del CD valida el recibo con la revisión y el digest servidos, liveness desde el runner privado, rechazo anónimo en APIM con correlación y rechazo directo con HTTP 403.
+Para el release general usa el perfil estándar y conserva la revisión y la URL de la etiqueta G5. Tras el retiro de APIM, el smoke del CD valida el recibo con la revisión, digest, salud y tráfico servidos, liveness `/health` 200 en el Gateway directo y rechazo anónimo `401/403` con eco de `X-Correlation-Id`.
 
-Después de desplegar el Gateway, abre el Frontend con la sesión existente de G7 con rol `GESTOR_COMERCIAL`. En la pantalla de administración de productos, identifica la petición de solo lectura `GET /api/v1/productos/administracion` vía APIM y confirma el HTTP 200 y su `X-Correlation-Id`. Guarda solo la operación, el estado, el identificador de correlación y la hora UTC. Busca ese mismo identificador en el registro JSON `gateway_request` del contenedor de Gateway, filtrado a la revisión del recibo del mismo run. Comprueba operación `listarProductosAdministracion`, código HTTP 200, el campo `owner=catalog-svc` y `upstreamReached=true`. Captura la revisión y el digest servidos antes y después de la solicitud. Si falta la sesión o la traza correlacionada, registra el nivel de evidencia alcanzado y el caso L2 pendiente. Omite cuerpos de negocio y credenciales del paquete de evidencia.
+Después de desplegar el Gateway, abre el Frontend con la sesión existente de G7 con rol `GESTOR_COMERCIAL`. En la pantalla de administración de productos, identifica la petición de solo lectura `GET /api/v1/productos/administracion` contra el Gateway directo y confirma el HTTP 200 y su `X-Correlation-Id`. Guarda solo la operación, el estado, el identificador de correlación y la hora UTC. Busca ese mismo identificador en el registro JSON `gateway_request` del contenedor de Gateway, filtrado a la revisión del recibo del mismo run. Comprueba operación `listarProductosAdministracion`, código HTTP 200, el campo `owner=catalog-svc` y `upstreamReached=true`. Captura la revisión y el digest servidos antes y después de la solicitud. Si falta la sesión o la traza correlacionada, registra el nivel de evidencia alcanzado y el caso L2 pendiente. Omite cuerpos de negocio y credenciales del paquete de evidencia.
 
 ## Corte de Price Audit y consumidor R16
 
