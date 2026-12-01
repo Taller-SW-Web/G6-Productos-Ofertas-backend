@@ -1,0 +1,7 @@
+fuentes/
+salida/
+*.pgpass
+*.env.local
+*_privada.ps1
+__pycache__/
+*.py[cod]
