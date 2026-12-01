@@ -476,7 +476,7 @@ export async function verifyHttpReadQueries(resources, baseConfig, adminPool) {
         for (const entry of stages.filter(
           (stage) => stage.stage === 'commercial_context',
         ))
-          assert.equal(entry.deadline_ms, 2500);
+          assert.equal(entry.deadline_ms, 4000);
       }
       assert.equal(
         matching.length,

@@ -300,7 +300,7 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       const disconnectedAt = performance.now();
       caller!.destroy();
       await within(closed.promise, 1500);
-      expect(closeAt - disconnectedAt).toBeLessThan(1500); // Internal timeout is 2500 ms.
+      expect(closeAt - disconnectedAt).toBeLessThan(1500);
       expect(closeAt - startedAt).toBeLessThan(2000); // Cannot pass by waiting for the internal deadline.
       expect(held.writableEnded).toBe(false);
       await delay(30);
@@ -334,12 +334,12 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       basket,
     );
     await within(seen.promise, 2000);
-    expect(await within(response, 4000)).toMatchObject({
+    expect(await within(response, 6000)).toMatchObject({
       status: 503,
       body: { code: 'SERVICIO_NO_DISPONIBLE', correlationId: trace },
     });
     await within(closed.promise, 1500);
-    expect(closeAt - started).toBeGreaterThanOrEqual(2400);
+    expect(closeAt - started).toBeGreaterThanOrEqual(3900);
     expect(read).not.toHaveBeenCalled();
   });
 });
