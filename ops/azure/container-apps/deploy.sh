@@ -158,9 +158,20 @@ otel_env_snapshot() {
   jq -S -c --arg target "$container" '
     [.properties.template.containers[] | select(.name == $target) | .env[]?
       | select(.name as $n | ["G6_OTEL_ENABLED","G6_OTEL_EXPORTER","G6_OTEL_ENVIRONMENT","G6_SERVICE_VERSION","G6_OTEL_SAMPLING_RATIO","APPLICATIONINSIGHTS_CONNECTION_STRING"] | index($n) != null)
-      | if (.secretRef // "") != "" then {name: .name, secretRef: .secretRef} else {name: .name, value: (.value // "")} end
+      | if (.secretRef // "") != "" then {name: .name, secretRef: .secretRef}
+        elif .name == "APPLICATIONINSIGHTS_CONNECTION_STRING" then {name: .name, literalSecretPresent: true}
+        else {name: .name, value: (.value // "")} end
     ] | sort_by(.name)
   ' "$1"
+}
+verify_no_literal_otel_secrets() {
+  local has_literal
+  has_literal="$(jq -r --arg target "$container" '
+    [.properties.template.containers[] | select(.name == $target) | .env[]?
+      | select(.name == "APPLICATIONINSIGHTS_CONNECTION_STRING" and ((.secretRef // "") == ""))] | length
+  ' "$1")"
+  [[ "$has_literal" == 0 ]] ||
+    fail "SECRETO_LITERAL_OTEL: APPLICATIONINSIGHTS_CONNECTION_STRING en $app está configurado como valor literal; normaliza su almacenamiento como secretRef antes de desplegar"
 }
 expected_otel_env_json() {
   jq -S -c -n \
@@ -199,13 +210,16 @@ verify_otel_restored() {
   [[ "$actual" == "$expected" ]]
 }
 run_containerapp_update() {
-  local target_image="$1" otel_action="${2:-none}" extra_flag="${3:-}"
+  local target_image="$1" otel_action="${2:-none}" extra_flag="${3:-}" extra_remove="${4:-}"
   local -a args set_vars remove_vars
   args=(az containerapp update --subscription "$SUBSCRIPTION" --name "$app" --resource-group "$RESOURCE_GROUP" --container-name "$container" --image "$target_image")
   set_vars=()
   remove_vars=()
   if [[ -n "$extra_flag" ]]; then
     set_vars+=("$extra_flag")
+  fi
+  if [[ -n "$extra_remove" ]]; then
+    remove_vars+=("$extra_remove")
   fi
   if [[ "$otel_enabled" == true && "$otel_action" == apply ]]; then
     set_vars+=(
@@ -436,12 +450,14 @@ restore_g5_gateway_revision() {
   [[ "$current" == "$target_image" ]] || return 1
   verify_g5_gateway_revision "$target_image" "$marketplace_revision" "$require_label" || return 1
   remove_g5_gateway_label || return 1
-  az containerapp update --subscription "$SUBSCRIPTION" --name "$app" --resource-group "$RESOURCE_GROUP" --container-name "$container" --image "$previous_image" --remove-env-vars GATEWAY_G5_H5_ENABLED --output none || return 1
+  run_containerapp_update "$previous_image" restore "" "GATEWAY_G5_H5_ENABLED" || return 1
   verify_revision "$previous_image" || return 1
   app_json="$(read_app)" || return 1
+  printf '%s\n' "$app_json" > "$after"
   latest="$(jq -r '.properties.latestRevisionName // empty' <<< "$app_json")"
   flag_count="$(jq '[.properties.template.containers[] | select(.name == "api-gateway") | .env[]? | select(.name == "GATEWAY_G5_H5_ENABLED")] | length' <<< "$app_json")"
   [[ "$flag_count" == 0 ]] || return 1
+  verify_otel_restored "$after" || return 1
   verify_g5_gateway_default_route "$app_json" "$marketplace_revision" || return 1
   [[ "$(jq '[.properties.configuration.ingress.traffic[]? | select(.label == "g5-h5")] | length' <<< "$app_json")" == 0 ]]
 }
@@ -581,7 +597,7 @@ price_audit_revision_state() {
 restore_price_audit_revision() {
   local previous_revision="$1" current_image="$2" candidate_revision restored_template consumer consumers
   [[ -n "$previous_revision" ]] || fail 'RECUPERACIÓN OMITIDA: recibo de Price Audit sin revisión anterior'
-  if [[ "$current_image" == "$image" && "$image" != "$previous_image" ]]; then
+  if [[ "$current_image" == "$image" ]] && { [[ "$image" != "$previous_image" ]] || { [[ "$otel_enabled" == true ]] && ! verify_otel_restored "$after"; }; }; then
     candidate_revision="$(jq -er '.properties.latestRevisionName | select(type == "string" and length > 0)' "$after")" ||
       fail 'RECUPERACIÓN OMITIDA: sin revisión candidata identificable'
     [[ "$candidate_revision" != "$previous_revision" ]] || fail 'RECUPERACIÓN OMITIDA: revisión candidata coincide con la anterior'
@@ -719,10 +735,14 @@ if [[ "$mode" == restore ]]; then
       restore_preserved_labels="$(preserved_labels_snapshot "$before")"
     fi
   fi
+  previous_otel_env="${H5_OTEL_PREVIOUS_ENV:-[]}"
+  if [[ "$otel_enabled" == true ]]; then
+    jq -e 'type == "array"' <<< "$previous_otel_env" >/dev/null || fail 'RECUPERACIÓN OMITIDA: estado OTel previo inválido en recibo'
+  fi
   if [[ "$gateway_route_profile" == g5-labelled ]]; then
     marketplace_revision="${H5_G5_MARKETPLACE_REVISION:-}"
     [[ "$marketplace_revision" =~ ^api-gateway--[a-zA-Z0-9-]+$ ]] || fail 'recibo de Gateway etiquetado sin revisión Marketplace verificable'
-    if [[ "$current" == "$previous_image" ]]; then
+    if [[ "$current" == "$previous_image" ]] && { [[ "$otel_enabled" != true ]] || verify_otel_restored "$before"; }; then
       verify_revision "$previous_image" || fail 'RECUPERACIÓN NO VERIFICADA: revisión anterior no está Healthy'
       read_app > "$after" || fail 'RECUPERACIÓN NO VERIFICADA: no se pudo releer ACA'
       [[ "$(jq '[.properties.template.containers[] | select(.name == "api-gateway") | .env[]? | select(.name == "GATEWAY_G5_H5_ENABLED")] | length' "$after")" == 0 ]] || fail 'RECUPERACIÓN NO VERIFICADA: flag G5 sigue en el template'
@@ -732,29 +752,27 @@ if [[ "$mode" == restore ]]; then
   elif [[ "$destination" == chile-shared && "$current" == "$previous_image" && "$explicit_multiple" != true ]]; then
     verify_chile_served_revision "$previous_image" || fail 'RECUPERACIÓN NO VERIFICADA: el digest anterior no recibe el 100% del tráfico Chile'
   fi
-  if [[ "$explicit_multiple" == true && "$service" != price-audit-svc && "$current" != "$previous_image" ]]; then
+  if [[ "$explicit_multiple" == true && "$service" != price-audit-svc ]] && { [[ "$current" != "$previous_image" ]] || { [[ "$otel_enabled" == true ]] && ! verify_otel_restored "$before"; }; }; then
     verify_chile_served_revision "$current" "$restore_preserved_labels" || fail "RECUPERACIÓN OMITIDA: $service no sirve de forma exclusiva la revisión aplicada ni conserva etiquetas preservadas"
     restore_served_revision="$verified_served_revision"
     restore_traffic="$(traffic_snapshot "$before")"
-  fi
-  previous_otel_env="${H5_OTEL_PREVIOUS_ENV:-[]}"
-  if [[ "$otel_enabled" == true ]]; then
-    jq -e 'type == "array"' <<< "$previous_otel_env" >/dev/null || fail 'RECUPERACIÓN OMITIDA: estado OTel previo inválido en recibo'
   fi
   normalize_app "$before" > "$work/current-normalized.json"
   current_hash="$(sha256sum "$work/current-normalized.json" | awk '{print $1}')"
   [[ "$current_hash" == "$expected_config_hash" && ( "$current" == "$image" || "$current" == "$previous_image" ) ]] ||
     fail "RECUPERACIÓN OMITIDA: $service cambió concurrentemente (imagen/configuración)"
   if [[ "$otel_enabled" == true && "$current" == "$image" && -n "${H5_OTEL_TARGET_ENV:-}" ]]; then
-    [[ "$(otel_env_snapshot "$before")" == "$(jq -S -c '.' <<< "$H5_OTEL_TARGET_ENV")" ]] ||
-      fail "RECUPERACIÓN OMITIDA: configuración OTel de $service cambió concurrentemente"
+    if [[ "$previous_image" != "$image" ]] || ! verify_otel_restored "$before"; then
+      [[ "$(otel_env_snapshot "$before")" == "$(jq -S -c '.' <<< "$H5_OTEL_TARGET_ENV")" ]] ||
+        fail "RECUPERACIÓN OMITIDA: configuración OTel de $service cambió concurrentemente"
+    fi
   fi
   if [[ "$explicit_multiple" == true && "$service" == price-audit-svc ]]; then
     cp "$before" "$after"
     restore_price_audit_revision "${H5_PREVIOUS_SERVED_REVISION:-}" "$current"
     exit 0
   fi
-  if [[ "$current" == "$previous_image" ]]; then
+  if [[ "$current" == "$previous_image" ]] && { [[ "$otel_enabled" != true ]] || verify_otel_restored "$before"; }; then
     if [[ "$explicit_multiple" == true ]]; then
       verify_chile_gateway_current_traffic "$previous_image" "$restore_preserved_labels" || fail 'RECUPERACIÓN NO VERIFICADA: Gateway no sirve al 100% una revisión saludable con el digest anterior ni conserva etiquetas'
     fi
@@ -765,6 +783,7 @@ if [[ "$mode" == restore ]]; then
     restore_g5_gateway_revision "$previous_image" "$image" "$marketplace_revision" || fail 'RECUPERACIÓN NO VERIFICADA: Gateway conserva su URL Marketplace y el rollback del label G5 no pudo acreditarse'
     normalize_app "$after" > "$work/after-normalized.json"
     cmp -s "$work/current-normalized.json" "$work/after-normalized.json" || fail 'la configuración cambió durante la recuperación de Gateway etiquetado'
+    verify_otel_restored "$after" || fail 'la configuración OTel no fue restaurada durante la recuperación de Gateway etiquetado'
     printf 'ROLLBACK COORDINADO VERIFICADO: servicio=%s revision=%s image=%s Marketplace_revision=%s.\n' "$service" "$(jq -r '.properties.latestRevisionName' "$after")" "$previous_image" "$marketplace_revision"
     exit 0
   fi
@@ -842,6 +861,7 @@ elif [[ "$destination" == chile-shared ]]; then
       fail 'preflight R16 exige que solo la revisión previa consuma Service Bus'
   fi
 fi
+verify_no_literal_otel_secrets "$before"
 verify_otel_secret "$before"
 previous_otel_env="$(otel_env_snapshot "$before")"
 target_otel_env='[]'
@@ -932,6 +952,8 @@ else
       failure_stage='az containerapp update rechazó imagen/flag de la revisión G5'
     elif ! verify_revision "$image"; then
       failure_stage="verificación latest/ready/health/running: $revision_verify_detail"
+    elif ! verify_otel_env "$revision"; then
+      failure_stage='variables OpenTelemetry ausentes o inconsistentes en la revisión G5 candidata'
     elif ! verify_g5_gateway_revision "$image" "$previous_served_revision" false; then
       failure_stage="revisión G5 no sana, flag H5 incorrecto o tráfico Marketplace modificado: ${g5_route_verify_detail:-sin detalle}"
     elif ! az containerapp revision label add --subscription "$SUBSCRIPTION" --name "$app" --resource-group "$RESOURCE_GROUP" --revision latest --label g5-h5 --output none; then
@@ -1012,7 +1034,7 @@ else
     normalize_app "$after" > "$work/failure-normalized.json" || fail 'RECUPERACIÓN NO VERIFICADA: no se pudo comparar configuración'
     cmp -s "$work/before-normalized.json" "$work/failure-normalized.json" || fail 'RECUPERACIÓN OMITIDA: configuración cambió concurrentemente'
     current="$(container_image "$after" 2>/dev/null || true)"
-    if [[ "$current" == "$previous_image" ]]; then
+    if [[ "$current" == "$previous_image" ]] && { [[ "$otel_enabled" != true ]] || verify_otel_restored "$after"; }; then
       traffic_is_revision "$after" "$previous_served_revision" "$previous_preserved_labels" || fail 'RECUPERACIÓN OMITIDA: tráfico cambió concurrentemente; no se sobrescribe'
       verify_chile_gateway_current_traffic "$previous_image" "$previous_preserved_labels" || fail 'RECUPERACIÓN NO VERIFICADA: revisión anterior perdió salud o etiquetas preservadas'
       if [[ "$service" == price-audit-svc ]]; then
@@ -1046,7 +1068,7 @@ else
   current="$(container_image "$after" 2>/dev/null || true)"
   normalize_app "$after" > "$work/failure-normalized.json" || fail 'ROLLBACK NO VERIFICADO: no se pudo comparar la configuración persistente'
   failure_hash="$(sha256sum "$work/failure-normalized.json" | awk '{print $1}')"
-  if [[ "$gateway_route_profile" == g5-labelled && "$current" == "$previous_image" && "$failure_hash" == "$baseline_hash" ]]; then
+  if [[ "$gateway_route_profile" == g5-labelled && "$current" == "$previous_image" && "$failure_hash" == "$baseline_hash" ]] && { [[ "$otel_enabled" != true ]] || verify_otel_restored "$after"; }; then
     verify_g5_gateway_default_route "$(cat "$after")" "$previous_served_revision" || fail 'Gateway cambió el tráfico Marketplace tras rechazar la actualización; inspección requerida'
     [[ "$(jq '[.properties.configuration.ingress.traffic[]? | select(.label == "g5-h5")] | length' "$after")" == 0 ]] || fail 'actualización rechazada dejó un label G5 inesperado; inspección requerida'
     printf 'ACTUALIZACIÓN NO APLICADA: Gateway conserva imagen/configuración y ruta Marketplace previas.\n' >&2
