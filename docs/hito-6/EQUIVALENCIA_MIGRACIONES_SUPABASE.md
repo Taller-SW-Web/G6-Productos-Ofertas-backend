@@ -1,6 +1,7 @@
 # Equivalencia de Migraciones H6 — Supabase Compartido vs Repositorio Backend
 
-**Estado:** Solo lectura confirmada en Supabase (`slzglmtiyrzygpkiuthf`).  
+**Estado:** Solo lectura confirmada en Supabase (`slzglmtiyrzygpkiuthf`).
+
 **Regla operativa:** **NO volver a ejecutar DDL ni revertir migraciones aplicadas en la base compartida.**
 
 ## 1. Contexto de la renumeración (`0010` → `0012`)
