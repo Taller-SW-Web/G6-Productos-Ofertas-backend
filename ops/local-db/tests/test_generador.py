@@ -50,6 +50,19 @@ class GeneratorTests(unittest.TestCase):
                     path,
                 )
 
+    def test_manifest_verifier_embeds_each_path_and_checksum(self):
+        manifest = [
+            {"repo": "docs", "path": "datos/a.sql", "sha256": "a" * 64},
+            {"repo": "backend", "path": "apps/b/migrations/0002_b.sql", "sha256": "b" * 64},
+        ]
+        sql = GENERATOR.manifest_validation_sql(manifest)
+        self.assertIn("datos/a.sql", sql)
+        self.assertIn("a" * 64, sql)
+        self.assertIn("apps/b/migrations/0002_b.sql", sql)
+        self.assertIn("b" * 64, sql)
+        self.assertIn("<> 2 THEN", sql)
+        self.assertIn("MANIFEST_MISMATCH", sql)
+
     def test_quote_escapes_sql_literals(self):
         self.assertEqual(GENERATOR.quote("owner's local"), "'owner''s local'")
 

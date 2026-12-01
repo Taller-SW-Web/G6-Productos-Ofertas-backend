@@ -86,6 +86,34 @@ def quote(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
 
+def manifest_validation_sql(manifest: list[dict[str, object]]) -> str:
+    expected_rows = ",\n".join(
+        f"({quote(str(row['repo']))},{quote(str(row['path']))},{quote(str(row['sha256']))})"
+        for row in manifest
+    )
+    expected_count = len(manifest)
+    return f'''-- Verifica que el ledger local corresponda exactamente al manifiesto generado.
+DO $manifest_check$
+BEGIN
+ IF current_database() <> 'g6_local' THEN
+   RAISE EXCEPTION 'MANIFEST_CHECK_BLOCKED: solo g6_local';
+ END IF;
+ IF EXISTS (
+   WITH expected(source_repo,source_path,sha256) AS (VALUES
+{expected_rows}
+   )
+   SELECT 1
+   FROM expected e FULL OUTER JOIN g6_local.applied_migrations a
+     USING (source_repo,source_path)
+   WHERE a.sha256::text IS DISTINCT FROM e.sha256
+ ) OR (SELECT count(*) FROM g6_local.applied_migrations) <> {expected_count} THEN
+   RAISE EXCEPTION 'MANIFEST_MISMATCH: applied_migrations no coincide con las {expected_count} fuentes/versiones de este kit';
+ END IF;
+END
+$manifest_check$;
+'''
+
+
 def git_revision(root: Path) -> str:
     result=subprocess.run(
         ['git','-C',str(root),'rev-parse','--verify','HEAD'],
@@ -167,6 +195,7 @@ def main():
         # El ledger local es intencionalmente distinto de los historiales remotos.
         parts.append(f"INSERT INTO g6_local.applied_migrations(source_repo,source_path,sha256) VALUES({quote(repo)},{quote(path)},{quote(sha)});\n")
         manifest.append({'step':i,'repo':repo,'schema':schema,'path':path,'sha256':sha,'self_transaction':own_transaction,'local_adjustments':adjustments})
+    check = manifest_validation_sql(manifest) + '\n' + check
     # Docs/deploy/migrate.py crea este ledger antes de aplicar la primera
     # migración. Replicamos ese comportamiento localmente, sin alterar fuentes.
     ledgers=[]

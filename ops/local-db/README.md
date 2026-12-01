@@ -26,6 +26,14 @@ Este comando realiza el flujo completo:
 5. Carga `sql/seed_demo.sql` y ejecuta `sql/validar_seed_demo.sql` (salvo `-SinSeed`).
 6. Guarda los parámetros de conexión exclusivos del PC en `salida/conexion_local_privada.ps1`.
 
+En una base existente, el instalador compara el ledger `g6_local.applied_migrations` con las 44 rutas y checksums del manifiesto recién generado. Una diferencia de ruta, versión o SHA-256 detiene la ejecución antes de aplicar el seed; la validación no modifica la base. Para probar ambos resultados en la base descartable del kit:
+
+```powershell
+pwsh -NoProfile -File .\ops\local-db\tests\test_manifest_validation.ps1
+```
+
+La prueba confirma primero el manifiesto íntegro, cambia temporalmente un checksum en el contenedor etiquetado del kit, verifica que la validación falle sin alterar el ledger/datos, restaura el checksum y verifica de nuevo.
+
 Para **generar solamente el SQL** (sin Docker, no aplica nada):
 
 ```powershell
@@ -83,14 +91,14 @@ Cambia el usuario según el servicio: `catalog_dev_login`, `taxonomy_dev_login`,
 ## Alcance y limitaciones
 
 1. Replica **solo los ocho esquemas de negocio del backend**, no el servicio completo de Supabase. Las estructuras gestionadas por Supabase (`auth`, `storage`, `realtime`, `vault`) y los buckets/objetos de `catalog-products` y `bulk-private` **no se recrean en Docker PostgreSQL plano**. Si requieres Supabase Storage/Auth local, hay que usar Supabase CLI para levantar la plataforma y adaptar el proceso.
-2. **No incluye los datos existentes ni semillas comerciales**. La base empieza vacía, salvo configuración interna que insertan migraciones. Se deben crear en una etapa independiente seeds artificiales coherentes y deterministas.
+2. No copia datos existentes ni datos comerciales reales. Incluye `sql/seed_demo.sql`, con datos ficticios deterministas que el instalador aplica y valida por defecto; `-SinSeed` permite reconstruir únicamente el esquema.
 3. Los permisos en `90_permisos_locales.sql` son de **desarrollo local**; no son un reemplazo de los grants de Supabase. No se configuran `anon`/`authenticated` ni Data API.
 4. El criterio de 102 tablas y los checks de columnas/triggers verifican **cobertura estructural básica**, no equivalencia byte a byte de absolutamente todas las columnas, defaults, índices y políticas, ni resultados de todos los flujos HTTP/Service Bus.
-5. No se ha ejecutado todavía este kit en Docker/PostgreSQL desde este entorno. Está **preparado y comprobado sintácticamente en Python**, pero necesita la primera ejecución en tu PC para acreditar creación sin errores. Si falla una migración, no inventar un PASS: conservar logs y corregir mediante una nueva versión de kit.
+5. El kit se certificó en Docker con PostgreSQL `17.11`: instalación limpia, validación del seed y segunda ejecución sin duplicaciones. También se probó que el preflight rechaza la base local `postgres` antes de crear schemas. Esta evidencia cubre el esquema y los datos sintéticos; no acredita E2E HTTP, publicación real a Azure Service Bus ni equivalencia con todos los servicios gestionados de Supabase.
 
 **Prohibido usar los SQL de este paquete sobre el proyecto Supabase remoto `slzglmtiyrzygpkiuthf` o cualquier entorno con datos reales.**
 
-## Semillas de demostración H5 (añadidas)
+## Seed de demostración H5
 
 El kit incluye `sql/seed_demo.sql`, un conjunto de **datos totalmente ficticios** para pruebas locales. El instalador **aplica el seed automáticamente** después de crear y validar los ocho esquemas; al final ejecuta `sql/validar_seed_demo.sql`. Para generar una base vacía sin datos comerciales, usa `-SinSeed`.
 
