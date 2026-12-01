@@ -4,7 +4,10 @@
  * DEV: permite SOLO el emulador oficial en loopback y exige namespace centinela.
  */
 import type { DefaultAzureCredential } from '@azure/identity';
-import { ServiceBusClient, type ServiceBusClientOptions } from '@azure/service-bus';
+import {
+  ServiceBusClient,
+  type ServiceBusClientOptions,
+} from '@azure/service-bus';
 
 const LOCAL_NAMESPACE = 'g6-local-emulator.servicebus.windows.net';
 const LOCAL_CONNECTION =
