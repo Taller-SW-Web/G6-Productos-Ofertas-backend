@@ -124,7 +124,10 @@ normalize_app() {
         | .template |= (
             del(.revisionSuffix)
             | .containers |= map(
-                if .name == $target then
+                (if has("env") and (.env | type == "array") then
+                  .env |= map(if has("secretRef") and ((.secretRef // "") != "") and ((.value // "") == "") then del(.value) else . end)
+                else . end)
+                | if .name == $target then
                   del(.image)
                   | if $route_profile == "g5-labelled" then .env = ((.env // []) | map(select(.name != "GATEWAY_G5_H5_ENABLED"))) else . end
                 else . end
