@@ -53,9 +53,9 @@ const MIGRATIONS: readonly MigrationSpec[] = [
     owner: 'po_bulk_owner',
     schema: 'bulk',
     forwardPath:
-      'apps/bulk-svc/migrations/0010_bulk_search_path_and_fk_index.sql',
+      'apps/bulk-svc/migrations/0012_bulk_search_path_and_fk_index.sql',
     rollbackPath:
-      'apps/bulk-svc/migrations/rollback/0010_bulk_search_path_and_fk_index.sql',
+      'apps/bulk-svc/migrations/rollback/0012_bulk_search_path_and_fk_index.sql',
     functions: [
       'bulk.fn_protect_file_manifest_usage()',
       'bulk.fn_set_updated_at()',
