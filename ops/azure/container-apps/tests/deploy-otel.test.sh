@@ -224,7 +224,7 @@ make_state() {
         configuration: {
           activeRevisionsMode: $mode,
           secrets: $secrets,
-          ingress: {external: ($svc == "api-gateway"), fqdn: $fqdn, targetPort: 8080, traffic: $traffic}
+          ingress: {external: ($svc == "api-gateway"), fqdn: $fqdn, allowInsecure: false, targetPort: 8080, traffic: $traffic}
         },
         template: {
           scale: {minReplicas: 1, maxReplicas: 1},
