@@ -1,3 +1,4 @@
+import { createG6ServiceBusClient } from '../g6-local-service-bus-client.js';
 import {
   Inject,
   Injectable,
@@ -213,7 +214,7 @@ export class AuditServiceBusRuntime
         },
       } as unknown as ServiceBusReceiver;
     } else {
-      this.client = new ServiceBusClient(
+      this.client = createG6ServiceBusClient(
         this.config.serviceBus.namespace,
         this.config.serviceBus.managedIdentityClientId
           ? new ManagedIdentityCredential({
