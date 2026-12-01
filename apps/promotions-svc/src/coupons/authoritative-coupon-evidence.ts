@@ -57,26 +57,17 @@ export class AuthoritativeCouponEvidence implements CouponEvidenceProvider<PoolC
       throw new Error('COUPON_EVIDENCE_UNAVAILABLE');
     // Read external evidence before acquiring coupon/promotion row locks. The
     // processor bounds this entire call and already serializes order/operation.
-    const readController = new AbortController();
-    const readSignal = AbortSignal.any([signal, readController.signal]);
-    const sourceRead = this.source.read(command, readSignal).catch((err) => {
-      readController.abort();
+    let facts: DurableCouponFacts;
+    try {
+      facts = await this.source.read(command, signal);
+    } catch (err) {
       console.error(
         `[coupon-evidence] source.read error for order=${command.data.order_id}:`,
         err,
       );
       throw err;
-    });
-    const inventoryRead = this.inventory
-      ? this.inventory.confirms(command, readSignal).catch((err) => {
-          readController.abort();
-          throw err;
-        })
-      : Promise.resolve(undefined);
-    const [facts, inventoryConfirmed] = await Promise.all([
-      sourceRead,
-      inventoryRead,
-    ]);
+    }
+    const inventoryConfirmed = await this.inventory?.confirms(command, signal);
     signal.throwIfAborted();
     const proof: ConsumptionEvidence = {
       orderId: facts.orderId,
