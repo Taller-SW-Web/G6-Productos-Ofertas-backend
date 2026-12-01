@@ -201,6 +201,18 @@ jobs:
         G6_DOCS_ROOT: ${{ github.workspace }}/.ci/G6-Productos-Ofertas-docs
         CATALOG_POSTGRES_ONLY: '1'
       run: npm run test:e2e
+    - name: Certificar migraciones, search_path, índices FK y rollbacks H6 en PostgreSQL 17 descartable
+      run: |
+        mkdir -p .ci/evidence/h6-migrations
+        npx vitest run --config vitest.config.e2e.ts tests/h6/h6-migrations-audit.postgres.e2e-spec.ts --reporter=verbose --reporter=json --outputFile.json=.ci/evidence/h6-migrations/results.json --reporter=junit --outputFile.junit=.ci/evidence/h6-migrations/junit.xml
+        printf 'backend=%s\nbackend_tree=%s\n' "$(git rev-parse HEAD)" "$(git rev-parse HEAD^{tree})" > .ci/evidence/h6-migrations/revisions.txt
+    - name: Conservar evidencia PostgreSQL 17 de migraciones H6
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: h6-migrations-postgres-${{ github.sha }}
+        path: .ci/evidence/h6-migrations/
+        if-no-files-found: error
     - name: Probar integraciones H5 Catalog Bulk Inventory con PostgreSQL descartable
       env:
         G6_E2E_DOCS_PATH: ${{ github.workspace }}/.ci/G6-Productos-Ofertas-docs
