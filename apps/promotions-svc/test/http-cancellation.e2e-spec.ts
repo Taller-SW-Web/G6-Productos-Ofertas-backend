@@ -128,9 +128,10 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       calls.push(url.pathname);
       if (url.pathname.includes(holdAt)) {
         held = res;
+        const responseClosed = closed;
         res.once('close', () => {
-          closeAt = performance.now();
-          closed.resolve();
+          if (closed === responseClosed) closeAt = performance.now();
+          responseClosed.resolve();
         });
         seen.resolve();
         return;
@@ -325,6 +326,51 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       body: { result_amount: 80, promotion_id: null },
     });
   });
+  it.each([true, false])(
+    'shares the recommendation deadline after a slow origin read (candidate responds: %s)',
+    async (candidateResponds) => {
+      holdAt = '/productos/ORIGIN';
+      read.mockResolvedValueOnce(true).mockResolvedValueOnce([
+        {
+          id: randomUUID(),
+          recommendationType: 'CROSS_SELL',
+          priority: 1,
+          items: [{ productId: 'REC', itemOrder: 1 }],
+        },
+      ]);
+      const response = open(
+        '/api/v1/recomendaciones?productoId=ORIGIN&canal=MARKETPLACE',
+        'recomendaciones:leer',
+      );
+      await within(seen.promise, 2000);
+      await delay(2600);
+      const originResponse = held;
+      holdAt = '/productos/REC';
+      seen = deferred<void>();
+      closed = deferred<void>();
+      originResponse.setHeader('Content-Type', 'application/json');
+      originResponse.end(JSON.stringify(product('ORIGIN')));
+      await within(seen.promise, 1000);
+      if (candidateResponds) {
+        held.setHeader('Content-Type', 'application/json');
+        held.end(JSON.stringify(product('REC')));
+      }
+      expect(await within(response, 2200)).toMatchObject(
+        candidateResponds
+          ? {
+              status: 200,
+              body: {
+                recommendations: [{ product_id: 'REC', current_price: 80 }],
+              },
+            }
+          : {
+              status: 503,
+              body: { code: 'SERVICIO_NO_DISPONIBLE', correlationId: trace },
+            },
+      );
+      await within(closed.promise, 1500);
+    },
+  );
   it('still times out a hanging upstream while the client remains connected', async () => {
     holdAt = '/contexto';
     const started = performance.now();

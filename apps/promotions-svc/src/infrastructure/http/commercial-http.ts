@@ -335,11 +335,13 @@ export class HttpCommercialContext implements CommercialContext {
           channelId,
           bounded,
           context?.correlationId,
+          context,
         );
         return p
           ? { active: true, channelEligible: true, categoryId: p.categoryId }
           : { active: false, channelEligible: false, categoryId: '' };
       },
+      context,
     );
   }
 
@@ -428,7 +430,14 @@ export class HttpCommercialContext implements CommercialContext {
           positiveSkus,
           bounded,
           (sku, signal) =>
-            this.price(sku, channelId, at, signal, context?.correlationId),
+            this.price(
+              sku,
+              channelId,
+              at,
+              signal,
+              context?.correlationId,
+              context,
+            ),
         );
         const prices = new Map(
           positiveSkus.map((sku, index) => [sku, priceRows[index]]),
