@@ -1,4 +1,4 @@
-# Emulador OFICIAL; solo entorno local G6. SQL Edge es dependencia privada.
+# Emulador oficial; SQL Edge provisional observado compatible. No publicar SQL.
 name: g6-servicebus-local
 services:
   emulator:

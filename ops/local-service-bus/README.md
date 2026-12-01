@@ -1,6 +1,6 @@
 # G6 · Azure Service Bus Emulator — paquete local H5
 
-**Estado:** paquete preparado y comprobado estáticamente, **NO** certificado contra contenedores Docker en esta máquina. Para certificarlo hay que ejecutarlo en Windows con Docker Desktop/WSL2. No se modifica Azure, Supabase ni ninguno de los repositorios remotos.
+**Estado:** Docker y smoke AMQP verificados en local: emulador ready y 19/19 colas PASS el 2026-12-01. La evidencia detallada está en Docs H6. No acredita integración funcional de microservicios. No modifica Azure, Supabase ni servicios remotos.
 
 ## 1. Qué contiene
 
@@ -14,10 +14,10 @@
 ## 2. Requisitos
 
 - Windows 10/11 con **Docker Desktop + WSL2** y Docker Linux operativo.
-- Al menos **2 GB RAM y 5 GB de disco libres** para el emulador según Microsoft. Conviene asignar más RAM considerando SQL Server + backend + PostgreSQL.
+- Al menos **2 GB RAM y 5 GB de disco libres** para el emulador según Microsoft. Conviene asignar más RAM considerando el backend y PostgreSQL; el runtime SQL actual es provisional Azure SQL Edge.
 - **PowerShell 5.1+** y **Node.js 20+** con npm para ejecutar las pruebas AMQP.
 - Internet en el primer `docker compose up` (descarga de imágenes oficiales) y el primer `npm install` del cliente de prueba.
-- Aceptar personalmente las licencias del emulador y de SQL Server. Este paquete **no acepta licencias por ti**.
+- Aceptar personalmente las licencias del emulador y del motor SQL local. Este paquete **no acepta licencias por ti**.
 
 ## 3. Uso rápido (PowerShell, en la carpeta extraída)
 
@@ -73,7 +73,7 @@ En `backend/INTEGRACION_BACKEND.md` hay instrucciones y un parche **opcional** q
 
 - `./scripts/Iniciar-G6Bus.ps1` falla: verifica Docker Desktop (modo contenedores Linux y WSL2), espacio y RAM; ejecuta `docker compose --env-file .env logs --tail 100` desde la raíz.
 - Puerto ocupado: `Get-NetTCPConnection -LocalPort 5672,5300 -State Listen` y cierra el servicio que lo use. Intencionadamente **no** exponemos puertos distintos a localhost.
-- `SQL Server not ready`: espera a que `Azure SQL Edge` termine de iniciar; verifica `docker compose --env-file .env logs mssql`.
+- `SQL dependency not ready`: espera a que `Azure SQL Edge` termine de iniciar; verifica `docker compose --env-file .env logs mssql`.
 - SDK no obtiene mensaje: detén otros consumidores de la misma cola; la prueba es de receptor exclusivo.
 - Fallo de configuración al iniciar microservicio: verifica `NODE_ENV=development`, que el *adaptador* esté aplicado, que `SERVICE_BUS_NAMESPACE_FQDN` conserve el namespace ficticio aceptado sintácticamente y que `G6_ISOLATED_SERVICE_BUS_URL` no exista.
 - Comportamiento inesperado tras cambios en `config/Config.json`: recrea el emulador conscientemente con `./scripts/Recrear-G6Bus.ps1 -ConfirmarBorrado` (pierde mensajes locales).
@@ -92,3 +92,10 @@ En `backend/INTEGRACION_BACKEND.md` hay instrucciones y un parche **opcional** q
 La configuración contiene las 19 colas de H5: la cola piloto g6.price-audit.from.pricing y las 18 entradas 	opologyQueues de ops/azure/service-bus/main.bicep. El manifiesto identifica este origen. El TTL local máximo es una hora (PT1H); Azure usa 14 días (P14D). Los mensajes expirados van a DLQ y MaxDeliveryCount es 10.
 
 Este paquete instala solo el emulador y herramientas locales. El adaptador incluido es candidato y no se aplica aquí. La integración de runtimes debe revisarse en un PR separado servicio por servicio, sin alterar Outbox, Inbox, reintentos ni deduplicación.
+
+
+## Decisión temporal de motor SQL
+
+Se probó de nuevo mcr.microsoft.com/mssql/server:2022-latest (linux/amd64) con Docker Engine 29.9.3. SQL Server salió con código 1 y el log exacto Can't find package [system]; searched in the following locations: /opt/mssql/bin /opt/mssql/bin/../lib /, por lo que el emulador no obtuvo conexión SQL ni readiness. Docker tenía 16 CPU y unos 3.64 GiB asignados; el contenedor SQL Server tuvo 0. No se observó presión de memoria como causa. El digest disponible fue sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f. No se identificó una imagen SQL Server vigente/soportada alternativa compatible que pudiera comprobarse en esta ejecución.
+
+Se conserva temporalmente mcr.microsoft.com/azure-sql-edge:latest (digest sha256:902628a8be89e35dfb7895ca31d602974c7bafde4d583a0d0873844feb1c42cf), solo en red Compose interna y sin puerto publicado. Con esta imagen, el health devolvió HTTP 200 y el smoke SDK real pasó 19/19. Esto es compatibilidad observada, **no una declaración de soporte oficial del emulador**. Azure SQL Edge está retirado/depreciado por Microsoft; debe reemplazarse cuando haya una dependencia SQL vigente compatible y validada. La deuda técnica impide considerar este motor una solución permanente.
