@@ -35,6 +35,9 @@ import {
   valid,
   correlationId,
 } from './http-validation.js';
+
+const BASKET_CONTEXT_TIMEOUT_MS = 4000;
+
 const iso = (s: string) => new Date(s).toISOString();
 export function promotionDto(p: PromotionQueryRow) {
   if (!p.policy) throw new Error('INCOMPLETE_PROMOTION_POLICY');
@@ -255,8 +258,8 @@ export class PromotionsQueryService {
         const commercialTrace: CommercialReadContext = {
           ...context,
           at,
-          deadlineAt: performance.now() + 2500,
-          deadlineMs: 2500,
+          deadlineAt: performance.now() + BASKET_CONTEXT_TIMEOUT_MS,
+          deadlineMs: BASKET_CONTEXT_TIMEOUT_MS,
           observe: (event) =>
             this.logger.commercialStage({
               correlationId: context.correlationId,

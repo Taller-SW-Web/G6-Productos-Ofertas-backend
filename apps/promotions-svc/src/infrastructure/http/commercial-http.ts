@@ -49,12 +49,15 @@ export class HttpCommercialContext implements CommercialContext {
     work: (signal: AbortSignal) => Promise<T>,
     context?: CommercialReadContext,
   ): Promise<T> {
+    const milliseconds = context?.deadlineMs ?? 2500;
     const remaining =
       context?.deadlineAt === undefined
-        ? 2500
+        ? milliseconds
         : Math.max(
             1,
-            Math.floor(Math.min(2500, context.deadlineAt - performance.now())),
+            Math.floor(
+              Math.min(milliseconds, context.deadlineAt - performance.now()),
+            ),
           );
     try {
       signal?.throwIfAborted();
