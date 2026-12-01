@@ -72,7 +72,7 @@ export function createH4CatalogClient(env: NodeJS.ProcessEnv = process.env) {
             ...tls,
             method: 'GET',
             headers,
-            signal: AbortSignal.timeout(2000),
+            signal: AbortSignal.timeout(3500),
           },
           (res) => {
             const resultHeaders = new Headers();

@@ -290,15 +290,24 @@ describe('Pricing -> Catalog: contrato HTTP privado', () => {
     }
     expect(received).toEqual([]);
   });
+  it('tolera latencia fría de Catalog superior a 2000 ms dentro del plazo de 3500 ms', async () => {
+    delay = 2400;
+    await expect(
+      new CatalogContextHttp(
+        config(),
+        async () => 'fixture-service-token',
+      ).resolve(sku),
+    ).resolves.toEqual(body);
+  }, 10_000);
   it('limita el tiempo de respuesta HTTP', async () => {
-    delay = 2200;
+    delay = 3700;
     await expect(
       new CatalogContextHttp(
         config(),
         async () => 'fixture-service-token',
       ).resolve(sku),
     ).rejects.toMatchObject({ status: 503 });
-  });
+  }, 10_000);
   it('resuelve un lote privado con identidades opacas, duplicados y ausencias por fila', async () => {
     const missing = 'SKU sin, coma / á?';
     const skus = [sku, missing, sku];
