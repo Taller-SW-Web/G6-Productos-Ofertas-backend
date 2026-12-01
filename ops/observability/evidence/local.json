@@ -1,0 +1,51 @@
+{
+  "sha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
+  "workingTree": true,
+  "node": "v24.22.3",
+  "environment": "isolated-local",
+  "timestamp": "2026-12-01T17:58:45.895Z",
+  "checks": [
+    {
+      "scenario": "nine isolated SDK processes: identity, startup order, one server span and OTLP export",
+      "result": "PASS"
+    },
+    {
+      "scenario": "disabled SDK preserves HTTP 202 and produces no exports",
+      "result": "PASS"
+    },
+    {
+      "scenario": "W3C valid/absent/malformed, correlation, 200/400/401/403/429/5xx, exception, timeout and abort",
+      "result": "PASS"
+    },
+    {
+      "scenario": "untrusted incoming context can be restarted without changing authentication",
+      "result": "PASS"
+    },
+    {
+      "scenario": "exporter outage preserves writes exactly once, 2 MiB streaming upload and streaming response",
+      "result": "PASS"
+    },
+    {
+      "scenario": "real PostgreSQL 17: HTTP-to-fetch-to-HTTP-to-pg, parent-child dependency, duration and controlled SQL error",
+      "result": "PASS"
+    },
+    {
+      "scenario": "real Nest Gateway → Catalog → PostgreSQL 17; signed local identity, unchanged auth 401, correlation and complete W3C graph",
+      "result": "PASS"
+    },
+    {
+      "scenario": "real Service Bus emulator: 19 queues, producer/process/settlement, context links, abandon/redelivery, isolated DLQ and recovery",
+      "result": "PASS",
+      "processed": 19,
+      "retries": 1,
+      "deadletters": 1,
+      "duplicateDeliveries": 1,
+      "transportFailures": 1
+    },
+    {
+      "scenario": "OTLP traces, metrics and logs exported; no passwords/JWT/payload/SQL text",
+      "result": "PASS"
+    }
+  ],
+  "spans": 146
+}

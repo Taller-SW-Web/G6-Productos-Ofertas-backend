@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -369,11 +370,13 @@ export class TaxonomyServiceBusRuntime {
       );
     }
     const receiver = this.config.receiveEnabled
-      ? this.client.createReceiver(catalogTaxonomyQueue, {
-          receiveMode: 'peekLock',
-          skipParsingBodyAsJson: true,
-          maxAutoLockRenewalDurationInMs: 60_000,
-        })
+      ? observeReceiver(
+          this.client.createReceiver(catalogTaxonomyQueue, {
+            receiveMode: 'peekLock',
+            skipParsingBodyAsJson: true,
+            maxAutoLockRenewalDurationInMs: 60_000,
+          }),
+        )
       : undefined;
     this.receiver = receiver;
     const sender = this.config.sendEnabled

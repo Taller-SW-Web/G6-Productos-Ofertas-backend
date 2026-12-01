@@ -1,3 +1,4 @@
-import { startCatalog } from './bootstrap.js';
+import { initialize } from '@g6/observability';
 
-await startCatalog();
+await initialize('catalog-svc');
+await import('./application.js');

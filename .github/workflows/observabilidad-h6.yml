@@ -1,0 +1,37 @@
+name: Observabilidad integral H6 (aislada)
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: h6-observabilidad-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  observabilidad:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: npm
+      - run: npm ci
+      - run: npm run build:all
+      - run: npm run test:observability
+      - run: node ops/observability/build-workbook.mjs && git diff --exit-code -- ops/observability/workbook.json
+      - run: az bicep build --file ops/observability/main.bicep --stdout > /tmp/h6-observability.arm.json
+      - run: node ops/observability/validate-arm.mjs /tmp/h6-observability.arm.json
+      - name: HTTP, PostgreSQL 17, OTLP y 19 colas en laboratorio descartable
+        env:
+          H6_ACCEPT_EULA: Y
+        run: npm run test:observability:integration
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: observabilidad-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ops/observability/evidence/*.json

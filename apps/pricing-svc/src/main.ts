@@ -1,3 +1,4 @@
-import { startPricing } from './bootstrap.js';
+import { initialize } from '@g6/observability';
 
-await startPricing();
+await initialize('pricing-svc');
+await import('./application.js');

@@ -1,0 +1,1141 @@
+{
+  "recovery": "NOT_EXECUTED",
+  "timestamp": "2026-12-01T17:54:30.9502270Z",
+  "schemas": {
+    "AppTraces": [
+      {
+        "ColumnName": "TenantId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "TimeGenerated",
+        "ColumnType": "datetime",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Message",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SeverityLevel",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Properties",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Measurements",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ParentId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SyntheticSource",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SessionId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAuthenticatedId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAccountId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleInstance",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientModel",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientOS",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientIP",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCity",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientStateOrProvince",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCountryOrRegion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientBrowser",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResourceGUID",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "IKey",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SDKVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ItemCount",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ReferencedItemId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ReferencedType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SourceSystem",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Type",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "_ResourceId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      }
+    ],
+    "AppMetrics": [
+      {
+        "ColumnName": "TenantId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "TimeGenerated",
+        "ColumnType": "datetime",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Name",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ItemCount",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Sum",
+        "ColumnType": "real",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Min",
+        "ColumnType": "real",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Max",
+        "ColumnType": "real",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Properties",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ParentId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SyntheticSource",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SessionId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAuthenticatedId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAccountId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleInstance",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientModel",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientOS",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientIP",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCity",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientStateOrProvince",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCountryOrRegion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientBrowser",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResourceGUID",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "IKey",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SDKVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SourceSystem",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Type",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "_ResourceId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      }
+    ],
+    "AppExceptions": [
+      {
+        "ColumnName": "TenantId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "TimeGenerated",
+        "ColumnType": "datetime",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ProblemId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "HandledAt",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ExceptionType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Message",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Assembly",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Method",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OuterType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OuterMessage",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OuterAssembly",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OuterMethod",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "InnermostType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "InnermostMessage",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "InnermostAssembly",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "InnermostMethod",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SeverityLevel",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Details",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Properties",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Measurements",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ParentId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SyntheticSource",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SessionId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAuthenticatedId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAccountId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleInstance",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientModel",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientOS",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientIP",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCity",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientStateOrProvince",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCountryOrRegion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientBrowser",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResourceGUID",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "IKey",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SDKVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ItemCount",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SourceSystem",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Type",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "_ResourceId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      }
+    ],
+    "AppDependencies": [
+      {
+        "ColumnName": "TenantId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "TimeGenerated",
+        "ColumnType": "datetime",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Id",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Target",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "DependencyType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Name",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Data",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Success",
+        "ColumnType": "bool",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResultCode",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "DurationMs",
+        "ColumnType": "real",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "PerformanceBucket",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Properties",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Measurements",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ParentId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SyntheticSource",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SessionId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAuthenticatedId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAccountId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleInstance",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientModel",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientOS",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientIP",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCity",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientStateOrProvince",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCountryOrRegion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientBrowser",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResourceGUID",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "IKey",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SDKVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ItemCount",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ReferencedItemId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ReferencedType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SourceSystem",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Type",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "_ResourceId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      }
+    ],
+    "AppRequests": [
+      {
+        "ColumnName": "TenantId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "TimeGenerated",
+        "ColumnType": "datetime",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Id",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Source",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Name",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Url",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Success",
+        "ColumnType": "bool",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResultCode",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "DurationMs",
+        "ColumnType": "real",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "PerformanceBucket",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Properties",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Measurements",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "OperationLinks",
+        "ColumnType": "dynamic",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ParentId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SyntheticSource",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SessionId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAuthenticatedId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "UserAccountId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleName",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "AppRoleInstance",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientModel",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientOS",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientIP",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCity",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientStateOrProvince",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientCountryOrRegion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ClientBrowser",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ResourceGUID",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "IKey",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SDKVersion",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ItemCount",
+        "ColumnType": "int",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ReferencedItemId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "ReferencedType",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "SourceSystem",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "Type",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      },
+      {
+        "ColumnName": "_ResourceId",
+        "ColumnType": "string",
+        "TableName": "PrimaryResult"
+      }
+    ]
+  },
+  "baseline": [],
+  "sha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
+  "workingTree": true,
+  "workspace": {
+    "customerId": "930e736b-ed6f-4e3a-b145-c60b3eeef893",
+    "id": "/subscriptions/fef42188-accd-4470-ae88-78f583eb4906/resourceGroups/rg-g6-aca-chile/providers/Microsoft.OperationalInsights/workspaces/law-g6-apim-chile",
+    "retention": 30
+  },
+  "deadletterMetric": {
+    "aggregation": ["Average", "Minimum", "Maximum"],
+    "dimensions": [
+      {
+        "localizedValue": "EntityName",
+        "value": "EntityName"
+      }
+    ],
+    "name": "DeadletteredMessages"
+  },
+  "queries": [
+    {
+      "name": "schema/AppRequests",
+      "result": "PASS",
+      "rows": 41
+    },
+    {
+      "name": "schema/AppDependencies",
+      "result": "PASS",
+      "rows": 41
+    },
+    {
+      "name": "schema/AppTraces",
+      "result": "PASS",
+      "rows": 34
+    },
+    {
+      "name": "schema/AppExceptions",
+      "result": "PASS",
+      "rows": 46
+    },
+    {
+      "name": "schema/AppMetrics",
+      "result": "PASS",
+      "rows": 33
+    },
+    {
+      "name": "workbook/signals",
+      "result": "PASS",
+      "rows": 9
+    },
+    {
+      "name": "workbook/http",
+      "result": "PASS",
+      "rows": 0
+    },
+    {
+      "name": "workbook/dependencies",
+      "result": "PASS",
+      "rows": 0
+    },
+    {
+      "name": "workbook/messaging",
+      "result": "PASS",
+      "rows": 0
+    },
+    {
+      "name": "workbook/traces",
+      "result": "PASS",
+      "rows": 0
+    },
+    {
+      "name": "workbook/logs",
+      "result": "PASS",
+      "rows": 0
+    },
+    {
+      "name": "alert/5xx-query-fixture-Azure-engine",
+      "result": "PASS",
+      "rows": 1
+    },
+    {
+      "name": "baseline/24h-read-only",
+      "result": "PASS",
+      "rows": 0
+    }
+  ],
+  "deployment": "NOT_EXECUTED",
+  "namespace": {
+    "id": "/subscriptions/fef42188-accd-4470-ae88-78f583eb4906/resourceGroups/rg-g6-aca-chile/providers/Microsoft.ServiceBus/namespaces/g6-sb-h5-chile-261127",
+    "sku": "Basic",
+    "status": "Active"
+  },
+  "ingestion": "NOT_ENABLED_BY_THIS_TASK",
+  "containerApps": [
+    {
+      "max": 1,
+      "min": 1,
+      "name": "bulk-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "price-audit-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "inventory-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "taxonomy-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "promotions-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "catalog-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "pricing-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "combos-svc",
+      "running": "Running"
+    },
+    {
+      "max": 1,
+      "min": 1,
+      "name": "api-gateway",
+      "running": "Running"
+    }
+  ],
+  "notifications": "NOT_EXECUTED",
+  "environment": "Azure-read-only"
+}

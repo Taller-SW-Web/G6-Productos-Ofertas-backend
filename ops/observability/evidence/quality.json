@@ -1,0 +1,88 @@
+{
+  "azureAlertNotifications": "NOT_EXECUTED",
+  "baseSha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
+  "azureIngestion": "NOT_ENABLED",
+  "node": "v24.22.3",
+  "ciFinalHead": "PENDING",
+  "checks": [
+    {
+      "command": "node node_modules/typescript/bin/tsc --build --noEmit",
+      "result": "PASS"
+    },
+    {
+      "result": "PASS",
+      "command": "node node_modules/typescript/bin/tsc --build",
+      "components": 9
+    },
+    {
+      "result": "PASS",
+      "command": "node node_modules/oxlint/bin/oxlint apps/",
+      "note": "warnings preexistentes, sin errores"
+    },
+    {
+      "command": "node node_modules/prettier/bin/prettier.cjs --check apps/**/*.ts",
+      "result": "PASS"
+    },
+    {
+      "result": "PASS",
+      "command": "node node_modules/vitest/vitest.mjs run --maxWorkers=2",
+      "note": "Corrige prueba de ruta bootstrap Combos; regresiones focalizadas posteriores también PASS",
+      "passed": 2982,
+      "skipped": 106
+    },
+    {
+      "result": "PASS",
+      "command": "node node_modules/vitest/vitest.mjs run --config vitest.config.e2e.ts apps/api-gateway/test/routing.e2e-spec.ts apps/api-gateway/test/observability-and-resilience.e2e-spec.ts apps/api-gateway/test/phase1-expanded-transport.e2e-spec.ts --maxWorkers=2",
+      "passed": 523
+    },
+    {
+      "result": "PASS",
+      "command": "node --test ops/observability/test/runtime.test.mjs",
+      "passed": 6
+    },
+    {
+      "result": "PASS",
+      "command": "node ops/observability/test/integration.mjs",
+      "evidence": "local.json"
+    },
+    {
+      "command": "az bicep build --file ops/observability/main.bicep --stdout",
+      "result": "PASS"
+    },
+    {
+      "command": "node ops/observability/validate-arm.mjs <compiled-template>",
+      "result": "PASS"
+    },
+    {
+      "result": "PASS",
+      "command": "./ops/observability/validate-azure.ps1",
+      "queries": 13,
+      "evidence": "azure-read-only.json"
+    },
+    {
+      "result": "PASS",
+      "command": "npm audit --audit-level=moderate --json",
+      "vulnerabilities": 0
+    },
+    {
+      "command": "docker build -f Dockerfile.service --build-arg SERVICE_NAME=api-gateway -t g6-h6-gateway:local .",
+      "result": "PASS"
+    },
+    {
+      "command": "docker run --rm g6-h6-gateway:local node <package-import-smoke>",
+      "result": "PASS"
+    },
+    {
+      "result": "SKIPPED",
+      "command": "Bulk messaging E2E sin BULK_TEST_POSTGRES",
+      "skipped": 18
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "timestamp": "2026-12-01T18:01:48.9566911Z",
+  "azureDeployment": "NOT_EXECUTED",
+  "workingTree": true
+}

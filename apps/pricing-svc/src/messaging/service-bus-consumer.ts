@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import { createG6ServiceBusClient } from '../g6-local-service-bus-client.js';
 import {
   Inject,
@@ -323,10 +324,12 @@ export class PricingServiceBusConsumer
         this.receivers.delete(queue);
       }
 
-      const receiver = this.client.createReceiver(queue, {
-        receiveMode: 'peekLock',
-        skipParsingBodyAsJson: true,
-      });
+      const receiver = observeReceiver(
+        this.client.createReceiver(queue, {
+          receiveMode: 'peekLock',
+          skipParsingBodyAsJson: true,
+        }),
+      );
       await receiver.peekMessages(1);
       if (this.stopped) {
         await receiver.close().catch(() => undefined);

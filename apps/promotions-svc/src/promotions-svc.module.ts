@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import {
@@ -54,6 +55,7 @@ import {
     CouponH5Controller,
   ],
   providers: [
+    telemetryLifecycle,
     ...couponProviders,
     { provide: PROMOTIONS_CLOCK, useValue: { now: () => new Date() } },
     PromotionsQueryService,
