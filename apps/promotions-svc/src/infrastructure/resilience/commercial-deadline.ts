@@ -22,10 +22,11 @@ export class BoundedCommercialContext implements CommercialContext {
     parent?: AbortSignal,
   ): Promise<T> {
     const started = performance.now();
-    const deadlineAt = context?.deadlineAt ?? started + this.milliseconds;
+    const milliseconds = context?.deadlineMs ?? this.milliseconds;
+    const deadlineAt = context?.deadlineAt ?? started + milliseconds;
     if (context) {
       context.deadlineAt = deadlineAt;
-      context.deadlineMs = this.milliseconds;
+      context.deadlineMs = milliseconds;
       context.pendingStages ??= new Map();
     }
     let deadlineSnapshot: CommercialPendingStage[] | undefined;
@@ -45,9 +46,7 @@ export class BoundedCommercialContext implements CommercialContext {
         },
         Math.max(
           1,
-          Math.floor(
-            Math.min(this.milliseconds, deadlineAt - performance.now()),
-          ),
+          Math.floor(Math.min(milliseconds, deadlineAt - performance.now())),
         ),
       );
       context?.observe?.({
@@ -55,7 +54,7 @@ export class BoundedCommercialContext implements CommercialContext {
         stage: 'commercial_context',
         durationMs: performance.now() - started,
         outcome: 'success',
-        deadlineMs: this.milliseconds,
+        deadlineMs: milliseconds,
         budgetRemainingMs: Math.max(0, deadlineAt - performance.now()),
       });
       return result;
@@ -106,7 +105,7 @@ export class BoundedCommercialContext implements CommercialContext {
             : inputError
               ? 'COMMERCIAL_INPUT_REJECTED'
               : 'COMMERCIAL_CONTEXT_FAILED',
-        deadlineMs: this.milliseconds,
+        deadlineMs: milliseconds,
         budgetRemainingMs: Math.max(0, deadlineAt - performance.now()),
         ...(pendingStageCount === undefined ? {} : { pendingStageCount }),
         ...(pendingStages === undefined ? {} : { pendingStages }),
@@ -117,10 +116,10 @@ export class BoundedCommercialContext implements CommercialContext {
       if (timeout || cancelled) context?.pendingStages?.clear();
       if (timeout) {
         const timeoutDetail = exhaustedStage
-          ? `deadline de ${this.milliseconds} ms agotado en ${exhaustedStage}`
+          ? `deadline de ${milliseconds} ms agotado en ${exhaustedStage}`
           : snapshotKnown
-            ? `deadline de ${this.milliseconds} ms agotado; ${pending.length} lecturas pendientes`
-            : `deadline de ${this.milliseconds} ms agotado; etapa no atribuible (snapshot de lecturas desconocido)`;
+            ? `deadline de ${milliseconds} ms agotado; ${pending.length} lecturas pendientes`
+            : `deadline de ${milliseconds} ms agotado; etapa no atribuible (snapshot de lecturas desconocido)`;
         throw new CommercialDependencyError(
           operation,
           'Catálogo/Pricing + integración G6',

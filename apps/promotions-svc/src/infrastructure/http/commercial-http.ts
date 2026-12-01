@@ -49,12 +49,15 @@ export class HttpCommercialContext implements CommercialContext {
     work: (signal: AbortSignal) => Promise<T>,
     context?: CommercialReadContext,
   ): Promise<T> {
+    const milliseconds = context?.deadlineMs ?? 2500;
     const remaining =
       context?.deadlineAt === undefined
-        ? 2500
+        ? milliseconds
         : Math.max(
             1,
-            Math.floor(Math.min(2500, context.deadlineAt - performance.now())),
+            Math.floor(
+              Math.min(milliseconds, context.deadlineAt - performance.now()),
+            ),
           );
     try {
       signal?.throwIfAborted();
@@ -332,11 +335,13 @@ export class HttpCommercialContext implements CommercialContext {
           channelId,
           bounded,
           context?.correlationId,
+          context,
         );
         return p
           ? { active: true, channelEligible: true, categoryId: p.categoryId }
           : { active: false, channelEligible: false, categoryId: '' };
       },
+      context,
     );
   }
 
@@ -425,7 +430,14 @@ export class HttpCommercialContext implements CommercialContext {
           positiveSkus,
           bounded,
           (sku, signal) =>
-            this.price(sku, channelId, at, signal, context?.correlationId),
+            this.price(
+              sku,
+              channelId,
+              at,
+              signal,
+              context?.correlationId,
+              context,
+            ),
         );
         const prices = new Map(
           positiveSkus.map((sku, index) => [sku, priceRows[index]]),

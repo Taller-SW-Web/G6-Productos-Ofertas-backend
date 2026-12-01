@@ -5,6 +5,7 @@ import {
   CommercialDependencyError,
   CommercialInputError,
 } from '../../domain/commercial-context.js';
+import { BoundedCommercialContext } from '../resilience/commercial-deadline.js';
 
 // Explicit synthetic DTO server. It proves real HTTP transport and internal
 // contract mapping only; neither G7 grants nor provider deployment is claimed.
@@ -46,9 +47,12 @@ async function fixture(
   change: (
     url: URL,
     value: unknown,
-  ) => { status?: number; body?: unknown; location?: string } = (_u, body) => ({
-    body,
-  }),
+  ) => {
+    status?: number;
+    body?: unknown;
+    location?: string;
+    delayMs?: number;
+  } = (_u, body) => ({ body }),
 ) {
   const calls: URL[] = [];
   const correlations: string[] = [];
@@ -94,11 +98,15 @@ async function fixture(
                   .map((sku) => ({ sku, status: 'STOCK_BAJO' })),
               };
     const result = change(url, raw);
-    response.writeHead(result.status ?? 200, {
-      'content-type': 'application/json',
-      ...(result.location ? { location: result.location } : {}),
-    });
-    response.end(JSON.stringify(result.body ?? {}));
+    const send = () => {
+      response.writeHead(result.status ?? 200, {
+        'content-type': 'application/json',
+        ...(result.location ? { location: result.location } : {}),
+      });
+      response.end(JSON.stringify(result.body ?? {}));
+    };
+    if (result.delayMs === undefined) send();
+    else setTimeout(send, result.delayMs).unref();
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -125,6 +133,30 @@ async function fixture(
 }
 
 describe('Candidate commercial HTTP client #72/#73', () => {
+  it('completes both authenticated reads within the basket deadline when Catalog is slow', async () => {
+    await fixture(
+      async (client, calls) => {
+        const result = await new BoundedCommercialContext(client).basket(
+          basket,
+          at,
+          undefined,
+          { at, deadlineMs: 4000 },
+        );
+        expect(result.lines).toMatchObject([
+          { productId: 'P', sku: 'S-P', regular: '100', offer: '80' },
+        ]);
+        expect(calls.map((url) => url.pathname)).toEqual([
+          '/api/v1/productos/P',
+          '/api/v1/precios/skus/S-P',
+        ]);
+      },
+      (url, body) => ({
+        body,
+        delayMs: url.pathname.startsWith('/api/v1/productos/') ? 2300 : 650,
+      }),
+    );
+  });
+
   it('uses one caller instant and correlation across origin, inventory and prices', async () => {
     await fixture(async (client, calls, traces) => {
       const context = {
