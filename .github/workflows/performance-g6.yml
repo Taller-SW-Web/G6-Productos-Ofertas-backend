@@ -401,6 +401,46 @@ jobs:
         path: .ci/performance/pricing-individual/
         if-no-files-found: warn
         retention-days: 30
+  pricing_commercial_batch_performance:
+    name: Ejecutar benchmark comercial C3 de Pricing en PostgreSQL aislado
+    if: inputs.component == 'pricing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs:
+    - preflight
+    permissions:
+      contents: read
+    steps:
+    - name: Obtener revisión candidata
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ needs.preflight.outputs.candidate_sha }}
+        persist-credentials: false
+    - name: Preparar Node.js y dependencias
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24.15.0
+        cache: npm
+    - name: Instalar dependencias de forma reproducible
+      run: npm ci
+    - name: Verificar Docker desechable
+      run: docker info
+    - name: Ejecutar benchmark comercial C3 de Pricing contra PostgreSQL desechable
+      env:
+        G6_PERFORMANCE_OUTPUT: .ci/performance/pricing-commercial-batch
+        G6_PERFORMANCE_SHA: ${{ needs.preflight.outputs.candidate_sha }}
+      run: |
+        set -o pipefail
+        mkdir -p .ci/performance/pricing-commercial-batch
+        npx vitest run --config apps/pricing-svc/test/commercial-batch.benchmark.config.ts --reporter=verbose --reporter=json --outputFile.json=.ci/performance/pricing-commercial-batch/vitest-results.json --reporter=junit --outputFile.junit=.ci/performance/pricing-commercial-batch/junit.xml 2>&1 | tee .ci/performance/pricing-commercial-batch/c3-commercial-batch.log
+    - name: Conservar evidencia del benchmark comercial C3 de Pricing
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: pricing-commercial-batch-${{ needs.preflight.outputs.candidate_sha }}
+        path: .ci/performance/pricing-commercial-batch/
+        if-no-files-found: warn
+        retention-days: 30
   combos_h5_http_performance:
     name: Comparar HTTP Combos H5 sin RabbitMQ en el mismo runner
     if: inputs.component == 'combos'
@@ -487,6 +527,7 @@ jobs:
     - gateway_inventory_http_performance
     - catalog_http_performance
     - pricing_individual_http_performance
+    - pricing_commercial_batch_performance
     - combos_h5_http_performance
     permissions:
       contents: read

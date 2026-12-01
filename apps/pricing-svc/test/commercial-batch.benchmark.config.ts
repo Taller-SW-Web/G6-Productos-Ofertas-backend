@@ -7,7 +7,7 @@ export default defineConfig({
     globals: true,
     root: process.cwd(),
     include: ['apps/pricing-svc/test/commercial-batch.benchmark.ts'],
-    testTimeout: 180_000,
+    testTimeout: 1_200_000,
     hookTimeout: 120_000,
     fileParallelism: false,
   },
