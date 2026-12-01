@@ -1,0 +1,32 @@
+# Emulador OFICIAL; solo entorno local G6. SQL Edge es dependencia privada.
+name: g6-servicebus-local
+services:
+  emulator:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    restart: "no"
+    volumes:
+      - ./config/Config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:5300:5300"
+    environment:
+      SQL_SERVER: mssql
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Ejecuta scripts/Inicializar-G6Bus.ps1}"
+      ACCEPT_EULA: "${ACCEPT_EULA:?Acepta las licencias primero}"
+      SQL_WAIT_INTERVAL: "${SQL_WAIT_INTERVAL:-15}"
+      EMULATOR_HTTP_PORT: "5300"
+    depends_on:
+      - mssql
+    networks:
+      - g6-bus-interno
+  mssql:
+    image: mcr.microsoft.com/azure-sql-edge:latest
+    restart: "no"
+    environment:
+      ACCEPT_EULA: "${ACCEPT_EULA:?Acepta las licencias primero}"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Ejecuta scripts/Inicializar-G6Bus.ps1}"
+    networks:
+      - g6-bus-interno
+networks:
+  g6-bus-interno:
+    driver: bridge

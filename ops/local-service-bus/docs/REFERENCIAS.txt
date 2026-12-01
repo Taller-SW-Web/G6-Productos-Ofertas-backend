@@ -1,0 +1,13 @@
+Microsoft Learn — prueba con el emulador (2026-05-08):
+https://learn.microsoft.com/en-us/azure/service-bus-messaging/test-locally-with-service-bus-emulator
+Microsoft Learn — límites del emulador (2026-09-19):
+https://learn.microsoft.com/en-us/azure/service-bus-messaging/overview-emulator
+Instalador oficial, EULA y cadenas de conexión:
+https://github.com/Azure/azure-service-bus-emulator-installer
+https://github.com/Azure/azure-service-bus-emulator-installer/blob/main/EMULATOR_EULA.txt
+Términos de SQL Server:
+https://go.microsoft.com/fwlink/?LinkId=746388
+Contrato de 19 colas G6:
+https://github.com/Taller-SW-Web/G6-Productos-Ofertas-backend/blob/master/ops/azure/service-bus/main.bicep
+
+Este ZIP no incluye imágenes Docker, ejecutables Microsoft ni ninguna licencia incorporada.
