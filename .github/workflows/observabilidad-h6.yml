@@ -14,24 +14,40 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      H6_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        id: checkout
       - uses: actions/setup-node@v4
+        id: node
         with:
           node-version: 24.22.3
           cache: npm
       - run: npm ci
+        id: dependencies
       - run: npm run build:all
+        id: build
       - run: npm run test:observability
+        id: security_and_azure_exporter
       - run: node ops/observability/build-workbook.mjs && git diff --exit-code -- ops/observability/workbook.json
+        id: workbook
       - run: az bicep build --file ops/observability/main.bicep --stdout > /tmp/h6-observability.arm.json
+        id: bicep
       - run: node ops/observability/validate-arm.mjs /tmp/h6-observability.arm.json
+        id: arm
       - name: HTTP, PostgreSQL 17, OTLP y 19 colas en laboratorio descartable
         env:
           H6_ACCEPT_EULA: Y
         run: npm run test:observability:integration
+        id: laboratory
+      - name: Registrar procedencia y resultados de esta ejecución
+        if: always()
+        env:
+          H6_STEP_RESULTS: ${{ toJSON(steps) }}
+        run: node ops/observability/write-ci-evidence.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: observabilidad-${{ github.event.pull_request.head.sha || github.sha }}
-          path: ops/observability/evidence/*.json
+          path: ops/observability/evidence/generated/*.json

@@ -46,6 +46,21 @@ test('nine entrypoints initialize exactly once before loading application and in
   }
 });
 
+test('public Gateway rejects remote sampling by default while internal services trust their parent', () => {
+  assert.equal(readConfig('api-gateway', {}).trust, false);
+  for (const service of services.filter((s) => s !== 'api-gateway')) {
+    assert.equal(readConfig(service, {}).trust, true);
+  }
+  assert.equal(
+    readConfig('api-gateway', { G6_OTEL_TRUST_INCOMING: 'true' }).trust,
+    true,
+  );
+  assert.equal(
+    readConfig('catalog-svc', { G6_OTEL_TRUST_INCOMING: 'false' }).trust,
+    false,
+  );
+});
+
 test('sanitizer removes SQL, payloads, URLs, JWT, personal data, stack and dynamic names', () => {
   const secret = 'SensitivePersonPassword123';
   const span = {

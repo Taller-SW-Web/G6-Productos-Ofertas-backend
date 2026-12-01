@@ -1,6 +1,6 @@
 {
   "recovery": "NOT_EXECUTED",
-  "timestamp": "2026-12-01T17:54:30.9502270Z",
+  "timestamp": "2026-12-01T17:54:30.950227Z",
   "schemas": {
     "AppTraces": [
       {
@@ -989,7 +989,6 @@
     ]
   },
   "baseline": [],
-  "sha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
   "workingTree": true,
   "workspace": {
     "customerId": "930e736b-ed6f-4e3a-b145-c60b3eeef893",
@@ -1137,5 +1136,8 @@
     }
   ],
   "notifications": "NOT_EXECUTED",
-  "environment": "Azure-read-only"
+  "environment": "Azure-read-only",
+  "baseSha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
+  "evidenceClass": "HISTORICAL_UNCOMMITTED_WORKTREE",
+  "provenanceNote": "Snapshot histórico: baseSha es la base del árbol con cambios, no el SHA exacto probado ni evidencia final de la revisión actual."
 }

@@ -5,6 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+$checkoutSha = (& git rev-parse HEAD)
+$provenance = @{checkoutSha=$checkoutSha;sourceHead=$(if ($env:H6_SOURCE_HEAD) {$env:H6_SOURCE_HEAD} else {$checkoutSha});hasUncommittedChanges=(@(& git status --porcelain).Count -gt 0);runId=$env:GITHUB_RUN_ID;runAttempt=$env:GITHUB_RUN_ATTEMPT;event=$(if ($env:GITHUB_EVENT_NAME) {$env:GITHUB_EVENT_NAME} else {'local'});timestamp=[DateTime]::UtcNow.ToString('o')}
 $records = [System.Collections.Generic.List[object]]::new()
 function Read-Azure([string[]]$Arguments) {
   $result = & az @Arguments --only-show-errors -o json
@@ -36,7 +38,7 @@ $fixture = "let AppRequests=datatable(AppRoleName:string,ResultCode:string,ItemC
 $alertRows = @(Query 'alert/5xx-query-fixture-Azure-engine' $fixture)
 if ($alertRows.Count -ne 1 -or [Math]::Abs([double]$alertRows[0].ErrorRate - (400.0 / 14)) -gt 0.001) { throw '5xx query fixture mismatch' }
 $baseline = @(Query 'baseline/24h-read-only' 'AppRequests | where TimeGenerated > ago(24h) | summarize Requests=sum(ItemCount), Errors5xx=sumif(ItemCount,toint(ResultCode) between (500 .. 599)) by AppRoleName')
-$report = @{timestamp=[DateTime]::UtcNow.ToString('o');sha=(& git rev-parse HEAD);workingTree=$true;environment='Azure-read-only';workspace=$workspaceInfo;namespace=$namespace;containerApps=$apps;deadletterMetric=$definitions;schemas=$schemas;queries=$records;baseline=$baseline;deployment='NOT_EXECUTED';ingestion='NOT_ENABLED_BY_THIS_TASK';notifications='NOT_EXECUTED';recovery='NOT_EXECUTED'}
-New-Item -ItemType Directory -Force "$root/evidence" | Out-Null
-$report | ConvertTo-Json -Depth 15 | Set-Content "$root/evidence/azure-read-only.json"
+$report = @{provenance=$provenance;timestamp=[DateTime]::UtcNow.ToString('o');environment='Azure-read-only';workspace=$workspaceInfo;namespace=$namespace;containerApps=$apps;deadletterMetric=$definitions;schemas=$schemas;queries=$records;baseline=$baseline;deployment='NOT_EXECUTED';ingestion='NOT_ENABLED_BY_THIS_TASK';notifications='NOT_EXECUTED';recovery='NOT_EXECUTED'}
+New-Item -ItemType Directory -Force "$root/evidence/generated" | Out-Null
+$report | ConvertTo-Json -Depth 15 | Set-Content "$root/evidence/generated/azure-read-only.json"
 Write-Output "PASS Azure read-only: $($records.Count) queries; deployment/ingestion/notifications not executed"

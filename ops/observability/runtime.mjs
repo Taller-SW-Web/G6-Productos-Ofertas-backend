@@ -70,7 +70,11 @@ export function readConfig(service, env = process.env) {
   const level = env.G6_OTEL_LOG_LEVEL ?? 'info';
   if (!['debug', 'info', 'warn', 'error'].includes(level))
     throw new Error('OTEL_LOG_LEVEL_INVALID');
-  const trust = env.G6_OTEL_TRUST_INCOMING ?? 'true';
+  // Public ingress starts its own trace/sampling decision; internal owners
+  // continue the Gateway parent, including its sampled and non-sampled flags.
+  const trust =
+    env.G6_OTEL_TRUST_INCOMING ??
+    (service === 'api-gateway' ? 'false' : 'true');
   if (!['true', 'false'].includes(trust)) throw new Error('OTEL_TRUST_INVALID');
   if (
     flag === 'true' &&

@@ -3,7 +3,6 @@
   "baseSha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
   "azureIngestion": "NOT_ENABLED",
   "node": "v24.22.3",
-  "ciFinalHead": "PENDING",
   "checks": [
     {
       "command": "node node_modules/typescript/bin/tsc --build --noEmit",
@@ -84,5 +83,15 @@
   ],
   "timestamp": "2026-12-01T18:01:48.9566911Z",
   "azureDeployment": "NOT_EXECUTED",
-  "workingTree": true
+  "workingTree": true,
+  "evidenceClass": "HISTORICAL_PRE_COMMIT_WORKTREE_NOT_FINAL_REVISION",
+  "provenanceNote": "Los comandos locales se ejecutaron con cambios sin commit sobre baseSha; baseSha no identifica el código exacto probado. No es la validación final del HEAD actual.",
+  "ci": {
+    "scope": "PRIOR_REVISION_ONLY",
+    "sourceHead": "8d8d14f0f4bd715e86d94ad7e770eba51cc202ae",
+    "workflow": "https://github.com/Taller-SW-Web/G6-Productos-Ofertas-backend/actions/runs/46710198747",
+    "conclusion": "success",
+    "testedCheckout": "b2bf21de34437dc979a36e2af739a383c343c1c0",
+    "artifact": "observabilidad-8d8d14f0f4bd715e86d94ad7e770eba51cc202ae"
+  }
 }

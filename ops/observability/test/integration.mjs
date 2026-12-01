@@ -8,10 +8,12 @@ import {
   generateKeyPairSync,
   sign,
 } from 'node:crypto';
-import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { services } from '../runtime.mjs';
+import { provenance, writeEvidence } from './evidence.mjs';
 
+const origin = provenance();
 const batches = [],
   children = [],
   checks = [];
@@ -76,6 +78,7 @@ function child(file, service, extra = {}) {
     p.output += d;
   });
   children.push(p);
+  p.fixture = file + ':' + service;
   return p;
 }
 async function message(p) {
@@ -89,7 +92,10 @@ async function message(p) {
         );
       }),
       new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('H6_CHILD_TIMEOUT')), 30000);
+        timer = setTimeout(
+          () => reject(new Error('H6_CHILD_TIMEOUT ' + p.fixture)),
+          60000,
+        );
       }),
     ]);
   } finally {
@@ -171,7 +177,11 @@ try {
   await stop(disabled);
   assert.equal(flattenSpans().length, before);
   report('disabled SDK preserves HTTP 202 and produces no exports');
-  const p = child('process-fixture.mjs', 'api-gateway');
+  // Explicit trusted-ingress override exercises W3C continuation separately
+  // from the safe public Gateway default.
+  const p = child('process-fixture.mjs', 'api-gateway', {
+    G6_OTEL_TRUST_INCOMING: 'true',
+  });
   const { port } = await message(p);
   const root = '12345678901234567890123456789012';
   const parent = '1234567890123456';
@@ -205,9 +215,7 @@ try {
   report(
     'W3C valid/absent/malformed, correlation, 200/400/401/403/429/5xx, exception, timeout and abort',
   );
-  const restart = child('process-fixture.mjs', 'api-gateway', {
-    G6_OTEL_TRUST_INCOMING: 'false',
-  });
+  const restart = child('process-fixture.mjs', 'api-gateway');
   const r = await message(restart);
   await fetch(`http://127.0.0.1:${r.port}/200`, {
     headers: { traceparent: `00-${root}-${parent}-01` },
@@ -218,7 +226,31 @@ try {
     7,
   );
   report(
-    'untrusted incoming context can be restarted without changing authentication',
+    'public Gateway restarts untrusted incoming context by default without changing authentication',
+  );
+  const sampledBefore = flattenSpans().length;
+  const unsampled = child('process-fixture.mjs', 'api-gateway', {
+    G6_OTEL_SAMPLING_RATIO: '0',
+  });
+  const us = await message(unsampled);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const response = await fetch(`http://127.0.0.1:${us.port}/200`, {
+      headers: {
+        traceparent: `00-${root}-${parent}-01`,
+        tracestate: 'attacker=sampled',
+      },
+    });
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+  }
+  await stop(unsampled);
+  assert.equal(
+    flattenSpans().length,
+    sampledBefore,
+    'sampled=1 from an untrusted remote cannot bypass Gateway ratio=0',
+  );
+  report(
+    'OBS345-01: five remotely sampled requests cannot override public Gateway sampling=0',
   );
   const outage = child('process-fixture.mjs', 'inventory-svc', {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:1',
@@ -276,6 +308,7 @@ try {
   const cat = await message(catalog);
   const gateway = child('process-fixture.mjs', 'api-gateway', {
     H6_UPSTREAM: `http://127.0.0.1:${cat.port}`,
+    G6_OTEL_TRUST_INCOMING: 'true',
   });
   const gw = await message(gateway);
   await fetch(`http://127.0.0.1:${gw.port}/forward`, {
@@ -341,6 +374,7 @@ try {
     const realCatalog = child('nest-fixture.mjs', 'catalog-svc', {
       H6_PG_URL: pgUrl.replace('postgres:', 'catalog_app:'),
       H6_JWKS_BASE: issuer,
+      G6_OTEL_SAMPLING_RATIO: '0',
     });
     const rc = await message(realCatalog);
     const realGateway = child('nest-fixture.mjs', 'api-gateway', {
@@ -365,13 +399,14 @@ try {
       }),
     ).toString('base64url');
     const jwt = `${head}.${payload}.${sign('RSA-SHA256', Buffer.from(`${head}.${payload}`), key.privateKey).toString('base64url')}`;
-    const realTrace = '22345678901234567890123456789012';
+    const remoteTrace = '22345678901234567890123456789012';
+    const graphStart = flattenSpans().length;
     const response = await fetch(
       `http://127.0.0.1:${rg.port}/api/v1/productos/administracion`,
       {
         headers: {
           authorization: `Bearer ${jwt}`,
-          traceparent: `00-${realTrace}-${parent}-01`,
+          traceparent: `00-${remoteTrace}-${parent}-01`,
           'x-correlation-id': correlation,
         },
       },
@@ -385,7 +420,17 @@ try {
     await denied.arrayBuffer();
     await stop(realGateway);
     await stop(realCatalog);
-    const graph = flattenSpans().filter((s) => s.traceId === realTrace);
+    const captured = flattenSpans().slice(graphStart);
+    const gatewayRoot = captured.find(
+      (s) =>
+        attrs(s.resource.attributes)['service.name'] === 'api-gateway' &&
+        s.kind === 2 &&
+        attrs(s.attributes)['http.response.status_code'] === 200,
+    );
+    assert.ok(gatewayRoot);
+    assert.notEqual(gatewayRoot.traceId, remoteTrace);
+    assert.ok(!gatewayRoot.parentSpanId, 'Gateway creates a fresh root');
+    const graph = captured.filter((s) => s.traceId === gatewayRoot.traceId);
     assert.ok(
       graph.some(
         (s) =>
@@ -403,16 +448,14 @@ try {
     assert.ok(
       graph.some((s) => attrs(s.attributes)['db.system.name'] === 'postgresql'),
     );
-    for (const span of graph.filter(
-      (s) => s.parentSpanId && s.parentSpanId !== parent,
-    ))
+    for (const span of graph.filter((s) => s.parentSpanId))
       assert.ok(
         graph.some((p) => p.spanId === span.parentSpanId),
         'complete parent-child graph',
       );
     assert.ok(!JSON.stringify(batches).includes(jwt));
     report(
-      'real Nest Gateway → Catalog → PostgreSQL 17; signed local identity, unchanged auth 401, correlation and complete W3C graph',
+      'OBS345-01: real Nest Gateway fresh root → Catalog (local ratio=0, trusted sampled parent) → PostgreSQL 17; auth 401, correlation and complete W3C graph',
     );
   } finally {
     await new Promise((resolve) => jwks.close(resolve));
@@ -487,41 +530,26 @@ try {
     }
   }
   await new Promise((resolve) => collector.close(resolve));
-  mkdirSync('ops/observability/evidence', { recursive: true });
-  writeFileSync(
-    'ops/observability/evidence/trace-graph.json',
-    JSON.stringify(
-      flattenSpans().map((s) => ({
-        service: attrs(s.resource.attributes)['service.name'],
-        name: s.name,
-        kind: s.kind,
-        traceId: s.traceId,
-        spanId: s.spanId,
-        parentSpanId: s.parentSpanId,
-        links: s.links?.map((l) => ({ traceId: l.traceId, spanId: l.spanId })),
-        status: s.status,
-        attributes: attrs(s.attributes),
-      })),
-      null,
-      2,
-    ) + '\n',
-  );
-  writeFileSync(
-    'ops/observability/evidence/local.json',
-    JSON.stringify(
-      {
-        sha: execFileSync('git', ['rev-parse', 'HEAD'], {
-          encoding: 'utf8',
-        }).trim(),
-        workingTree: true,
-        node: process.version,
-        environment: 'isolated-local',
-        timestamp: new Date().toISOString(),
-        checks,
-        spans: flattenSpans().length,
-      },
-      null,
-      2,
-    ) + '\n',
-  );
+  writeEvidence('trace-graph.json', {
+    provenance: origin,
+    spans: flattenSpans().map((s) => ({
+      service: attrs(s.resource.attributes)['service.name'],
+      name: s.name,
+      kind: s.kind,
+      traceId: s.traceId,
+      spanId: s.spanId,
+      parentSpanId: s.parentSpanId,
+      links: s.links?.map((l) => ({ traceId: l.traceId, spanId: l.spanId })),
+      status: s.status,
+      attributes: attrs(s.attributes),
+    })),
+  });
+  writeEvidence('local.json', {
+    provenance: origin,
+    node: process.version,
+    environment: 'isolated-local',
+    timestamp: new Date().toISOString(),
+    checks,
+    spans: flattenSpans().length,
+  });
 }

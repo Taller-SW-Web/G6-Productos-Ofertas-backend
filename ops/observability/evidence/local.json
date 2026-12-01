@@ -1,5 +1,4 @@
 {
-  "sha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
   "workingTree": true,
   "node": "v24.22.3",
   "environment": "isolated-local",
@@ -47,5 +46,8 @@
       "result": "PASS"
     }
   ],
-  "spans": 146
+  "spans": 146,
+  "baseSha": "e46939fd9185e40ecb2d2f2102a3175382f75e7c",
+  "evidenceClass": "HISTORICAL_UNCOMMITTED_WORKTREE",
+  "provenanceNote": "Snapshot histórico: baseSha es la base del árbol con cambios, no el SHA exacto probado ni evidencia final de la revisión actual."
 }

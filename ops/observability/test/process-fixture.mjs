@@ -80,6 +80,8 @@ process.on('message', async (message) => {
   process.send?.({
     stopped: true,
     resources: process.getActiveResourcesInfo(),
+    blockedNonLocalConnections:
+      globalThis[Symbol.for('g6.test.blockedConnections')] ?? 0,
   });
   process.disconnect();
 });
