@@ -23,15 +23,27 @@ export const targets = [
  'apps/taxonomy-svc/src/domain/taxonomy-service-bus.runtime.ts',
 ];
 export const apps = [...new Set(targets.map((x) => x.split('/')[1]))];
-export function makeChanges(repo, adapter) {
+export function makeChanges(repo, adapter, selectedApps = apps) {
+  if (
+    !Array.isArray(selectedApps) ||
+    selectedApps.length === 0 ||
+    new Set(selectedApps).size !== selectedApps.length ||
+    selectedApps.some((app) => !apps.includes(app))
+  ) {
+    throw new Error(`Servicios no válidos. Opciones: ${apps.join(', ')}`);
+  }
+  const selected = new Set(selectedApps);
+  const selectedTargets = targets.filter((target) =>
+    selected.has(target.split('/')[1]),
+  );
   const output = new Map();
   const helper = readFileSync(adapter, 'utf8');
-  for (const app of apps) {
+  for (const app of selectedApps) {
     const dest = `apps/${app}/src/g6-local-service-bus-client.ts`;
     if (existsSync(join(repo, dest))) throw new Error(`Ya existe ${dest}. No se sobreescribe.`);
     output.set(dest, helper);
   }
-  for (const rel of targets) {
+  for (const rel of selectedTargets) {
     const full = join(repo, rel);
     if (!existsSync(full)) throw new Error(`Falta archivo esperado: ${rel}`);
     const txt = readFileSync(full, 'utf8');
@@ -58,9 +70,17 @@ function git(repo, args) { return execFileSync('git', ['-C', repo, ...args], {en
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const idx = process.argv.indexOf('--repo');
   const repo = idx >= 0 ? resolve(process.argv[idx + 1] || '') : '';
+  const servicesIndex = process.argv.indexOf('--servicios');
+  const selectedApps =
+    servicesIndex < 0
+      ? apps
+      : (process.argv[servicesIndex + 1] || '')
+          .split(',')
+          .map((value) => value.trim())
+          .filter(Boolean);
   const apply = process.argv.includes('--aplicar');
   if (!repo || !existsSync(join(repo, 'package.json'))) {
-    console.error('Uso: node backend/instalar-adaptador.mjs --repo RUTA_BACKEND [--aplicar]');
+    console.error('Uso: node backend/instalar-adaptador.mjs --repo RUTA_BACKEND [--servicios pricing-svc,price-audit-svc] [--aplicar]');
     process.exit(2);
   }
   const name = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).name;
@@ -72,8 +92,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const status = git(repo,['status','--porcelain','--untracked-files=normal']);
   if (status !== '') throw new Error('Worktree sucio; no se tocan cambios existentes. Usa una rama/worktree limpio.');
   const adapter = resolve(dirname(fileURLToPath(import.meta.url)),'g6-local-service-bus-client.ts');
-  const output = makeChanges(repo, adapter);
-  console.log(`Analisis OK: ${targets.length} puntos SDK en ${apps.length} microservicios; ${output.size} archivos planificados.`);
+  const output = makeChanges(repo, adapter, selectedApps);
+  const selectedTargets = targets.filter((target) =>
+    selectedApps.includes(target.split('/')[1]),
+  );
+  console.log(`Analisis OK: ${selectedTargets.length} puntos SDK en ${selectedApps.length} microservicios; ${output.size} archivos planificados.`);
   for(const x of output.keys()) console.log(` - ${x}`);
   if (!apply) {
     console.log('DRY RUN. Usa --aplicar para modificar SOLAMENTE este worktree local (sin commit).');

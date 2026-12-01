@@ -1,3 +1,4 @@
+import { createG6ServiceBusClient } from '../g6-local-service-bus-client.js';
 import {
   Inject,
   Injectable,
@@ -154,7 +155,7 @@ export class PricingServiceBusRuntime
         this.senders.set(destination, sender);
       }
     } else {
-      this.client = new ServiceBusClient(
+      this.client = createG6ServiceBusClient(
         this.config.serviceBus.namespace,
         this.config.serviceBus.managedIdentityClientId
           ? new ManagedIdentityCredential({

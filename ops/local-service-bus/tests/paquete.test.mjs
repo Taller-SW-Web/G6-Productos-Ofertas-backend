@@ -53,6 +53,25 @@ test('11 fabricas del SDK en 8 servicios; generador valida y genera imports', ()
   assert.match(plan.get('apps/catalog-svc/src/g6-local-service-bus-client.ts'),/NODE_ENV !== 'development'/);
  } finally {rmSync(fixture,{recursive:true,force:true})}
 });
+test('permite instalar el adaptador solo para un grupo de servicios validado', () => {
+ const fixture=mkdtempSync(join(tmpdir(),'g6bus-selected-test-'));
+ try {
+  for(const path of targets) {
+    const full=join(fixture,path);
+    mkdirSync(dirname(full),{recursive:true});
+    writeFileSync(full, `import { ServiceBusClient } from '@azure/service-bus';\nconst client = new ServiceBusClient('namespace', credential);\n`, 'utf8');
+  }
+  const selected=['pricing-svc','price-audit-svc'];
+  const plan=makeChanges(fixture, join(base,'backend/g6-local-service-bus-client.ts'), selected);
+  assert.equal(plan.size,5);
+  assert.ok([...plan.keys()].every(path => /apps\/(pricing-svc|price-audit-svc)\//.test(path)));
+  assert.equal([...plan.keys()].filter(path => targets.includes(path)).length,3);
+  assert.throws(
+   () => makeChanges(fixture, join(base,'backend/g6-local-service-bus-client.ts'), ['api-gateway']),
+   /Servicios no válidos/,
+  );
+ } finally {rmSync(fixture,{recursive:true,force:true})}
+});
 test('no imagenes ni claves reales, puertos solo loopback y SQL no expuesto',()=>{
  const compose=readFileSync(join(base,'docker-compose.yml'),'utf8');
  assert.match(compose,/127\.0\.0\.1:5672:5672/);
