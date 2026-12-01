@@ -1,0 +1,101 @@
+{
+  "source": "Taller-SW-Web/G6-Productos-Ofertas-backend/ops/azure/service-bus/main.bicep",
+  "source_rev": "master verificado el 30/11/2026",
+  "queues": [
+    {
+      "name": "g6.price-audit.from.pricing",
+      "producer": "pricing",
+      "consumer": "price-audit"
+    },
+    {
+      "name": "g6.catalog.from.taxonomy",
+      "producer": "taxonomy",
+      "consumer": "catalog"
+    },
+    {
+      "name": "g6.catalog.from.bulk",
+      "producer": "bulk",
+      "consumer": "catalog"
+    },
+    {
+      "name": "g6.catalog.from.pricing",
+      "producer": "pricing",
+      "consumer": "catalog"
+    },
+    {
+      "name": "g6.catalog.from.inventory",
+      "producer": "inventory",
+      "consumer": "catalog"
+    },
+    {
+      "name": "g6.bulk.from.catalog",
+      "producer": "catalog",
+      "consumer": "bulk"
+    },
+    {
+      "name": "g6.bulk.from.inventory",
+      "producer": "inventory",
+      "consumer": "bulk"
+    },
+    {
+      "name": "g6.bulk.from.pricing",
+      "producer": "pricing",
+      "consumer": "bulk"
+    },
+    {
+      "name": "g6.pricing.from.catalog",
+      "producer": "catalog",
+      "consumer": "pricing"
+    },
+    {
+      "name": "g6.pricing.from.bulk",
+      "producer": "bulk",
+      "consumer": "pricing"
+    },
+    {
+      "name": "g6.inventory.from.catalog",
+      "producer": "catalog",
+      "consumer": "inventory"
+    },
+    {
+      "name": "g6.inventory.from.bulk",
+      "producer": "bulk",
+      "consumer": "inventory"
+    },
+    {
+      "name": "g6.promotions.from.catalog",
+      "producer": "catalog",
+      "consumer": "promotions"
+    },
+    {
+      "name": "g6.promotions.from.pricing",
+      "producer": "pricing",
+      "consumer": "promotions"
+    },
+    {
+      "name": "g6.promotions.from.inventory",
+      "producer": "inventory",
+      "consumer": "promotions"
+    },
+    {
+      "name": "g6.combos.from.catalog",
+      "producer": "catalog",
+      "consumer": "combos"
+    },
+    {
+      "name": "g6.combos.from.inventory",
+      "producer": "inventory",
+      "consumer": "combos"
+    },
+    {
+      "name": "g6.taxonomy.from.catalog",
+      "producer": "catalog",
+      "consumer": "taxonomy"
+    },
+    {
+      "name": "g6.promotions.commands",
+      "producer": "promotions",
+      "consumer": "promotions"
+    }
+  ]
+}
