@@ -121,11 +121,16 @@ if [[ "${1:-}" == containerapp && "${2:-}" == update ]]; then
   image=''
   while (($#)); do [[ "$1" != --image ]] || { shift; image="$1"; }; shift || true; done
   [[ -n "$image" ]] || exit 63
-  jq --arg image "$image" --arg service "$service" --arg unhealthy_target "${MOCK_UNHEALTHY_TARGET:-}" --arg unhealthy_rollback "${MOCK_UNHEALTHY_ROLLBACK:-false}" --arg scale_zero "${MOCK_SCALE_ZERO:-false}" --arg concurrent_traffic "${MOCK_CONCURRENT_TRAFFIC:-}" '
+  jq --arg image "$image" --arg service "$service" --arg unhealthy_target "${MOCK_UNHEALTHY_TARGET:-}" --arg unhealthy_rollback "${MOCK_UNHEALTHY_ROLLBACK:-false}" --arg scale_zero "${MOCK_SCALE_ZERO:-false}" --arg concurrent_traffic "${MOCK_CONCURRENT_TRAFFIC:-}" --arg add_secretref_empty_value "${MOCK_ADD_SECRETREF_EMPTY_VALUE:-false}" '
     .previousRevision = .revision |
     .previousRevisionName = .properties.latestRevisionName |
     .updates += 1 |
-    .properties.template.containers |= map(if .name == $service then .image=$image else . end) |
+    .properties.template.containers |= map(
+      (if .name == $service then .image=$image else . end) |
+      if $add_secretref_empty_value == "true" and has("env") and (.env | type == "array") then
+        .env |= map(if has("secretRef") and ((.secretRef // "") != "") then . + {value:""} else . end)
+      else . end
+    ) |
     .properties.latestRevisionName = ("rev-" + (.updates|tostring)) |
     .properties.latestReadyRevisionName = .properties.latestRevisionName |
     .properties.template.revisionSuffix = ("revision-" + (.updates|tostring)) |
@@ -612,3 +617,44 @@ fi
 grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/pa-contain-strict.log" || fail 'cambio de flags sin modo contención no fue bloqueado'
 
 printf 'PASS: Price Audit verifica consumidor único R16 en corte, aborto y rollback, preservando revisiones históricas y hash estricto\n'
+
+# Normalización de env con secretRef cuando az containerapp update añade value=""
+cat > "$TEMP/promo-secretref-state.json" <<EOF
+{"properties":{"configuration":{"activeRevisionsMode":"Single","secrets":[{"name":"e-node-env","value":"must-not-be-printed"}],"ingress":{"external":false,"targetPort":3004,"traffic":[{"latestRevision":true,"weight":100}]}},"template":{"revisionSuffix":"0000010","containers":[{"name":"promotions-svc","image":"$PROMO_PREVIOUS","env":[{"name":"NODE_ENV","secretRef":"e-node-env"},{"name":"PROMOTIONS_PUBLIC_OPERATION_IDS","value":""}]}],"scale":{"minReplicas":1,"maxReplicas":1}},"latestRevisionName":"promotions-svc--0000010","latestReadyRevisionName":"promotions-svc--0000010"},"revision":{"properties":{"healthState":"Healthy","active":true,"runningState":"RunningAtMaxScale","replicas":1,"provisioningState":"Provisioned","template":{"containers":[{"name":"promotions-svc","image":"$PROMO_PREVIOUS","env":[{"name":"NODE_ENV","secretRef":"e-node-env"},{"name":"PROMOTIONS_PUBLIC_OPERATION_IDS","value":""}]}],"scale":{"minReplicas":1,"maxReplicas":1}}}},"updates":0,"trafficSetCount":0}
+EOF
+AZURE_CHILE_DEPLOY_ENABLED=true MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-secretref-state.json" \
+  MOCK_ADD_SECRETREF_EMPTY_VALUE=true DEPLOY_RECEIPT="$TEMP/promo-secretref.receipt" \
+  bash "$DEPLOY" promotions-svc "$PROMO_TARGET" > "$TEMP/promo-secretref-deploy.log" 2>&1 || { cat "$TEMP/promo-secretref-deploy.log"; fail 'deploy falló por falso drift cuando secretRef recibió value=""'; }
+promo_secretref_cfg="$(jq -r '.config_sha256' "$TEMP/promo-secretref.receipt")"
+AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-secretref-state.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-secretref-restore.log" 2>&1 || { cat "$TEMP/promo-secretref-restore.log"; fail 'restore falló por falso drift cuando secretRef tiene value=""'; }
+
+# Drift real en env plano con value="", cambio de secretRef o valor no vacío sigue bloqueado
+cp "$TEMP/promo-secretref-state.json" "$TEMP/promo-plain-drift.json"
+jq '.properties.template.containers[0].env |= map(if .name == "PROMOTIONS_PUBLIC_OPERATION_IDS" then .value="changed" else . end)' \
+  "$TEMP/promo-plain-drift.json" > "$TEMP/promo-plain-drift.tmp" && mv "$TEMP/promo-plain-drift.tmp" "$TEMP/promo-plain-drift.json"
+if AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-plain-drift.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-plain-drift.log" 2>&1; then
+  fail 'cambio en variable env plana con value="" no fue bloqueado'
+fi
+grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/promo-plain-drift.log" || fail 'faltó diagnóstico de drift para variable env plana'
+
+cp "$TEMP/promo-secretref-state.json" "$TEMP/promo-secretref-drift.json"
+jq '.properties.template.containers[0].env |= map(if .name == "NODE_ENV" then .secretRef="e-node-env-v2" else . end)' \
+  "$TEMP/promo-secretref-drift.json" > "$TEMP/promo-secretref-drift.tmp" && mv "$TEMP/promo-secretref-drift.tmp" "$TEMP/promo-secretref-drift.json"
+if AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-secretref-drift.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-secretref-drift.log" 2>&1; then
+  fail 'cambio de secretRef no fue bloqueado'
+fi
+grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/promo-secretref-drift.log" || fail 'faltó diagnóstico de drift para cambio de secretRef'
+
+cp "$TEMP/promo-secretref-state.json" "$TEMP/promo-nonempty-drift.json"
+jq '.properties.template.containers[0].env |= map(if .name == "NODE_ENV" then .value="unexpected" else . end)' \
+  "$TEMP/promo-nonempty-drift.json" > "$TEMP/promo-nonempty-drift.tmp" && mv "$TEMP/promo-nonempty-drift.tmp" "$TEMP/promo-nonempty-drift.json"
+if AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-nonempty-drift.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-nonempty-drift.log" 2>&1; then
+  fail 'value no vacío junto a secretRef no fue bloqueado'
+fi
+grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/promo-nonempty-drift.log" || fail 'faltó diagnóstico de drift para value no vacío junto a secretRef'
+
+printf 'PASS: normalize_app ignora value vacío/nulo en secretRef y preserva detección de drift real\n'
