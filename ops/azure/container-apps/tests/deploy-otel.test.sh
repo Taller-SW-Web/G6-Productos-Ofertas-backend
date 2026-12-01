@@ -197,8 +197,13 @@ make_state() {
   if [[ "$include_secret" == true ]]; then
     secrets='[{"name":"ghcr-pull"},{"name":"appinsights-connection-string"}]'
   fi
+  local fqdn="${svc}.internal.calmgrass-aec0b33c.chilecentral.azurecontainerapps.io"
+  if [[ "$svc" == "api-gateway" ]]; then
+    fqdn="api-gateway.calmgrass-aec0b33c.chilecentral.azurecontainerapps.io"
+  fi
   jq -n \
     --arg svc "$svc" \
+    --arg fqdn "$fqdn" \
     --arg prev "$prev_img" \
     --arg mode "$mode" \
     --argjson traffic "$traffic" \
@@ -219,7 +224,7 @@ make_state() {
         configuration: {
           activeRevisionsMode: $mode,
           secrets: $secrets,
-          ingress: {external: ($svc == "api-gateway"), targetPort: 8080, traffic: $traffic}
+          ingress: {external: ($svc == "api-gateway"), fqdn: $fqdn, targetPort: 8080, traffic: $traffic}
         },
         template: {
           scale: {minReplicas: 1, maxReplicas: 1},
