@@ -188,22 +188,33 @@ export class HttpCommercialContext implements CommercialContext {
       ReturnType<HttpCommercialContext['product']>
     >();
     await limitedReads(lines, signal, async ({ sku, productId }, bounded) => {
+      const lineController = new AbortController();
+      const lineSignal = AbortSignal.any([bounded, lineController.signal]);
       let product = products.get(productId);
       if (!product) {
         product = this.product(productId, channelId, bounded, correlationId);
         products.set(productId, product);
       }
-      const visible = await product;
-      if (!visible?.skus.includes(sku)) throw new CommercialInputError();
-      const context = object(
-        await this.read(
-          'obtenerContextoSku',
-          '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
-          bounded,
-          false,
-          correlationId,
-        ),
+      const contextRead = this.read(
+        'obtenerContextoSku',
+        '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
+        lineSignal,
+        false,
+        correlationId,
       );
+      contextRead.catch(() => undefined);
+      let visible: Awaited<ReturnType<HttpCommercialContext['product']>>;
+      try {
+        visible = await product;
+      } catch (error) {
+        lineController.abort();
+        throw error;
+      }
+      if (!visible?.skus.includes(sku)) {
+        lineController.abort();
+        throw new CommercialInputError();
+      }
+      const context = object(await contextRead);
       if (
         context.sku !== sku ||
         context.productId !== productId ||
@@ -235,34 +246,31 @@ export class HttpCommercialContext implements CommercialContext {
           )
         )
           throw new Error('CANONICAL_SKU_PRODUCT_RESOLVER_REQUIRED');
-        const products = new Map<
-          string,
-          Awaited<ReturnType<HttpCommercialContext['product']>>
-        >();
-        const prices = new Map<
-          string,
-          Awaited<ReturnType<HttpCommercialContext['price']>>
-        >();
-        const lines = [];
         const contexts = new Map<string, string>();
-        for (const line of request.lines) {
-          let id = line.product_id;
-          if (!id) {
-            if (!contexts.has(line.sku)) {
+        const missingSkus = [
+          ...new Set(
+            request.lines
+              .filter((line) => !line.product_id)
+              .map((line) => line.sku),
+          ),
+        ];
+        if (missingSkus.length) {
+          const skuContexts = await limitedReads(
+            missingSkus,
+            bounded,
+            async (sku, readSignal) => {
               const skuContext = object(
                 await this.read(
                   'obtenerContextoSku',
-                  '/productos/skus/' +
-                    encodeURIComponent(line.sku) +
-                    '/contexto',
-                  bounded,
+                  '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
+                  readSignal,
                   false,
                   context?.correlationId,
                   context,
                 ),
               );
               if (
-                skuContext.sku !== line.sku ||
+                skuContext.sku !== sku ||
                 typeof skuContext.isVariant !== 'boolean' ||
                 typeof skuContext.active !== 'boolean' ||
                 typeof skuContext.eligible !== 'boolean' ||
@@ -270,42 +278,82 @@ export class HttpCommercialContext implements CommercialContext {
                 !skuContext.eligible
               )
                 throw new Error('INVALID_SKU_CONTEXT');
-              contexts.set(line.sku, text(skuContext.productId));
-            }
-            id = contexts.get(line.sku)!;
-          }
-          if (!products.has(id))
-            products.set(
+              return text(skuContext.productId);
+            },
+          );
+          for (const [index, sku] of missingSkus.entries())
+            contexts.set(sku, skuContexts[index]);
+        }
+        const resolvedIds = request.lines.map(
+          (line) => line.product_id || contexts.get(line.sku)!,
+        );
+        const uniqueProductIds = [...new Set(resolvedIds)];
+        const uniqueSkus = [...new Set(request.lines.map((line) => line.sku))];
+        const readController = new AbortController();
+        const readSignal = AbortSignal.any([bounded, readController.signal]);
+        const productRead = limitedReads(
+          uniqueProductIds,
+          readSignal,
+          (id, itemSignal) =>
+            this.product(
               id,
-              await this.product(
-                id,
-                request.channel_id,
-                bounded,
-                context?.correlationId,
-                context,
-              ),
-            );
-          const product = products.get(id);
-          if (!product) throw new Error('SKU_NOT_COMMERCIALLY_VISIBLE');
-          if (!product.skus.includes(line.sku))
-            throw new CommercialInputError();
-          if (!prices.has(line.sku)) {
-            const price = await this.price(
-              line.sku,
               request.channel_id,
-              at,
-              bounded,
+              itemSignal,
               context?.correlationId,
               context,
-            );
-            if (!price) throw new Error('BASKET_PRICE_UNAVAILABLE');
-            prices.set(line.sku, price);
+            ),
+        );
+        const priceRead = limitedReads(
+          uniqueSkus,
+          readSignal,
+          (sku, itemSignal) =>
+            this.price(
+              sku,
+              request.channel_id,
+              at,
+              itemSignal,
+              context?.correlationId,
+              context,
+            ),
+        );
+        priceRead.catch(() => undefined);
+        let productRows: Awaited<
+          ReturnType<HttpCommercialContext['product']>
+        >[];
+        try {
+          productRows = await productRead;
+        } catch (error) {
+          readController.abort();
+          throw error;
+        }
+        const products = new Map(
+          uniqueProductIds.map((id, index) => [id, productRows[index]]),
+        );
+        for (const [index, line] of request.lines.entries()) {
+          const product = products.get(resolvedIds[index]);
+          if (!product) {
+            readController.abort();
+            throw new Error('SKU_NOT_COMMERCIALLY_VISIBLE');
           }
+          if (!product.skus.includes(line.sku)) {
+            readController.abort();
+            throw new CommercialInputError();
+          }
+        }
+        const priceRows = await priceRead;
+        const prices = new Map(
+          uniqueSkus.map((sku, index) => [sku, priceRows[index]]),
+        );
+        const lines: ResolvedLine[] = [];
+        for (const [index, line] of request.lines.entries()) {
+          const id = resolvedIds[index];
+          const price = prices.get(line.sku);
+          if (!price) throw new Error('BASKET_PRICE_UNAVAILABLE');
           lines.push({
             sku: line.sku,
             productId: id,
             quantity: line.quantity,
-            ...prices.get(line.sku)!,
+            ...price,
             active: true,
             channelEligible: true,
           });
