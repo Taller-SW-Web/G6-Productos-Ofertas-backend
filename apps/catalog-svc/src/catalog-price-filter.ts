@@ -206,7 +206,7 @@ export class CatalogPriceFilter {
         timer = setTimeout(() => {
           controller.abort();
           reject(new Error('Pricing deadline'));
-        }, 5000);
+        }, 4000);
       });
       const matches = new Set<string>();
       let cursor = 0;
