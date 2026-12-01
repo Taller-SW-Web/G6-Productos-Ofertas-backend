@@ -1,3 +1,4 @@
+import { logFields } from '@g6/observability';
 import { httpContracts } from '../../http/http-contract.generated.js';
 import { isUuid } from '../../http/http-validation.js';
 import type { PromotionsReadiness } from '../../health/promotions-readiness.service.js';
@@ -190,7 +191,12 @@ export class PromotionsOperationLogger {
 
   private emit(value: Record<string, unknown>): void {
     try {
-      this.write(JSON.stringify(value));
+      this.write(
+        JSON.stringify({
+          ...value,
+          ...logFields(String(value.level ?? 'info'), value),
+        }),
+      );
     } catch {
       /* Telemetry cannot change a business result. */
     }

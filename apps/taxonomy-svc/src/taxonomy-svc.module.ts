@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { DynamicModule, Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { ProblemDetailsFilter } from './errors/problem-details.filter.js';
@@ -61,6 +62,7 @@ export interface OpcionesModuloTaxonomy {
     CategorySeoController,
   ],
   providers: [
+    telemetryLifecycle,
     TaxonomySvcService,
     Database,
     DeactivationCheckService,

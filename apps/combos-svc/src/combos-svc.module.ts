@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { Module } from '@nestjs/common';
 import { CombosSvcController } from './combos-svc.controller.js';
 import { CombosSvcService } from './combos-svc.service.js';
@@ -15,6 +16,7 @@ import { CombosServiceIdentity } from './integrations/combos-service-identity.js
   imports: [],
   controllers: [CombosSvcController],
   providers: [
+    telemetryLifecycle,
     CombosSvcService,
     CombosDatabase,
     CombosRepository,

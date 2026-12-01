@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { Module } from '@nestjs/common';
 import { BulkSvcController } from './bulk-svc.controller.js';
 import { BulkSvcService } from './bulk-svc.service.js';
@@ -36,6 +37,7 @@ import { HttpBulkExportSource } from './export/http-bulk-export-source.js';
   imports: [],
   controllers: [BulkSvcController],
   providers: [
+    telemetryLifecycle,
     BulkSvcService,
     BulkImportService,
     BulkExportService,

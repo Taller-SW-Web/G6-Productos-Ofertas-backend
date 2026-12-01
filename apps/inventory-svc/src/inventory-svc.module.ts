@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { Module } from '@nestjs/common';
 import { InventorySvcController } from './inventory-svc.controller.js';
 import { InventoryController } from './inventory.controller.js';
@@ -66,6 +67,7 @@ import { OfflineReconciliationService } from './conciliacion/offline-reconciliat
     InventoryAdminController,
   ],
   providers: [
+    telemetryLifecycle,
     InventorySvcService,
     DatabaseService,
     IdempotencyService,

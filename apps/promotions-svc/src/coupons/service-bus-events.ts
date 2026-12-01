@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -60,11 +61,13 @@ export function nativePromotionsEventBus(
   const client = new ServiceBusClient(config.namespace, credential);
   return {
     receiver: (queue) =>
-      client.createReceiver(queue, {
-        receiveMode: 'peekLock',
-        skipParsingBodyAsJson: true,
-        maxAutoLockRenewalDurationInMs: 60_000,
-      }),
+      observeReceiver(
+        client.createReceiver(queue, {
+          receiveMode: 'peekLock',
+          skipParsingBodyAsJson: true,
+          maxAutoLockRenewalDurationInMs: 60_000,
+        }),
+      ),
     close: () => client.close(),
   };
 }

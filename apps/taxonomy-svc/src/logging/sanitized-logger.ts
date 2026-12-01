@@ -1,3 +1,4 @@
+import { enrichLog } from '@g6/observability';
 import { ConsoleLogger, LoggerService } from '@nestjs/common';
 
 const CLAVES_SENSIBLES =
@@ -71,34 +72,43 @@ export class SanitizedLogger implements LoggerService {
   constructor(private readonly destino: LoggerService = new ConsoleLogger()) {}
 
   log(mensaje: unknown, ...opcionales: unknown[]): void {
-    this.destino.log(sanitizar(mensaje), ...sanitizarArgumentos(opcionales));
+    this.destino.log(
+      enrichLog(sanitizar(mensaje)),
+      ...sanitizarArgumentos(opcionales),
+    );
   }
 
   error(mensaje: unknown, ...opcionales: unknown[]): void {
-    this.destino.error(sanitizar(mensaje), ...sanitizarArgumentos(opcionales));
+    this.destino.error(
+      enrichLog(sanitizar(mensaje), 'error'),
+      ...sanitizarArgumentos(opcionales),
+    );
   }
 
   warn(mensaje: unknown, ...opcionales: unknown[]): void {
-    this.destino.warn(sanitizar(mensaje), ...sanitizarArgumentos(opcionales));
+    this.destino.warn(
+      enrichLog(sanitizar(mensaje), 'warn'),
+      ...sanitizarArgumentos(opcionales),
+    );
   }
 
   debug(mensaje: unknown, ...opcionales: unknown[]): void {
     this.destino.debug?.(
-      sanitizar(mensaje),
+      enrichLog(sanitizar(mensaje), 'debug'),
       ...sanitizarArgumentos(opcionales),
     );
   }
 
   verbose(mensaje: unknown, ...opcionales: unknown[]): void {
     this.destino.verbose?.(
-      sanitizar(mensaje),
+      enrichLog(sanitizar(mensaje), 'debug'),
       ...sanitizarArgumentos(opcionales),
     );
   }
 
   fatal(mensaje: unknown, ...opcionales: unknown[]): void {
     this.destino.fatal?.(
-      sanitizar(mensaje),
+      enrichLog(sanitizar(mensaje), 'error'),
       ...sanitizarArgumentos(opcionales),
     );
   }
