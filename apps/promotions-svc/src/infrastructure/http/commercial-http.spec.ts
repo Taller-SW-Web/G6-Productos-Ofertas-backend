@@ -203,24 +203,29 @@ describe('Candidate commercial HTTP client #72/#73', () => {
     );
   });
 
-  it('preserves CommercialInputError when SKU mismatches product even if Pricing returns 404 concurrently', async () => {
-    await fixture(
-      async (client) => {
-        await expect(
-          client.basket(
-            {
-              ...basket,
-              lines: [{ product_id: 'P', sku: 'S-Q', quantity: 1 }],
-            },
-            at,
-          ),
-        ).rejects.toBeInstanceOf(CommercialInputError);
-      },
-      (url, body) =>
-        url.pathname.startsWith('/api/v1/precios/')
-          ? { status: 404, body: { status: 404, code: 'PRECIO_NO_ENCONTRADO' } }
-          : { body },
-    );
+  it('preserves CommercialInputError when SKU mismatches product even if Pricing returns 404 or mismatched DTO concurrently', async () => {
+    for (const pricingResponse of [
+      { status: 404, body: { status: 404, code: 'PRECIO_NO_ENCONTRADO' } },
+      { status: 200, body: price('S-P') },
+    ]) {
+      await fixture(
+        async (client) => {
+          await expect(
+            client.basket(
+              {
+                ...basket,
+                lines: [{ product_id: 'P', sku: 'S-Q', quantity: 1 }],
+              },
+              at,
+            ),
+          ).rejects.toBeInstanceOf(CommercialInputError);
+        },
+        (url, body) =>
+          url.pathname.startsWith('/api/v1/precios/')
+            ? pricingResponse
+            : { body },
+      );
+    }
   });
 
   it('uses one caller instant and correlation across origin, inventory and prices', async () => {

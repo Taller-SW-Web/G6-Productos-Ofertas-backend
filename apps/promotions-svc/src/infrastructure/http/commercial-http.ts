@@ -280,32 +280,37 @@ export class HttpCommercialContext implements CommercialContext {
         const uniqueSkus = [...new Set(request.lines.map((line) => line.sku))];
         const readController = new AbortController();
         const readSignal = AbortSignal.any([bounded, readController.signal]);
+        const productRead = limitedReads(
+          uniqueProductIds,
+          readSignal,
+          (id, itemSignal) =>
+            this.product(
+              id,
+              request.channel_id,
+              itemSignal,
+              context?.correlationId,
+              context,
+            ),
+        );
+        const priceRead = limitedReads(
+          uniqueSkus,
+          readSignal,
+          (sku, itemSignal) =>
+            this.price(
+              sku,
+              request.channel_id,
+              at,
+              itemSignal,
+              context?.correlationId,
+              context,
+            ),
+        );
+        priceRead.catch(() => undefined);
         let productRows: Awaited<
           ReturnType<HttpCommercialContext['product']>
         >[];
-        let priceRows: Awaited<ReturnType<HttpCommercialContext['price']>>[];
         try {
-          [productRows, priceRows] = await Promise.all([
-            limitedReads(uniqueProductIds, readSignal, (id, itemSignal) =>
-              this.product(
-                id,
-                request.channel_id,
-                itemSignal,
-                context?.correlationId,
-                context,
-              ),
-            ),
-            limitedReads(uniqueSkus, readSignal, (sku, itemSignal) =>
-              this.price(
-                sku,
-                request.channel_id,
-                at,
-                itemSignal,
-                context?.correlationId,
-                context,
-              ),
-            ),
-          ]);
+          productRows = await productRead;
         } catch (error) {
           readController.abort();
           throw error;
@@ -313,16 +318,24 @@ export class HttpCommercialContext implements CommercialContext {
         const products = new Map(
           uniqueProductIds.map((id, index) => [id, productRows[index]]),
         );
+        for (const [index, line] of request.lines.entries()) {
+          const product = products.get(resolvedIds[index]);
+          if (!product) {
+            readController.abort();
+            throw new Error('SKU_NOT_COMMERCIALLY_VISIBLE');
+          }
+          if (!product.skus.includes(line.sku)) {
+            readController.abort();
+            throw new CommercialInputError();
+          }
+        }
+        const priceRows = await priceRead;
         const prices = new Map(
           uniqueSkus.map((sku, index) => [sku, priceRows[index]]),
         );
         const lines: ResolvedLine[] = [];
         for (const [index, line] of request.lines.entries()) {
           const id = resolvedIds[index];
-          const product = products.get(id);
-          if (!product) throw new Error('SKU_NOT_COMMERCIALLY_VISIBLE');
-          if (!product.skus.includes(line.sku))
-            throw new CommercialInputError();
           const price = prices.get(line.sku);
           if (!price) throw new Error('BASKET_PRICE_UNAVAILABLE');
           lines.push({
