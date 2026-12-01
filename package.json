@@ -96,6 +96,9 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "@opentelemetry/instrumentation-http": "0.222.0"
+    "@opentelemetry/instrumentation-http": "0.222.0",
+    "@nestjs/cli": {
+      "minimatch": "11.0.10"
+    }
   }
 }
