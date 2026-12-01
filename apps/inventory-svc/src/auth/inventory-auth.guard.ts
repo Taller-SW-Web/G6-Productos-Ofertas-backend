@@ -1,6 +1,5 @@
 import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { isPhase1PublicRead } from '../phase1-public-reads.js';
 import { createVerify } from 'node:crypto';
 import { trustedJwksPublicKey, JwksUnavailable } from './trusted-jwks.js';
 import {

@@ -1,5 +1,4 @@
 import { X509Certificate } from 'node:crypto';
-import { PHASE1_PUBLIC_OPERATION_IDS } from '../../phase1-public-reads.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { parseEnv } from 'node:util';

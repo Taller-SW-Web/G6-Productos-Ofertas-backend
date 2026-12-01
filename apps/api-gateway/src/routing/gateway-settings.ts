@@ -1,5 +1,4 @@
 import { CONTRACT_ROUTES } from './contract-routes.js';
-import { isEligiblePublicRead } from './gateway-public-reads.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';

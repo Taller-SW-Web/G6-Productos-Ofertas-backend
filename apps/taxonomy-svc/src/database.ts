@@ -155,7 +155,7 @@ export class Database implements OnModuleDestroy {
         });
       }
       return await query(this.db);
-    } catch (err) {
+    } catch {
       this.logger.error({
         event: 'taxonomy.database.query_failed',
         service: 'taxonomy-svc',

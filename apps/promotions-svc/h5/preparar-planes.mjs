@@ -477,7 +477,7 @@ export async function prepararPlanes(
       if (input[field] !== undefined) patch[field] = input[field];
     if (scenario.id === 'G5-H5-13' && input.foreign_order_id) {
       patch.auth = {
-        ...(plan.auth ?? {}),
+        ...plan.auth,
         foreign_order_id: input.foreign_order_id,
         ...(input.existing_coupon_operation_id
           ? { existing_coupon_operation_id: input.existing_coupon_operation_id }

@@ -243,7 +243,7 @@ export async function verifyHttpReadQueries(resources, baseConfig, adminPool) {
           }
           if (adminPool)
             await adminPool.query('SELECT pg_stat_statements_reset()');
-          const samples = new Array(samplesPerLevel);
+          const samples = Array.from({ length: samplesPerLevel });
           let levelFailures = 0;
           let levelTimeouts = 0;
           let responseBodyBytes = 0;
