@@ -1,6 +1,6 @@
 # G6 · Azure Service Bus Emulator — paquete local H5
 
-**Estado:** Docker y smoke AMQP verificados en local: emulador ready y 19/19 colas PASS el 2026-12-01. La evidencia detallada está en Docs H6. No acredita integración funcional de microservicios. No modifica Azure, Supabase ni servicios remotos.
+**Estado:** Docker y smoke AMQP verificados en local: emulador ready y 19/19 colas PASS el 2026-11-30 (21:35 hora local). La evidencia detallada está en [Docs H6](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/trabajo/vera/documentacion-service-bus-local/hitos/h6/evidencias/integracion-local/service-bus/README.md). No acredita integración funcional de microservicios. No modifica Azure, Supabase ni servicios remotos.
 
 ## 1. Qué contiene
 
