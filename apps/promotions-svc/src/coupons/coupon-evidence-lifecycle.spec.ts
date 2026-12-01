@@ -5,7 +5,11 @@ import {
   type CouponEvidenceProvider,
   type SqlClient,
 } from './coupon-transactions.js';
-import { consumptionName } from './coupon-command.js';
+import {
+  AuthoritativeCouponEvidence,
+  type DurableCouponFacts,
+} from './authoritative-coupon-evidence.js';
+import { consumptionName, parseCouponCommand } from './coupon-command.js';
 
 function fixture() {
   const command = {
@@ -149,5 +153,75 @@ describe('coupon evidence lifecycle and transaction ownership', () => {
       f.queries.some((q) => q.includes('INSERT INTO promotions.outbox')),
     ).toBe(false);
     expect(f.release).toHaveBeenCalledOnce();
+  });
+  it('overlaps durable snapshot and Inventory reservation verification inside AuthoritativeCouponEvidence', async () => {
+    const f = fixture();
+    const parsed = parseCouponCommand(f.command, 'modulo-ventas');
+    const facts: DurableCouponFacts = {
+      orderId: parsed.data.order_id,
+      reservationId: parsed.data.reservation_id!,
+      commercialSnapshotRef: parsed.data.commercial_snapshot_ref!,
+      snapshotDurable: true,
+      effectiveAt: parsed.data.effective_at!,
+      customerRef: null,
+      channelId: parsed.data.channel_id!,
+      couponCode: parsed.data.coupon_code!,
+      basket: {
+        lines: [
+          {
+            sku: 'SKU-1',
+            productId: 'PROD-1',
+            quantity: 1,
+            regular: '100',
+            offer: null,
+            currency: 'PEN',
+            active: true,
+            channelEligible: true,
+          },
+        ],
+      },
+    };
+    const evidence = new AuthoritativeCouponEvidence(
+      {
+        read: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          return facts;
+        },
+      },
+      {
+        confirms: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          return true;
+        },
+      },
+    );
+    const started = performance.now();
+    const proof = await evidence.verify(parsed, new AbortController().signal);
+    const elapsed = performance.now() - started;
+    expect(proof.reservationConfirmed).toBe(true);
+    expect(proof.snapshotDurable).toBe(true);
+    expect(elapsed).toBeLessThan(260);
+  });
+  it('aborts Inventory verification immediately when durable snapshot read fails', async () => {
+    const f = fixture();
+    const parsed = parseCouponCommand(f.command, 'modulo-ventas');
+    let inventorySignal: AbortSignal | undefined;
+    const evidence = new AuthoritativeCouponEvidence(
+      {
+        read: async () => {
+          throw new Error('SNAPSHOT_UNAVAILABLE');
+        },
+      },
+      {
+        confirms: async (_cmd, signal) => {
+          inventorySignal = signal;
+          return new Promise<boolean>(() => {});
+        },
+      },
+    );
+    await expect(
+      evidence.verify(parsed, new AbortController().signal),
+    ).rejects.toThrow('SNAPSHOT_UNAVAILABLE');
+    expect(inventorySignal?.aborted).toBe(true);
   });
 });

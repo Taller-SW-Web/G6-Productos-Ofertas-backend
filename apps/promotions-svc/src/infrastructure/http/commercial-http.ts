@@ -188,22 +188,33 @@ export class HttpCommercialContext implements CommercialContext {
       ReturnType<HttpCommercialContext['product']>
     >();
     await limitedReads(lines, signal, async ({ sku, productId }, bounded) => {
+      const lineController = new AbortController();
+      const lineSignal = AbortSignal.any([bounded, lineController.signal]);
       let product = products.get(productId);
       if (!product) {
         product = this.product(productId, channelId, bounded, correlationId);
         products.set(productId, product);
       }
-      const visible = await product;
-      if (!visible?.skus.includes(sku)) throw new CommercialInputError();
-      const context = object(
-        await this.read(
-          'obtenerContextoSku',
-          '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
-          bounded,
-          false,
-          correlationId,
-        ),
+      const contextRead = this.read(
+        'obtenerContextoSku',
+        '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
+        lineSignal,
+        false,
+        correlationId,
       );
+      contextRead.catch(() => undefined);
+      let visible: Awaited<ReturnType<HttpCommercialContext['product']>>;
+      try {
+        visible = await product;
+      } catch (error) {
+        lineController.abort();
+        throw error;
+      }
+      if (!visible?.skus.includes(sku)) {
+        lineController.abort();
+        throw new CommercialInputError();
+      }
+      const context = object(await contextRead);
       if (
         context.sku !== sku ||
         context.productId !== productId ||
