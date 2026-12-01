@@ -235,34 +235,31 @@ export class HttpCommercialContext implements CommercialContext {
           )
         )
           throw new Error('CANONICAL_SKU_PRODUCT_RESOLVER_REQUIRED');
-        const products = new Map<
-          string,
-          Awaited<ReturnType<HttpCommercialContext['product']>>
-        >();
-        const prices = new Map<
-          string,
-          Awaited<ReturnType<HttpCommercialContext['price']>>
-        >();
-        const lines = [];
         const contexts = new Map<string, string>();
-        for (const line of request.lines) {
-          let id = line.product_id;
-          if (!id) {
-            if (!contexts.has(line.sku)) {
+        const missingSkus = [
+          ...new Set(
+            request.lines
+              .filter((line) => !line.product_id)
+              .map((line) => line.sku),
+          ),
+        ];
+        if (missingSkus.length) {
+          const skuContexts = await limitedReads(
+            missingSkus,
+            bounded,
+            async (sku, readSignal) => {
               const skuContext = object(
                 await this.read(
                   'obtenerContextoSku',
-                  '/productos/skus/' +
-                    encodeURIComponent(line.sku) +
-                    '/contexto',
-                  bounded,
+                  '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
+                  readSignal,
                   false,
                   context?.correlationId,
                   context,
                 ),
               );
               if (
-                skuContext.sku !== line.sku ||
+                skuContext.sku !== sku ||
                 typeof skuContext.isVariant !== 'boolean' ||
                 typeof skuContext.active !== 'boolean' ||
                 typeof skuContext.eligible !== 'boolean' ||
@@ -270,42 +267,69 @@ export class HttpCommercialContext implements CommercialContext {
                 !skuContext.eligible
               )
                 throw new Error('INVALID_SKU_CONTEXT');
-              contexts.set(line.sku, text(skuContext.productId));
-            }
-            id = contexts.get(line.sku)!;
-          }
-          if (!products.has(id))
-            products.set(
-              id,
-              await this.product(
+              return text(skuContext.productId);
+            },
+          );
+          for (const [index, sku] of missingSkus.entries())
+            contexts.set(sku, skuContexts[index]);
+        }
+        const resolvedIds = request.lines.map(
+          (line) => line.product_id || contexts.get(line.sku)!,
+        );
+        const uniqueProductIds = [...new Set(resolvedIds)];
+        const uniqueSkus = [...new Set(request.lines.map((line) => line.sku))];
+        const readController = new AbortController();
+        const readSignal = AbortSignal.any([bounded, readController.signal]);
+        let productRows: Awaited<
+          ReturnType<HttpCommercialContext['product']>
+        >[];
+        let priceRows: Awaited<ReturnType<HttpCommercialContext['price']>>[];
+        try {
+          [productRows, priceRows] = await Promise.all([
+            limitedReads(uniqueProductIds, readSignal, (id, itemSignal) =>
+              this.product(
                 id,
                 request.channel_id,
-                bounded,
+                itemSignal,
                 context?.correlationId,
                 context,
               ),
-            );
+            ),
+            limitedReads(uniqueSkus, readSignal, (sku, itemSignal) =>
+              this.price(
+                sku,
+                request.channel_id,
+                at,
+                itemSignal,
+                context?.correlationId,
+                context,
+              ),
+            ),
+          ]);
+        } catch (error) {
+          readController.abort();
+          throw error;
+        }
+        const products = new Map(
+          uniqueProductIds.map((id, index) => [id, productRows[index]]),
+        );
+        const prices = new Map(
+          uniqueSkus.map((sku, index) => [sku, priceRows[index]]),
+        );
+        const lines: ResolvedLine[] = [];
+        for (const [index, line] of request.lines.entries()) {
+          const id = resolvedIds[index];
           const product = products.get(id);
           if (!product) throw new Error('SKU_NOT_COMMERCIALLY_VISIBLE');
           if (!product.skus.includes(line.sku))
             throw new CommercialInputError();
-          if (!prices.has(line.sku)) {
-            const price = await this.price(
-              line.sku,
-              request.channel_id,
-              at,
-              bounded,
-              context?.correlationId,
-              context,
-            );
-            if (!price) throw new Error('BASKET_PRICE_UNAVAILABLE');
-            prices.set(line.sku, price);
-          }
+          const price = prices.get(line.sku);
+          if (!price) throw new Error('BASKET_PRICE_UNAVAILABLE');
           lines.push({
             sku: line.sku,
             productId: id,
             quantity: line.quantity,
-            ...prices.get(line.sku)!,
+            ...price,
             active: true,
             channelEligible: true,
           });

@@ -145,15 +145,81 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         expect(result.lines).toMatchObject([
           { productId: 'P', sku: 'S-P', regular: '100', offer: '80' },
         ]);
-        expect(calls.map((url) => url.pathname)).toEqual([
-          '/api/v1/productos/P',
-          '/api/v1/precios/skus/S-P',
-        ]);
+        expect(calls).toHaveLength(2);
+        expect(new Set(calls.map((url) => url.pathname))).toEqual(
+          new Set(['/api/v1/productos/P', '/api/v1/precios/skus/S-P']),
+        );
       },
       (url, body) => ({
         body,
         delayMs: url.pathname.startsWith('/api/v1/productos/') ? 2300 : 650,
       }),
+    );
+  });
+
+  it('overlaps slow Catalog and slow Pricing reads inside the 4s basket deadline', async () => {
+    await fixture(
+      async (client, calls) => {
+        const started = performance.now();
+        const result = await new BoundedCommercialContext(client).basket(
+          basket,
+          at,
+          undefined,
+          { at, deadlineMs: 4000 },
+        );
+        const elapsed = performance.now() - started;
+        expect(result.lines).toMatchObject([
+          { productId: 'P', sku: 'S-P', regular: '100', offer: '80' },
+        ]);
+        expect(elapsed).toBeLessThan(3800);
+        expect(calls).toHaveLength(2);
+        expect(new Set(calls.map((url) => url.pathname))).toEqual(
+          new Set(['/api/v1/productos/P', '/api/v1/precios/skus/S-P']),
+        );
+      },
+      (url, body) => ({
+        body,
+        delayMs: url.pathname.startsWith('/api/v1/productos/') ? 3000 : 1500,
+      }),
+    );
+  });
+
+  it('aborts the sibling upstream read immediately when one parallel basket dependency fails', async () => {
+    await fixture(
+      async (client) => {
+        const started = performance.now();
+        await expect(
+          new BoundedCommercialContext(client).basket(basket, at, undefined, {
+            at,
+            deadlineMs: 4000,
+          }),
+        ).rejects.toBeInstanceOf(CommercialDependencyError);
+        expect(performance.now() - started).toBeLessThan(1000);
+      },
+      (url, body) =>
+        url.pathname.startsWith('/api/v1/productos/')
+          ? { status: 503, body: { code: 'SERVICIO_NO_DISPONIBLE' } }
+          : { body, delayMs: 3500 },
+    );
+  });
+
+  it('preserves CommercialInputError when SKU mismatches product even if Pricing returns 404 concurrently', async () => {
+    await fixture(
+      async (client) => {
+        await expect(
+          client.basket(
+            {
+              ...basket,
+              lines: [{ product_id: 'P', sku: 'S-Q', quantity: 1 }],
+            },
+            at,
+          ),
+        ).rejects.toBeInstanceOf(CommercialInputError);
+      },
+      (url, body) =>
+        url.pathname.startsWith('/api/v1/precios/')
+          ? { status: 404, body: { status: 404, code: 'PRECIO_NO_ENCONTRADO' } }
+          : { body },
     );
   });
 
@@ -222,7 +288,11 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         channelEligible: true,
       });
       expect(calls).toHaveLength(2);
-      expect(calls[1].searchParams.get('at')).toBe(at);
+      expect(
+        calls
+          .find((u) => u.pathname.includes('/precios/'))
+          ?.searchParams.get('at'),
+      ).toBe(at);
       expect(
         calls.every((u) => u.searchParams.get('canal') === 'MARKETPLACE'),
       ).toBe(true);
@@ -499,7 +569,9 @@ describe('Candidate commercial HTTP client #72/#73', () => {
           await expect(client.basket(basket, at)).rejects.toMatchObject({
             message: 'COMMERCIAL_CONTEXT_UNAVAILABLE',
           });
-          expect(calls).toHaveLength(1);
+          expect(calls.length).toBeGreaterThanOrEqual(1);
+          expect(calls.length).toBeLessThanOrEqual(2);
+          expect(new Set(calls.map((u) => u.pathname)).size).toBe(calls.length);
         },
         () => ({ status, body: { detail: 'private-diagnostic' } }),
       );
@@ -579,7 +651,9 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         await expect(client.basket(basket, at)).rejects.toBeInstanceOf(
           CommercialDependencyError,
         );
-        expect(calls).toHaveLength(1);
+        expect(calls.length).toBeGreaterThanOrEqual(1);
+        expect(calls.length).toBeLessThanOrEqual(2);
+        expect(new Set(calls.map((u) => u.pathname)).size).toBe(calls.length);
       },
       () => ({ status: 302, location: 'https://untrusted.invalid/' }),
     );
@@ -612,7 +686,9 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         await expect(client.basket(basket, at)).rejects.toMatchObject({
           message: 'COMMERCIAL_CONTEXT_UNAVAILABLE',
         });
-        expect(calls).toHaveLength(1);
+        expect(calls.length).toBeGreaterThanOrEqual(1);
+        expect(calls.length).toBeLessThanOrEqual(2);
+        expect(new Set(calls.map((u) => u.pathname)).size).toBe(calls.length);
       },
       () => ({ body: { oversized: 'x'.repeat(1_048_577) } }),
     );
