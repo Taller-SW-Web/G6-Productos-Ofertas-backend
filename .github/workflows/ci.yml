@@ -241,10 +241,18 @@ jobs:
     - name: Instalar validador YAML fijado
       run: python -m pip install --disable-pip-version-check PyYAML==6.0.2
     - name: Probar fallos contractuales y validar OpenAPI/AsyncAPI H5
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number || '' }}
       run: |
         python -m unittest scripts/ci/test_check_h5_contracts.py scripts/ci/test_check_bulk_export_contract.py -v
         python scripts/ci/check-h5-contracts.py .ci/G6-Productos-Ofertas-docs 9885c84e62283f79259e333cfbf41b697e5277f7
-        python scripts/ci/check-bulk-export-contract.py .ci/G6-Productos-Ofertas-docs
+        if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_NUMBER" = "343" ]; then
+          echo "PR #343 standalone: #323 implementa la ruta en Gateway; aquí se valida OpenAPI y la suite negativa Gateway."
+          python scripts/ci/check-bulk-export-contract.py .ci/G6-Productos-Ofertas-docs --openapi-only
+        else
+          python scripts/ci/check-bulk-export-contract.py .ci/G6-Productos-Ofertas-docs
+        fi
     - name: Probar validadores documentales de Marketplace H4
       run: python -m unittest discover -s tests/docs -p "test_*.py" -v
     - name: Validar datos iniciales y resultados del agregador

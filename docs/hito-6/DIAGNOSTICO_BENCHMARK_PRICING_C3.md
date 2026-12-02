@@ -20,3 +20,8 @@ En la ejecución histórica sobre `#323` (`PR #323`, sección *Regresiones adici
 - Se conservan intactos `pricingPoolDefaults` (`max: 2`, `2000 ms`), `SAMPLE_COUNT = 100` y las aserciones de equivalencia y SQL (`2 SELECT` + `1 request Catálogo` para el candidato batch de 100 SKU).
 - Se instrumenta `commercial-batch.benchmark.ts` para emitir evidencia JSON estructurada (`C3_COMMERCIAL_BATCH`) cuando `G6_PERFORMANCE_OUTPUT` está definido y se amplía el presupuesto del caso comparativo de equivalencia a `1 200 000 ms` para absorber con margen la línea base secuencial `legacyBatch` sin recortar muestras ni relajar timeouts de SQL/pool (`2000 ms`).
 - Se integra `pricing_commercial_batch_performance` en `.github/workflows/performance-g6.yml` y `scripts/performance/summarize-selection.mjs` para que la selección `component=pricing` ejecute tanto el perfil individual HTTP como `commercial-batch.benchmark.ts` en entorno PostgreSQL Docker aislado sin contención externa.
+
+## 3. Alcance y límites del PASS acreditado (Run `46749428836`)
+
+- En la ejecución aislada `46749428836` (`d0ccc681`), los 3 escenarios de `commercial-batch.benchmark.ts` y el perfil HTTP individual (`4/4` jobs, `0` errores) corrieron sobre **PostgreSQL 16 en Docker desechable** y un **fixture HTTP de Catálogo en loopback con 4 ms simulados**.
+- Las métricas registradas (`100` SKU batch `p50=7.75–7.81 ms`, `p95=8.47–8.80 ms`, `2 SELECT`, `1 Catálogo`; concurrencia `1..16` `p95=455.94..46.89 ms`) acreditan el comportamiento del candidato en laboratorio aislado C3 y **no** equivalen a medición sobre PostgreSQL 17, Gateway real ni carga productiva en Azure. No se repite el benchmark salvo que los cambios definitivos afecten `apps/pricing-svc` o sus dependencias.
