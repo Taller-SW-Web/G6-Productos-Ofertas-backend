@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import { ManagedIdentityCredential } from '@azure/identity';
 import {
   ServiceBusClient,
@@ -122,10 +123,12 @@ export class CatalogServiceBus {
   ) {
     if (!Object.hasOwn(producerByQueue, queue))
       throw new InvalidCatalogMessage();
-    const receiver = this.client.createReceiver(queue, {
-      receiveMode: 'peekLock',
-      skipParsingBodyAsJson: true,
-    });
+    const receiver = observeReceiver(
+      this.client.createReceiver(queue, {
+        receiveMode: 'peekLock',
+        skipParsingBodyAsJson: true,
+      }),
+    );
     let subscription: ReturnType<typeof receiver.subscribe>;
     try {
       subscription = receiver.subscribe(

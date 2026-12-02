@@ -35,6 +35,9 @@ import {
   valid,
   correlationId,
 } from './http-validation.js';
+
+const COMMERCIAL_CONTEXT_TIMEOUT_MS = 4000;
+
 const iso = (s: string) => new Date(s).toISOString();
 export function promotionDto(p: PromotionQueryRow) {
   if (!p.policy) throw new Error('INCOMPLETE_PROMOTION_POLICY');
@@ -134,6 +137,19 @@ export class PromotionsQueryService {
     return withHttpClientSignal(request, (signal) =>
       this.executeQuery(id, request, signal),
     );
+  }
+  private commercialReadContext(
+    correlationId: string,
+    at: string,
+  ): CommercialReadContext {
+    return {
+      correlationId,
+      at,
+      deadlineAt: performance.now() + COMMERCIAL_CONTEXT_TIMEOUT_MS,
+      deadlineMs: COMMERCIAL_CONTEXT_TIMEOUT_MS,
+      observe: (event) =>
+        this.logger.commercialStage({ correlationId, ...event }),
+    };
   }
   private async executeQuery(
     id: string,
@@ -252,17 +268,10 @@ export class PromotionsQueryService {
           ...(id === 'evaluarPromociones' ? { at: raw.at } : {}),
         };
         const at = id === 'evaluarPromociones' ? (body.at ?? now) : now;
-        const commercialTrace: CommercialReadContext = {
-          ...context,
+        const commercialTrace = this.commercialReadContext(
+          context.correlationId,
           at,
-          deadlineAt: performance.now() + 2500,
-          deadlineMs: 2500,
-          observe: (event) =>
-            this.logger.commercialStage({
-              correlationId: context.correlationId,
-              ...event,
-            }),
-        };
+        );
         // External calls precede the short, read-only database transaction.
         const basketContext = await this.facts
           .basket(body, at, signal, { ...commercialTrace })
@@ -393,11 +402,15 @@ export class PromotionsQueryService {
         }
         const product = String(q.productoId),
           channel = String(q.canal);
+        const commercialTrace = this.commercialReadContext(
+          context.correlationId,
+          now,
+        );
         const origin = await this.facts.recommendationOrigin(
           product,
           channel,
           signal,
-          context,
+          commercialTrace,
         );
         signal.throwIfAborted();
         if (!origin.active || !origin.channelEligible) {
@@ -411,7 +424,7 @@ export class PromotionsQueryService {
           [...new Set(rules.flatMap((r) => r.items.map((i) => i.productId)))],
           channel,
           signal,
-          context,
+          commercialTrace,
         );
         if (rules.some((r) => r.items.some((i) => !facts.has(i.productId))))
           throw new CommercialDependencyError(

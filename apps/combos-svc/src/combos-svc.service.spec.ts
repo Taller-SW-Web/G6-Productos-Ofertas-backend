@@ -1,0 +1,197 @@
+import { createServer, type Server } from 'node:http';
+import { once } from 'node:events';
+import { vi } from 'vitest';
+import { ComboError, CombosSvcService } from './combos-svc.service.js';
+import type { CombosDatabase } from './persistence/combos.database.js';
+import type { CombosRepository } from './persistence/combos.repository.js';
+import type { CombosServiceIdentity } from './integrations/combos-service-identity.js';
+
+describe('CombosSvcService validateReferences parallelization', () => {
+  const originalEnv = { ...process.env };
+  let server: Server;
+  let origin: string;
+  let catalogDelayMs = 0;
+  let pricingDelayMs = 0;
+  let catalogStatus = 200;
+  let pricingStatus = 200;
+  let pricingAborted = false;
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      const url = new URL(req.url!, 'http://fixture.invalid');
+      const isCatalog = url.pathname.includes('/productos/skus/');
+      const delay = isCatalog ? catalogDelayMs : pricingDelayMs;
+      const status = isCatalog ? catalogStatus : pricingStatus;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (!isCatalog) {
+        req.on('close', () => {
+          if (!res.writableEnded) {
+            pricingAborted = true;
+            if (timer) clearTimeout(timer);
+          }
+        });
+      }
+      const send = () => {
+        if (res.writableEnded) return;
+        if (isCatalog) {
+          if (status === 404) {
+            res.writeHead(404, { 'content-type': 'application/problem+json' });
+            res.end(JSON.stringify({ status: 404, code: 'SKU_NO_ENCONTRADO' }));
+            return;
+          }
+          res.writeHead(status, { 'content-type': 'application/json' });
+          const sku = decodeURIComponent(
+            url.pathname.slice(
+              '/api/v1/productos/skus/'.length,
+              -'/contexto'.length,
+            ),
+          );
+          res.end(
+            JSON.stringify({
+              sku,
+              productId: 'prod-' + sku,
+              isVariant: false,
+              active: true,
+              eligible: true,
+            }),
+          );
+          return;
+        }
+        res.writeHead(status, { 'content-type': 'application/json' });
+        if (status !== 200) {
+          res.end(JSON.stringify({ status, code: 'SERVICIO_NO_DISPONIBLE' }));
+          return;
+        }
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        res.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({
+              sku,
+              precio_regular: 100,
+              precio_oferta: null,
+              currency: 'PEN',
+              channel_id: null,
+              valid_from: '2026-01-01T00:00:00Z',
+              valid_until: null,
+              price_version: 1,
+              vigencia_id: 'v-1',
+              origen: 'PRODUCTO',
+            })),
+          }),
+        );
+      };
+      if (delay > 0) timer = setTimeout(send, delay).unref();
+      else send();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw new Error('Missing port');
+    origin = `http://127.0.0.1:${addr.port}`;
+  });
+
+  beforeEach(() => {
+    catalogDelayMs = 0;
+    pricingDelayMs = 0;
+    catalogStatus = 200;
+    pricingStatus = 200;
+    pricingAborted = false;
+    process.env.COMBOS_CATALOG_URL = origin;
+    process.env.COMBOS_PRICING_URL = origin;
+    process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED = 'true';
+  });
+
+  afterAll(async () => {
+    process.env = originalEnv;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  function makeService() {
+    const comboId = '00000000-0000-4000-8000-000000000001';
+    const repository = {
+      create: vi.fn(async () => comboId),
+      get: vi.fn(async () => ({
+        combo: {
+          id: comboId,
+          status: 'ACTIVO',
+          comboPrice: '150.00',
+          currency: 'PEN',
+          name: 'Combo Paralelo',
+          description: null,
+          version: 1n,
+        },
+        components: [
+          { sku: 'SKU-1', quantity: 1 },
+          { sku: 'SKU-2', quantity: 1 },
+        ],
+      })),
+    } as unknown as CombosRepository;
+    const identity = {
+      authorization: vi.fn(async () => 'Bearer synthetic-token'),
+      invalidate: vi.fn(),
+    } as unknown as CombosServiceIdentity;
+    return {
+      service: new CombosSvcService({} as CombosDatabase, repository, identity),
+      repository,
+    };
+  }
+
+  it('overlaps Catalog context and Pricing batch reads in parallel during create', async () => {
+    catalogDelayMs = 250;
+    pricingDelayMs = 250;
+    const { service, repository } = makeService();
+    const started = performance.now();
+    const created = await service.create({
+      nombre: 'Combo Paralelo',
+      precioCombo: 150,
+      componentes: [
+        { sku: 'SKU-1', cantidad: 1 },
+        { sku: 'SKU-2', cantidad: 1 },
+      ],
+    });
+    const elapsed = performance.now() - started;
+    expect(created.combo_id).toBe('00000000-0000-4000-8000-000000000001');
+    expect(elapsed).toBeLessThan(420);
+    expect(repository.create).toHaveBeenCalledOnce();
+  });
+
+  it('preserves Catalog 404 precedence and aborts hanging Pricing when SKU is missing', async () => {
+    catalogStatus = 404;
+    pricingDelayMs = 2000;
+    const { service, repository } = makeService();
+    const started = performance.now();
+    await expect(
+      service.create({
+        nombre: 'Combo Invalido',
+        precioCombo: 150,
+        componentes: [
+          { sku: 'SKU-1', cantidad: 1 },
+          { sku: 'SKU-2', cantidad: 1 },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 404, code: 'SKU_NO_ENCONTRADO' });
+    expect(performance.now() - started).toBeLessThan(1000);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(pricingAborted).toBe(true);
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
+  it('fails closed with 503 when Pricing fails after Catalog succeeds', async () => {
+    pricingStatus = 503;
+    const { service, repository } = makeService();
+    await expect(
+      service.create({
+        nombre: 'Combo Pricing Fail',
+        precioCombo: 150,
+        componentes: [
+          { sku: 'SKU-1', cantidad: 1 },
+          { sku: 'SKU-2', cantidad: 1 },
+        ],
+      }),
+    ).rejects.toBeInstanceOf(ComboError);
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+});

@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -361,11 +362,13 @@ export class CombosServiceBus {
   }
 
   private createQueueReceiver(queue: CombosEventQueue): ServiceBusReceiver {
-    const receiver = this.client.createReceiver(queue, {
-      receiveMode: 'peekLock',
-      skipParsingBodyAsJson: true,
-      maxAutoLockRenewalDurationInMs: 60_000,
-    });
+    const receiver = observeReceiver(
+      this.client.createReceiver(queue, {
+        receiveMode: 'peekLock',
+        skipParsingBodyAsJson: true,
+        maxAutoLockRenewalDurationInMs: 60_000,
+      }),
+    );
     this.receivers.set(queue, receiver);
     return receiver;
   }

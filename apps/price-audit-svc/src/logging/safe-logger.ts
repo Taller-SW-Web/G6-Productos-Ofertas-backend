@@ -1,3 +1,4 @@
+import { logFields } from '@g6/observability';
 import { ConsoleLogger, type LoggerService } from '@nestjs/common';
 
 const MESSAGES = new Set([
@@ -36,6 +37,11 @@ export class SafeLogger implements LoggerService {
 
   http(correlationId: string, status: number, durationMs: number): void {
     this.destination.log({
+      ...logFields('info', {
+        correlation_id: correlationId,
+        status,
+        duration_ms: durationMs,
+      }),
       service: 'price-audit-svc',
       environment: controlled(
         this.environment,
@@ -65,6 +71,7 @@ export class SafeLogger implements LoggerService {
     optional: unknown[],
   ): void {
     const record = {
+      ...logFields(level),
       service: 'price-audit-svc',
       environment: controlled(
         this.environment,

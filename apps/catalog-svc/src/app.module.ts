@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { H4SkuListener } from './h4-sku-listener.js';
 import { ReadinessController as CommercialReadinessController } from './readiness.controller.js';
 import { DynamicModule, Module } from '@nestjs/common';
@@ -92,6 +93,7 @@ import { CatalogServiceBusRuntime } from './catalog-service-bus.runtime.js';
     ReadinessController,
   ],
   providers: [
+    telemetryLifecycle,
     H4SkuListener,
     AppService,
     Database,
