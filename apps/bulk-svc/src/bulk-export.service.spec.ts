@@ -9,58 +9,13 @@ import type {
 
 describe('BulkExportService (isolated)', () => {
   const ownerSub = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  it('persists valid admission and closes missing-source jobs without output', async () => {
-    const job = {
-      exportId: randomUUID(),
-      status: 'QUEUED',
-      format: 'CSV',
-      outputFileId: null,
-      createdAt: new Date('2026-11-02T00:00:00.000Z'),
-      completedAt: null,
-    };
-    const repository = {
-      createExportJob: vi.fn(
-        async (input: {
-          exportId: string;
-          ownerSub: string;
-          format: string;
-        }) => ({
-          ...job,
-          exportId: input.exportId,
-          ownerSub: input.ownerSub,
-          format: input.format,
-        }),
-      ),
-      claimQueuedExportJob: vi.fn(async () => ({
-        job: { ...job, status: 'PROCESSING' },
-        fence: 'test-fence',
-      })),
-      failProcessingExportJob: vi.fn(async () => ({
-        ...job,
-        status: 'FAILED_GENERAL',
-      })),
-      listQueuedExportJobs: vi.fn().mockResolvedValue([]),
-    };
+  it('rejects an unavailable export source before admitting a job', async () => {
+    const repository = { createExportJob: vi.fn() };
     const service = new BulkExportService(repository as never);
-    const accepted = await service.create('CSV', ownerSub);
-    expect(repository.createExportJob).toHaveBeenCalledWith({
-      exportId: accepted.export_id,
-      ownerSub,
-      format: 'CSV',
+    await expect(service.create('CSV', ownerSub)).rejects.toMatchObject({
+      code: 'EXPORT_NOT_ADMITTED',
     });
-    expect(accepted).toMatchObject({
-      status: 'QUEUED',
-      formato: 'CSV',
-      download_url: null,
-    });
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(repository.claimQueuedExportJob).toHaveBeenCalledWith(
-      accepted.export_id,
-    );
-    expect(repository.failProcessingExportJob).toHaveBeenCalledWith(
-      accepted.export_id,
-      'test-fence',
-    );
+    expect(repository.createExportJob).not.toHaveBeenCalled();
   });
 
   it('rejects unsupported formats before persistence', async () => {
@@ -165,8 +120,11 @@ describe('BulkExportService (isolated)', () => {
         return {
           items: items.slice(start, end),
           nextCursor: end < items.length ? String(end) : null,
-          observedAt,
-          version: 'v1',
+          observedAt:
+            format === 'CSV' && start > 0
+              ? '2026-11-05T00:00:01.000Z'
+              : observedAt,
+          version: format === 'CSV' ? null : 'v1',
         };
       };
       const source: BulkExportSource = {
@@ -286,6 +244,11 @@ describe('BulkExportService (isolated)', () => {
           250,
           expect.any(AbortSignal),
           job.createdAt.toISOString(),
+          products.map((product) => ({
+            sku: product.skuBase,
+            productId: product.productId,
+            isVariant: false,
+          })),
         );
         expect(manifest?.role).toBe('RESULTADO_EXPORTACION');
         expect(manifest).toMatchObject({

@@ -9,7 +9,6 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { isPhase1PublicRead } from '../phase1-public-reads.js';
 
 export type BulkAuthenticatedRequest = Request & { bulkActorSub?: string };
 

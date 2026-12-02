@@ -16,6 +16,10 @@ import { BulkContentService } from './bulk-content.service.js';
 import { BulkDomainError } from './domain/bulk.domain-error.js';
 import { BulkUserBearerGuard } from './auth/bulk-user-bearer.guard.js';
 import { BulkProblemFilter } from './http/bulk-problem.filter.js';
+import {
+  createValidBulkCsv,
+  createValidBulkXlsx,
+} from '../test/support/bulk-template-fixtures.js';
 import type {
   NextFunction,
   Request as ExpressRequest,
@@ -28,6 +32,7 @@ import {
 
 describe('Bulk HTTP import routes (isolated)', () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.BULK_CORRELATION_RECONCILIATION_ENABLED;
     delete process.env.BULK_RETRY_ELIGIBILITY_ENABLED;
     delete process.env.BULK_RETRY_CATALOG_V1_ENABLED;
@@ -193,6 +198,24 @@ describe('Bulk HTTP import routes (isolated)', () => {
     );
     await app.init();
     try {
+      vi.stubEnv('BULK_DEFAULT_LOCATION_ID', '');
+      for (const [extension, bytes] of [
+        ['csv', createValidBulkCsv('SKU-WITHOUT-LOCATION', 4)],
+        ['xlsx', createValidBulkXlsx('SKU-WITHOUT-LOCATION', 4)],
+      ] as const) {
+        const rejected = await request(app.getHttpServer())
+          .post('/api/v1/carga-masiva/productos/importaciones')
+          .attach('archivo', bytes, `sin-ubicacion.${extension}`);
+        expect(rejected.status).toBe(422);
+        expect(rejected.body).toMatchObject({
+          code: 'PLANTILLA_INCOMPATIBLE',
+          detail: expect.stringContaining(
+            'stock_inicial positivo requiere una ubicación',
+          ),
+        });
+      }
+      expect(storage.put).not.toHaveBeenCalled();
+      expect(imports.receiveImport).not.toHaveBeenCalled();
       const template = await request(app.getHttpServer()).get(
         '/api/v1/carga-masiva/productos/plantilla?formato=CSV',
       );

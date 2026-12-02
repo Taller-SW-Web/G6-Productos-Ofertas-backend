@@ -1,0 +1,6 @@
+.env
+node_modules/
+smoke/node_modules/
+smoke/package-lock.json
+resultados/
+*.log

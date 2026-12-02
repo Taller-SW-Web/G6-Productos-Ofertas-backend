@@ -30,8 +30,16 @@ export function sendGatewayProblem(
   code: string,
   correlationId: string,
   source: 'gateway' | 'provider',
+  providerProblemType?: unknown,
 ): { status: number; code: string } {
   const problem = gatewayProblem(route, status, code, source);
+  const preAdmissionType = '/errores/bulk-exportacion-no-admitida/v1';
+  const exportNotAdmitted =
+    source === 'provider' &&
+    route.operationId === 'crearExportacionGeneralProductos' &&
+    problem.status === 503 &&
+    problem.code === 'SERVICIO_NO_DISPONIBLE' &&
+    providerProblemType === preAdmissionType;
   const titles: Readonly<Record<number, string>> = {
     400: 'Datos de entrada inválidos',
     401: 'No autenticado',
@@ -45,6 +53,7 @@ export function sendGatewayProblem(
     .json({
       title: titles[problem.status] ?? 'Error interno',
       ...problem,
+      ...(exportNotAdmitted ? { type: preAdmissionType } : {}),
       correlationId,
     });
   return problem;

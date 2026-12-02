@@ -1,3 +1,5 @@
+import { createG6ServiceBusClient } from '../g6-local-service-bus-client.js';
+import { SafeLogger } from '../logging/safe-logger.js';
 import {
   Inject,
   Injectable,
@@ -67,10 +69,10 @@ export class PricingServiceBusRelay {
         abortSignal: AbortSignal.timeout(10_000),
       });
       confirmed = true;
-    } catch (err) {
-      console.error(
-        '[pricing-publishOne] error for dest=' + claim.destination + ':',
-        err instanceof Error ? err.message : String(err),
+    } catch {
+      new SafeLogger(process.env.NODE_ENV).error(
+        'SERVICE_BUS_PRICING_PENDING',
+        'PricingOutboxRelay',
       );
       // A timeout can occur after the broker accepted the batch; retain its ID.
     }
@@ -154,7 +156,7 @@ export class PricingServiceBusRuntime
         this.senders.set(destination, sender);
       }
     } else {
-      this.client = new ServiceBusClient(
+      this.client = createG6ServiceBusClient(
         this.config.serviceBus.namespace,
         this.config.serviceBus.managedIdentityClientId
           ? new ManagedIdentityCredential({
@@ -187,10 +189,10 @@ export class PricingServiceBusRuntime
         const result = await relay.publishOne();
         this.available = result === 'empty' || result === 'sent';
       })()
-        .catch((err) => {
-          console.error(
-            '[pricing-service-bus-relay] tick error:',
-            err instanceof Error ? err.message : String(err),
+        .catch(() => {
+          new SafeLogger(process.env.NODE_ENV).error(
+            'SERVICE_BUS_PRICING_PENDING',
+            'PricingServiceBusRuntime',
           );
           this.available = false;
         })

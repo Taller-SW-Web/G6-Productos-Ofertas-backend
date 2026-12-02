@@ -1,3 +1,4 @@
+import { recordSignal } from '@g6/observability';
 import { Injectable } from '@nestjs/common';
 import type { Request, Response, NextFunction } from 'express';
 import { isCorrelationId } from './correlation.js';
@@ -36,6 +37,7 @@ export class CatalogTelemetry {
       messageId?: string;
     } = {},
   ): void {
+    recordSignal(code);
     this.counts.set(code, (this.counts.get(code) ?? 0) + 1);
     const safeIds = Object.fromEntries(
       Object.entries(ids).filter(([, value]) => isCorrelationId(value)),

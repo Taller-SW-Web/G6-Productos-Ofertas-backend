@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { PHASE1_PUBLIC_OPERATION_IDS } from '../phase1-public-reads.js';
 import { isAbsolute } from 'node:path';
 import { isIP } from 'node:net';
 import { checkServerIdentity } from 'node:tls';

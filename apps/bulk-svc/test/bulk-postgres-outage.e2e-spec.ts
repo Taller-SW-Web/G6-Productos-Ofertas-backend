@@ -338,11 +338,12 @@ describe('Bulk recovery after a real PostgreSQL outage (disposable Docker only)'
       resolve('apps/bulk-svc/migrations/0008_h5_outbox_delivery.sql'),
       'utf8',
     );
-    const serviceBusAllDestinationsMigration = readFileSync(
-      resolve(
-        'apps/bulk-svc/migrations/0009_h5_outbox_delivery_all_destinations.sql',
-      ),
-      'utf8',
+    const laterMigrations = [
+      '0009_h5_outbox_delivery_all_destinations.sql',
+      '0010_import_admission_invariant.sql',
+      '0011_export_admission_correlation.sql',
+    ].map((file) =>
+      readFileSync(resolve('apps/bulk-svc/migrations', file), 'utf8'),
     );
     docker(
       [
@@ -369,7 +370,7 @@ ${actorOwnershipMigration}
 ${ownerCorrelationMigration}
 ${retryMigration}
 ${serviceBusDeliveryMigration}
-${serviceBusAllDestinationsMigration}
+${laterMigrations.join('\n')}
 GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA bulk TO bulk_fixture_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA bulk TO bulk_fixture_app;`,
@@ -384,6 +385,29 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA bulk TO bulk_fixture_app;`,
     rememberEnvironment('BULK_STORAGE_BUCKET', storageTestBucket);
     rememberEnvironment('SUPABASE_SERVICE_ROLE_KEY', storageTestKey);
     rememberEnvironment('SUPABASE_URL', await startStorageTestServer());
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_CATALOG_ORIGIN',
+      'http://127.0.0.1:41001',
+    );
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_PRICING_ORIGIN',
+      'http://127.0.0.1:41002',
+    );
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_INVENTORY_ORIGIN',
+      'http://127.0.0.1:41003',
+    );
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_ALLOWED_ORIGINS',
+      'http://127.0.0.1:41001,http://127.0.0.1:41002,http://127.0.0.1:41003',
+    );
+    rememberEnvironment('G6_INTERNAL_BULK_EXPORT_KID', 'bulk-outage-test-kid');
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_PRIVATE_KEY',
+      testJwtKeys.privateKey
+        .export({ type: 'pkcs8', format: 'pem' })
+        .toString(),
+    );
 
     const moduleRef = await Test.createTestingModule({
       imports: [BulkSvcModule],

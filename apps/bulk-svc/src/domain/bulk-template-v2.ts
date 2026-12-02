@@ -1134,17 +1134,29 @@ function zipStored(entries: Array<{ name: string; content: Buffer }>): Buffer {
   return Buffer.concat([...locals, centralDirectory, end]);
 }
 
-export function createBulkTemplateXlsx(): Buffer {
-  const cells = headers
-    .map((header, index) => {
-      let number = index + 1;
-      let column = '';
-      while (number > 0) {
-        number -= 1;
-        column = String.fromCharCode(65 + (number % 26)) + column;
-        number = Math.floor(number / 26);
-      }
-      return `<c r="${column}1" t="inlineStr"><is><t>${header}</t></is></c>`;
+export function createBulkTemplateXlsx(
+  rows: readonly (readonly string[])[] = [],
+): Buffer {
+  const sheetRows = [headers, ...rows]
+    .map((row, rowIndex) => {
+      const rowNumber = rowIndex + 1;
+      const cells = row
+        .map((value, index) => {
+          let number = index + 1;
+          let column = '';
+          while (number > 0) {
+            number -= 1;
+            column = String.fromCharCode(65 + (number % 26)) + column;
+            number = Math.floor(number / 26);
+          }
+          const text = value
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;');
+          return `<c r="${column}${rowNumber}" t="inlineStr"><is><t>${text}</t></is></c>`;
+        })
+        .join('');
+      return `<row r="${rowNumber}">${cells}</row>`;
     })
     .join('');
   const entries = [
@@ -1166,7 +1178,7 @@ export function createBulkTemplateXlsx(): Buffer {
     ],
     [
       'xl/worksheets/sheet1.xml',
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">${cells}</row></sheetData></worksheet>`,
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`,
     ],
   ] as const;
   return zipStored(

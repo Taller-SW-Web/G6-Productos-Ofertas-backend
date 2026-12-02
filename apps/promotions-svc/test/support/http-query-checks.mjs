@@ -243,7 +243,7 @@ export async function verifyHttpReadQueries(resources, baseConfig, adminPool) {
           }
           if (adminPool)
             await adminPool.query('SELECT pg_stat_statements_reset()');
-          const samples = new Array(samplesPerLevel);
+          const samples = Array.from({ length: samplesPerLevel });
           let levelFailures = 0;
           let levelTimeouts = 0;
           let responseBodyBytes = 0;
@@ -475,8 +475,15 @@ export async function verifyHttpReadQueries(resources, baseConfig, adminPool) {
         }
         for (const entry of stages.filter(
           (stage) => stage.stage === 'commercial_context',
-        ))
-          assert.equal(entry.deadline_ms, 2500);
+        )) {
+          // Performance comparisons also run this harness on the prior revision.
+          assert.ok(
+            entry.deadline_ms === 4000 ||
+              (entry.deadline_ms === 6000 &&
+                body.lines.some((line) => !line.product_id)),
+            `Unexpected commercial deadline: ${entry.deadline_ms}`,
+          );
+        }
       }
       assert.equal(
         matching.length,

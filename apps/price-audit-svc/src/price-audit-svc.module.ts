@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { Module, type DynamicModule } from '@nestjs/common';
 import { PriceAuditSvcController } from './price-audit-svc.controller.js';
 import { PriceAuditSvcService } from './price-audit-svc.service.js';
@@ -26,6 +27,7 @@ import { AuditServiceBusRuntime } from './messaging/service-bus-consumer.js';
   imports: [],
   controllers: [PriceAuditSvcController, HealthController, AuditController],
   providers: [
+    telemetryLifecycle,
     PriceAuditSvcService,
     AuditDatabase,
     AuditReadiness,

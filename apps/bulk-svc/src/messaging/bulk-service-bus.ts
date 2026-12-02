@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import { ManagedIdentityCredential } from '@azure/identity';
 import {
   ServiceBusClient,
@@ -102,10 +103,12 @@ export class BulkServiceBus {
     consumer: Pick<CatalogBulkResultConsumer, 'consumeServiceBusMessage'>,
     reportError: () => void,
   ) {
-    const receiver = this.client.createReceiver(queue, {
-      receiveMode: 'peekLock',
-      skipParsingBodyAsJson: true,
-    });
+    const receiver = observeReceiver(
+      this.client.createReceiver(queue, {
+        receiveMode: 'peekLock',
+        skipParsingBodyAsJson: true,
+      }),
+    );
     const subscription = receiver.subscribe(
       {
         processMessage: async (received: ServiceBusReceivedMessage) => {

@@ -12,10 +12,7 @@ import {
 import { createPublicKey, verify as verifySignature } from 'node:crypto';
 import type { JsonWebKey, KeyObject } from 'node:crypto';
 import type { Request } from 'express';
-import {
-  PHASE1_PUBLIC_OPERATION_IDS,
-  isPhase1PublicRead,
-} from './phase1-public-reads.js';
+import { isPhase1PublicRead } from './phase1-public-reads.js';
 
 export const TAXONOMY_SECURITY_CONFIG = Symbol('TAXONOMY_SECURITY_CONFIG');
 export const TAXONOMY_DEMO_ENABLED = Symbol('TAXONOMY_DEMO_ENABLED');
@@ -27,7 +24,6 @@ export interface TaxonomyPublicReadConfig {
   readonly securityMode: TaxonomySecurityMode;
   readonly publicOperations: readonly string[];
 }
-const TAXONOMY_ELIGIBLE_PUBLIC_OPERATIONS = PHASE1_PUBLIC_OPERATION_IDS;
 const TAXONOMY_SERVICE_READ = 'taxonomy:service-read';
 const TAXONOMY_COMMERCIAL_USER_READ = 'taxonomy:commercial-user-read';
 const TAXONOMY_SERVICE_CLIENTS = 'taxonomy:service-clients';

@@ -27,7 +27,7 @@ try {
   }
   if (!ready) throw new Error('Isolated PostgreSQL 17 did not become ready');
   await pool.query('CREATE SCHEMA bulk');
-  const files = ['test/fixtures/0001_create_bulk_persistence.sql', 'migrations/0002_export_source_snapshot.sql', 'migrations/0003_export_claim_lease.sql', 'migrations/0004_catalog_claim_check_content.sql', 'migrations/0005_actor_ownership.sql', 'migrations/0006_owner_correlation_identity.sql', 'migrations/0007_bulk_retry_v1.sql', 'migrations/0008_h5_outbox_delivery.sql', 'migrations/0009_h5_outbox_delivery_all_destinations.sql'];
+  const files = ['test/fixtures/0001_create_bulk_persistence.sql', 'migrations/0002_export_source_snapshot.sql', 'migrations/0003_export_claim_lease.sql', 'migrations/0004_catalog_claim_check_content.sql', 'migrations/0005_actor_ownership.sql', 'migrations/0006_owner_correlation_identity.sql', 'migrations/0007_bulk_retry_v1.sql', 'migrations/0008_h5_outbox_delivery.sql', 'migrations/0009_h5_outbox_delivery_all_destinations.sql', 'migrations/0010_import_admission_invariant.sql', 'migrations/0011_export_admission_correlation.sql'];
   for (const file of files) await pool.query(await readFile(`apps/bulk-svc/${file}`, 'utf8'));
   await pool.query(`CREATE ROLE bulk_test_runtime LOGIN PASSWORD '${password}'; GRANT USAGE ON SCHEMA bulk TO bulk_test_runtime; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA bulk TO bulk_test_runtime; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA bulk TO bulk_test_runtime`);
   const env = { ...process.env, NODE_ENV: 'test', BULK_TEST_DATABASE_URL: adminUrl.replace('postgres:', 'bulk_test_runtime:'), BULK_TEST_ADMIN_DATABASE_URL: adminUrl };

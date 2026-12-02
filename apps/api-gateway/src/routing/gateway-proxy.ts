@@ -1,3 +1,4 @@
+import { logFields, setHttpRoute } from '@g6/observability';
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { finished } from 'node:stream/promises';
@@ -162,6 +163,7 @@ export class GatewayProxy {
       res.status(404).end();
       process.stdout.write(
         JSON.stringify({
+          ...logFields('info', { correlationId, status: finalStatus }),
           service: 'api-gateway',
           event: 'gateway_request',
           operationId: null,
@@ -179,6 +181,7 @@ export class GatewayProxy {
       );
       return;
     }
+    setHttpRoute(route.path);
     if (route.operationId === 'conciliarImportacionGeneralPorCorrelacion')
       res.setHeader('Cache-Control', 'no-store');
     const controller = new AbortController();
@@ -299,6 +302,8 @@ export class GatewayProxy {
         body,
         ...(upload ? { duplex: 'half' as const } : {}),
       };
+      // Native fetch is instrumented once by Undici. It injects the active W3C
+      // client context, including tracestate; injecting here would duplicate it.
       upstreamReached = true;
       const response = await fetch(new URL(req.originalUrl, base), init);
       const contractResponse = route.responses[String(response.status)];
@@ -330,6 +335,7 @@ export class GatewayProxy {
           await finished(req, { signal: controller.signal, cleanup: true });
         }
         let code = '';
+        let providerProblemType: unknown;
         try {
           const problem: unknown = JSON.parse(payload.toString('utf8'));
           if (
@@ -337,8 +343,17 @@ export class GatewayProxy {
             typeof problem === 'object' &&
             'code' in problem &&
             typeof problem.code === 'string'
-          )
+          ) {
             code = problem.code;
+            if (
+              'type' in problem &&
+              'status' in problem &&
+              problem.status === response.status &&
+              response.headers.get('content-type')?.split(';')[0] ===
+                'application/problem+json'
+            )
+              providerProblemType = problem.type;
+          }
         } catch {
           /* Never forward raw upstream failures. */
         }
@@ -352,6 +367,7 @@ export class GatewayProxy {
           code,
           correlationId,
           'provider',
+          providerProblemType,
         ).status;
         return;
       }
@@ -410,6 +426,7 @@ export class GatewayProxy {
       upload?.close();
       process.stdout.write(
         JSON.stringify({
+          ...logFields('info', { correlationId, status: finalStatus }),
           service: 'api-gateway',
           event: 'gateway_request',
           operationId: route.operationId,

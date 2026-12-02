@@ -626,7 +626,7 @@ export class InMemoryDatabaseMock implements IDatabaseService {
 
     // CTE WITH saldo AS (para listarSaldosFisicos y obtenerAlertasInternas)
     if (s.includes('WITH SALDO AS')) {
-      const skuFilter = params?.[0] as string | null | undefined;
+      const skuFilter = params?.[0] as string | string[] | null | undefined;
       const locFilter = params?.[1] as string | null | undefined;
       const defaultThreshold = Number(params?.[2] ?? 10);
       const estadoFilter = params?.[3] as string | null | undefined;
@@ -635,7 +635,13 @@ export class InMemoryDatabaseMock implements IDatabaseService {
 
       const items: any[] = [];
       for (const b of this.stockBalance) {
-        if (skuFilter && b.sku_id !== skuFilter) continue;
+        if (
+          skuFilter &&
+          !(Array.isArray(skuFilter)
+            ? skuFilter.includes(b.sku_id)
+            : b.sku_id === skuFilter)
+        )
+          continue;
         if (locFilter && b.location_id !== locFilter) continue;
         const l = this.locations.find((loc) => loc.id === b.location_id);
         if (!l) continue;

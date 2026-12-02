@@ -4968,9 +4968,56 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = [
         codes: ['SCOPE_INSUFICIENTE'],
         headers: [],
       },
+      '409': {
+        types: ['application/problem+json'],
+        codes: ['IDEMPOTENCY_CONFLICT'],
+        headers: [],
+      },
       '500': {
         types: ['application/problem+json'],
         codes: ['ERROR_INTERNO'],
+        headers: [],
+      },
+      '503': {
+        types: ['application/problem+json'],
+        codes: ['SERVICIO_NO_DISPONIBLE'],
+        headers: [],
+      },
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/carga-masiva/productos/exportaciones/por-correlacion/{correlationId}',
+    operationId: 'conciliarExportacionGeneralPorCorrelacion',
+    service: 'bulk-svc',
+    security: ['userBearer'],
+    introspection: false,
+    headers: [{ name: 'x-correlation-id', required: false }],
+    requestTypes: [],
+    responses: {
+      '200': {
+        types: ['application/json'],
+        codes: [],
+        headers: ['cache-control'],
+      },
+      '400': {
+        types: ['application/problem+json'],
+        codes: ['VALIDACION'],
+        headers: [],
+      },
+      '401': {
+        types: ['application/problem+json'],
+        codes: ['TOKEN_INVALIDO'],
+        headers: [],
+      },
+      '403': {
+        types: ['application/problem+json'],
+        codes: ['SCOPE_INSUFICIENTE'],
+        headers: [],
+      },
+      '404': {
+        types: ['application/problem+json'],
+        codes: ['LOTE_NO_ENCONTRADO'],
         headers: [],
       },
       '503': {

@@ -13,7 +13,7 @@ readonly BRAZIL_TARGET='ghcr.io/taller-sw-web/g6-productos-ofertas-backend/api-g
 trap 'rm -rf "$TEMP"' EXIT
 mkdir "$TEMP/bin"
 cat > "$TEMP/state.json" <<EOF
-{"properties":{"configuration":{"activeRevisionsMode":"Multiple","secrets":[{"name":"ACA_PRIVATE_SENTINEL","value":"must-not-be-printed"}],"ingress":{"external":true,"targetPort":3000,"traffic":[{"revisionName":"rev-0","weight":100}]}},"template":{"revisionSuffix":"initial","containers":[{"name":"api-gateway","image":"$PREVIOUS","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]},{"name":"caddy","image":"ghcr.io/taller-sw-web/caddy@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}],"scale":{"minReplicas":1,"maxReplicas":1}},"latestRevisionName":"rev-0","latestReadyRevisionName":"rev-0"},"revision":{"properties":{"healthState":"Healthy","active":true,"runningState":"Running","replicas":1,"provisioningState":"Provisioned","template":{"containers":[{"name":"api-gateway","image":"$PREVIOUS","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]},{"name":"caddy","image":"ghcr.io/taller-sw-web/caddy@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}],"scale":{"minReplicas":1,"maxReplicas":1}}}},"updates":0,"trafficSetCount":0}
+{"properties":{"configuration":{"activeRevisionsMode":"Multiple","secrets":[{"name":"ACA_PRIVATE_SENTINEL","value":"must-not-be-printed"},{"name":"appinsights-connection-string"}],"ingress":{"external":true,"targetPort":3000,"traffic":[{"revisionName":"rev-0","weight":100}]}},"template":{"revisionSuffix":"initial","containers":[{"name":"api-gateway","image":"$PREVIOUS","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]},{"name":"caddy","image":"ghcr.io/taller-sw-web/caddy@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}],"scale":{"minReplicas":1,"maxReplicas":1}},"latestRevisionName":"rev-0","latestReadyRevisionName":"rev-0"},"revision":{"properties":{"healthState":"Healthy","active":true,"runningState":"Running","replicas":1,"provisioningState":"Provisioned","template":{"containers":[{"name":"api-gateway","image":"$PREVIOUS","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]},{"name":"caddy","image":"ghcr.io/taller-sw-web/caddy@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}],"scale":{"minReplicas":1,"maxReplicas":1}}}},"updates":0,"trafficSetCount":0}
 EOF
 cat > "$TEMP/bin/az" <<'MOCK'
 #!/usr/bin/env bash
@@ -119,13 +119,37 @@ fi
 if [[ "${1:-}" == containerapp && "${2:-}" == update ]]; then
   [[ "$*" == *"--container-name $service"* ]] || { echo 'container name missing' >&2; exit 62; }
   image=''
-  while (($#)); do [[ "$1" != --image ]] || { shift; image="$1"; }; shift || true; done
+  set_env='[]'; remove_env='[]'; env_mode=''
+  while (($#)); do
+    case "$1" in
+      --image) shift; image="$1"; env_mode='' ;;
+      --set-env-vars) env_mode=set ;;
+      --remove-env-vars) env_mode=remove ;;
+      --*) env_mode='' ;;
+      *)
+        if [[ "$env_mode" == set ]]; then
+          key="${1%%=*}"; value="${1#*=}"
+          set_env="$(jq -c --arg k "$key" --arg v "$value" '. + [if ($v | startswith("secretref:")) then {name:$k,secretRef:($v | ltrimstr("secretref:"))} else {name:$k,value:$v} end]' <<< "$set_env")"
+        elif [[ "$env_mode" == remove ]]; then
+          remove_env="$(jq -c --arg k "$1" '. + [$k]' <<< "$remove_env")"
+        fi
+        ;;
+    esac
+    shift
+  done
   [[ -n "$image" ]] || exit 63
-  jq --arg image "$image" --arg service "$service" --arg unhealthy_target "${MOCK_UNHEALTHY_TARGET:-}" --arg unhealthy_rollback "${MOCK_UNHEALTHY_ROLLBACK:-false}" --arg scale_zero "${MOCK_SCALE_ZERO:-false}" --arg concurrent_traffic "${MOCK_CONCURRENT_TRAFFIC:-}" '
+  jq --argjson set_env "$set_env" --argjson remove_env "$remove_env" --arg image "$image" --arg service "$service" --arg unhealthy_target "${MOCK_UNHEALTHY_TARGET:-}" --arg unhealthy_rollback "${MOCK_UNHEALTHY_ROLLBACK:-false}" --arg scale_zero "${MOCK_SCALE_ZERO:-false}" --arg concurrent_traffic "${MOCK_CONCURRENT_TRAFFIC:-}" --arg add_secretref_empty_value "${MOCK_ADD_SECRETREF_EMPTY_VALUE:-false}" '
     .previousRevision = .revision |
     .previousRevisionName = .properties.latestRevisionName |
     .updates += 1 |
-    .properties.template.containers |= map(if .name == $service then .image=$image else . end) |
+    .properties.template.containers |= map(
+      (if .name == $service then .image=$image |
+        .env = (((.env // []) | map(select(.name as $n | (($set_env | map(.name)) + $remove_env | index($n)) == null))) + $set_env)
+      else . end) |
+      if $add_secretref_empty_value == "true" and has("env") and (.env | type == "array") then
+        .env |= map(if has("secretRef") and ((.secretRef // "") != "") then . + {value:""} else . end)
+      else . end
+    ) |
     .properties.latestRevisionName = ("rev-" + (.updates|tostring)) |
     .properties.latestReadyRevisionName = .properties.latestRevisionName |
     .properties.template.revisionSuffix = ("revision-" + (.updates|tostring)) |
@@ -157,6 +181,7 @@ chmod +x "$TEMP/bin/az"
 export PATH="$TEMP/bin:$PATH" MOCK_STATE="$TEMP/state.json" ACA_POLL_ATTEMPTS=2 ACA_POLL_INTERVAL_SECONDS=0
 export DEPLOY_RECEIPT="$TEMP/gateway.receipt"
 export GITHUB_RUN_ID=12345
+export H5_OTEL_ENABLED=true H5_OTEL_SERVICE_VERSION=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 export H5_DEPLOY_ENVIRONMENT=azure-h5-chile
 export H5_DEPLOY_DESTINATION=chile-shared H5_PILOT_SELF_REVIEW=false
 fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
@@ -173,7 +198,7 @@ done
 [[ "$(jq -r .updates "$MOCK_STATE")" == "$updates_before_gate" ]] || fail 'Chile deploy gate failure modified ACA'
 export AZURE_CHILE_DEPLOY_ENABLED=true
 echo 'PASS: Chile deploy rejects missing/false/TRUE gate before any Azure mutation'
-MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false \
+MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false H5_OTEL_ENABLED=false \
   bash "$DEPLOY" --inspect api-gateway "$PREVIOUS" > "$TEMP/isolated.log" 2>&1 ||
   { cat "$TEMP/isolated.log"; fail 'azure-h5 no consultó su grupo aislado'; }
 if H5_DEPLOY_ENVIRONMENT=production bash "$DEPLOY" --inspect api-gateway "$PREVIOUS" >/dev/null 2>&1; then
@@ -300,13 +325,13 @@ grep -Fq 'minReplicas=1 y maxReplicas=1' "$TEMP/promotions-min-zero.log" || fail
 printf 'PASS: Promotions conserva Single y rechaza minReplicas=0 antes de mutar Azure\n'
 
 cp "$MOCK_STATE" "$TEMP/brazil-state.json"
-MOCK_STATE="$TEMP/brazil-state.json" MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork MOCK_SCALE_ZERO=true H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false bash "$DEPLOY" api-gateway "$BRAZIL_TARGET" > "$TEMP/brazil.log" 2>&1 || { cat "$TEMP/brazil.log"; fail 'Brazil behavior changed by Chile hot-replica rule'; }
+MOCK_STATE="$TEMP/brazil-state.json" MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork MOCK_SCALE_ZERO=true H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false H5_OTEL_ENABLED=false bash "$DEPLOY" api-gateway "$BRAZIL_TARGET" > "$TEMP/brazil.log" 2>&1 || { cat "$TEMP/brazil.log"; fail 'Brazil behavior changed by Chile hot-replica rule'; }
 grep -Fq 'modo=scale-to-zero réplicas=0' "$TEMP/brazil.log" || fail 'Brazil scale-to-zero verification behavior changed'
 printf 'PASS: Brasil conserva la verificación previa de escala cero\n'
 
 # Regresión run 45868007664: catalog-svc en Chile con runningState=RunningAtMaxScale y runningStatus dinámico
 cat > "$TEMP/catalog-maxscale.json" <<EOF
-{"properties":{"runningStatus":"Running","configuration":{"activeRevisionsMode":"Single","secrets":[{"name":"ACA_PRIVATE_SENTINEL","value":"must-not-be-printed"}],"ingress":{"external":false,"targetPort":3001,"traffic":[{"latestRevision":true,"weight":100}]}},"template":{"revisionSuffix":"b80jpbt","containers":[{"name":"catalog-svc","image":"ghcr.io/taller-sw-web/g6-productos-ofertas-backend/catalog-svc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]}],"scale":{"minReplicas":1,"maxReplicas":1}},"latestRevisionName":"catalog-svc--b80jpbt","latestReadyRevisionName":"catalog-svc--b80jpbt"},"revision":{"properties":{"healthState":"Healthy","active":true,"runningState":"RunningAtMaxScale","replicas":1,"provisioningState":"Provisioned","template":{"containers":[{"name":"catalog-svc","image":"ghcr.io/taller-sw-web/g6-productos-ofertas-backend/catalog-svc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]}],"scale":{"minReplicas":1,"maxReplicas":1}}}},"updates":0,"trafficSetCount":0}
+{"properties":{"runningStatus":"Running","configuration":{"activeRevisionsMode":"Single","secrets":[{"name":"ACA_PRIVATE_SENTINEL","value":"must-not-be-printed"},{"name":"appinsights-connection-string"}],"ingress":{"external":false,"targetPort":3001,"traffic":[{"latestRevision":true,"weight":100}]}},"template":{"revisionSuffix":"b80jpbt","containers":[{"name":"catalog-svc","image":"ghcr.io/taller-sw-web/g6-productos-ofertas-backend/catalog-svc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]}],"scale":{"minReplicas":1,"maxReplicas":1}},"latestRevisionName":"catalog-svc--b80jpbt","latestReadyRevisionName":"catalog-svc--b80jpbt"},"revision":{"properties":{"healthState":"Healthy","active":true,"runningState":"RunningAtMaxScale","replicas":1,"provisioningState":"Provisioned","template":{"containers":[{"name":"catalog-svc","image":"ghcr.io/taller-sw-web/g6-productos-ofertas-backend/catalog-svc@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","env":[{"name":"PRIVATE_SETTING","value":"must-not-be-printed"}]}],"scale":{"minReplicas":1,"maxReplicas":1}}}},"updates":0,"trafficSetCount":0}
 EOF
 cat > "$TEMP/bin/az-maxscale" <<'MOCK2'
 #!/usr/bin/env bash
@@ -354,7 +379,7 @@ cat > "$TEMP/gw-g5-state.json" <<EOF
   "properties":{
     "configuration":{
       "activeRevisionsMode":"Multiple",
-      "secrets":[{"name":"ACA_PRIVATE_SENTINEL","value":"must-not-be-printed"}],
+      "secrets":[{"name":"ACA_PRIVATE_SENTINEL","value":"must-not-be-printed"},{"name":"appinsights-connection-string"}],
       "ingress":{
         "external":true,
         "targetPort":8080,
@@ -442,7 +467,7 @@ cat > "$TEMP/pa-multiple-state.json" <<EOF
   "properties":{
     "configuration":{
       "activeRevisionsMode":"Multiple",
-      "secrets":[{"name":"DATABASE_URL","value":"must-not-be-printed"}],
+      "secrets":[{"name":"DATABASE_URL","value":"must-not-be-printed"},{"name":"appinsights-connection-string"}],
       "ingress":{"external":false,"targetPort":3003,"traffic":[{"revisionName":"price-audit-svc--0000001","weight":100}]}
     },
     "template":{
@@ -612,3 +637,44 @@ fi
 grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/pa-contain-strict.log" || fail 'cambio de flags sin modo contención no fue bloqueado'
 
 printf 'PASS: Price Audit verifica consumidor único R16 en corte, aborto y rollback, preservando revisiones históricas y hash estricto\n'
+
+# Normalización de env con secretRef cuando az containerapp update añade value=""
+cat > "$TEMP/promo-secretref-state.json" <<EOF
+{"properties":{"configuration":{"activeRevisionsMode":"Single","secrets":[{"name":"e-node-env","value":"must-not-be-printed"},{"name":"appinsights-connection-string"}],"ingress":{"external":false,"targetPort":3004,"traffic":[{"latestRevision":true,"weight":100}]}},"template":{"revisionSuffix":"0000010","containers":[{"name":"promotions-svc","image":"$PROMO_PREVIOUS","env":[{"name":"NODE_ENV","secretRef":"e-node-env"},{"name":"PROMOTIONS_PUBLIC_OPERATION_IDS","value":""}]}],"scale":{"minReplicas":1,"maxReplicas":1}},"latestRevisionName":"promotions-svc--0000010","latestReadyRevisionName":"promotions-svc--0000010"},"revision":{"properties":{"healthState":"Healthy","active":true,"runningState":"RunningAtMaxScale","replicas":1,"provisioningState":"Provisioned","template":{"containers":[{"name":"promotions-svc","image":"$PROMO_PREVIOUS","env":[{"name":"NODE_ENV","secretRef":"e-node-env"},{"name":"PROMOTIONS_PUBLIC_OPERATION_IDS","value":""}]}],"scale":{"minReplicas":1,"maxReplicas":1}}}},"updates":0,"trafficSetCount":0}
+EOF
+AZURE_CHILE_DEPLOY_ENABLED=true MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-secretref-state.json" \
+  MOCK_ADD_SECRETREF_EMPTY_VALUE=true DEPLOY_RECEIPT="$TEMP/promo-secretref.receipt" \
+  bash "$DEPLOY" promotions-svc "$PROMO_TARGET" > "$TEMP/promo-secretref-deploy.log" 2>&1 || { cat "$TEMP/promo-secretref-deploy.log"; fail 'deploy falló por falso drift cuando secretRef recibió value=""'; }
+promo_secretref_cfg="$(jq -r '.config_sha256' "$TEMP/promo-secretref.receipt")"
+AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-secretref-state.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-secretref-restore.log" 2>&1 || { cat "$TEMP/promo-secretref-restore.log"; fail 'restore falló por falso drift cuando secretRef tiene value=""'; }
+
+# Drift real en env plano con value="", cambio de secretRef o valor no vacío sigue bloqueado
+cp "$TEMP/promo-secretref-state.json" "$TEMP/promo-plain-drift.json"
+jq '.properties.template.containers[0].env |= map(if .name == "PROMOTIONS_PUBLIC_OPERATION_IDS" then .value="changed" else . end)' \
+  "$TEMP/promo-plain-drift.json" > "$TEMP/promo-plain-drift.tmp" && mv "$TEMP/promo-plain-drift.tmp" "$TEMP/promo-plain-drift.json"
+if AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-plain-drift.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-plain-drift.log" 2>&1; then
+  fail 'cambio en variable env plana con value="" no fue bloqueado'
+fi
+grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/promo-plain-drift.log" || fail 'faltó diagnóstico de drift para variable env plana'
+
+cp "$TEMP/promo-secretref-state.json" "$TEMP/promo-secretref-drift.json"
+jq '.properties.template.containers[0].env |= map(if .name == "NODE_ENV" then .secretRef="e-node-env-v2" else . end)' \
+  "$TEMP/promo-secretref-drift.json" > "$TEMP/promo-secretref-drift.tmp" && mv "$TEMP/promo-secretref-drift.tmp" "$TEMP/promo-secretref-drift.json"
+if AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-secretref-drift.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-secretref-drift.log" 2>&1; then
+  fail 'cambio de secretRef no fue bloqueado'
+fi
+grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/promo-secretref-drift.log" || fail 'faltó diagnóstico de drift para cambio de secretRef'
+
+cp "$TEMP/promo-secretref-state.json" "$TEMP/promo-nonempty-drift.json"
+jq '.properties.template.containers[0].env |= map(if .name == "NODE_ENV" then .value="unexpected" else . end)' \
+  "$TEMP/promo-nonempty-drift.json" > "$TEMP/promo-nonempty-drift.tmp" && mv "$TEMP/promo-nonempty-drift.tmp" "$TEMP/promo-nonempty-drift.json"
+if AZURE_CHILE_DEPLOY_ENABLED=false MOCK_SERVICE=promotions-svc MOCK_STATE="$TEMP/promo-nonempty-drift.json" \
+  bash "$DEPLOY" --restore promotions-svc "$PROMO_PREVIOUS" "$PROMO_TARGET" "$promo_secretref_cfg" > "$TEMP/promo-nonempty-drift.log" 2>&1; then
+  fail 'value no vacío junto a secretRef no fue bloqueado'
+fi
+grep -Fq 'RECUPERACIÓN OMITIDA' "$TEMP/promo-nonempty-drift.log" || fail 'faltó diagnóstico de drift para value no vacío junto a secretRef'
+
+printf 'PASS: normalize_app ignora value vacío/nulo en secretRef y preserva detección de drift real\n'

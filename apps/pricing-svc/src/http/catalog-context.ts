@@ -1,4 +1,3 @@
-import { PHASE1_PUBLIC_OPERATION_IDS } from '../phase1-public-reads.js';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PRICING_CONFIG, type PricingConfig } from '../config/environment.js';
@@ -11,6 +10,10 @@ import { createH4CatalogClient } from './h4-catalog-client.js';
 export const PRICING_CATALOG_H4 = Symbol('PRICING_CATALOG_H4');
 export const PRICING_CATALOG_TOKEN = Symbol('PRICING_CATALOG_TOKEN');
 export type PricingCatalogToken = (sku?: string) => Promise<string | null>;
+
+// Permite absorber latencia fría de Catalog en lectura puntual y por lote sin
+// exceder el presupuesto del API Gateway (5000 ms) ni de Promociones (4000 ms).
+const CATALOG_CONTEXT_TIMEOUT_MS = 3500;
 
 @Injectable()
 export class CatalogContextHttp implements PricingCatalogContext {
@@ -35,7 +38,7 @@ export class CatalogContextHttp implements PricingCatalogContext {
   async resolve(
     sku: string,
     correlationId = randomUUID(),
-    operationId?: 'consultarPrecios' | 'obtenerPrecioSku',
+    _operationId?: 'consultarPrecios' | 'obtenerPrecioSku',
   ) {
     try {
       if ((!this.h4 && !this.config.catalogUrl) || !uuid.test(correlationId))
@@ -55,7 +58,11 @@ export class CatalogContextHttp implements PricingCatalogContext {
               '/api/v1/productos/skus/' +
               encodeURIComponent(sku) +
               '/contexto',
-            { headers, redirect: 'error', signal: AbortSignal.timeout(2000) },
+            {
+              headers,
+              redirect: 'error',
+              signal: AbortSignal.timeout(CATALOG_CONTEXT_TIMEOUT_MS),
+            },
           );
       if (!response.body) throw new Error();
       const reader = response.body.getReader();
@@ -126,7 +133,7 @@ export class CatalogContextHttp implements PricingCatalogContext {
         {
           method: 'POST',
           redirect: 'error',
-          signal: AbortSignal.timeout(2500),
+          signal: AbortSignal.timeout(CATALOG_CONTEXT_TIMEOUT_MS),
           headers: {
             Accept: 'application/json, application/problem+json',
             'Content-Type': 'application/json',

@@ -1,5 +1,5 @@
 import { CONTRACT_ROUTES } from './contract-routes.js';
-import { gatewayProblem } from './gateway-problem.js';
+import { gatewayProblem, sendGatewayProblem } from './gateway-problem.js';
 
 describe('Gateway and provider problem boundaries (H-01)', () => {
   const commercialCheck = CONTRACT_ROUTES.find(
@@ -34,6 +34,36 @@ describe('Gateway and provider problem boundaries (H-01)', () => {
     expect(
       gatewayProblem(seo, 400, 'PRIVATE_UPSTREAM_SECRET', 'gateway'),
     ).toEqual({ status: 500, code: 'ERROR_INTERNO' });
+  });
+
+  it('forwards the versioned pre-admission proof exclusively for export creation', () => {
+    const routes = [
+      'crearExportacionGeneralProductos',
+      'verificarCantidadComercial',
+    ].map((id) => CONTRACT_ROUTES.find((route) => route.operationId === id)!);
+    const type = '/errores/bulk-exportacion-no-admitida/v1';
+    for (const [route, source, upstreamType, preserved] of [
+      [routes[0]!, 'provider', type, true],
+      [routes[0]!, 'provider', undefined, false],
+      [routes[0]!, 'gateway', type, false],
+      [routes[1]!, 'provider', type, false],
+    ] as const) {
+      const response = {
+        status: vi.fn().mockReturnThis(),
+        type: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+      sendGatewayProblem(
+        response as never,
+        route,
+        503,
+        'SERVICIO_NO_DISPONIBLE',
+        'corr',
+        source,
+        upstreamType,
+      );
+      expect(response.json.mock.calls[0]?.[0].type === type).toBe(preserved);
+    }
   });
 
   it('preserves the declared inventory operation missing result', () => {

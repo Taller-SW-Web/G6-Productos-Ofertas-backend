@@ -30,6 +30,7 @@ export class BulkProblemFilter implements ExceptionFilter {
         ARCHIVO_NO_ENCONTRADO: [404, 'ARCHIVO_NO_ENCONTRADO'],
         EXPORT_NOT_FOUND: [404, 'LOTE_NO_ENCONTRADO'],
         EXPORT_NOT_READY: [503, 'SERVICIO_NO_DISPONIBLE'],
+        EXPORT_NOT_ADMITTED: [503, 'SERVICIO_NO_DISPONIBLE'],
         STORAGE_UNAVAILABLE: [503, 'SERVICIO_NO_DISPONIBLE'],
         PERSISTENCE_FAILURE: [503, 'SERVICIO_NO_DISPONIBLE'],
         DEPENDENCY_PENDING: [503, 'SERVICIO_NO_DISPONIBLE'],
@@ -71,11 +72,17 @@ export class BulkProblemFilter implements ExceptionFilter {
     }
     const correlationId = request.headers['x-correlation-id'];
     const validation = code === 'VALIDACION';
+    const type =
+      error instanceof BulkDomainError && error.code === 'EXPORT_NOT_ADMITTED'
+        ? '/errores/bulk-exportacion-no-admitida/v1'
+        : validation
+          ? '/errores/validacion'
+          : 'about:blank';
     response
       .status(status)
       .type('application/problem+json')
       .json({
-        type: validation ? '/errores/validacion' : 'about:blank',
+        type,
         title: validation ? 'Datos de entrada inválidos' : code,
         status,
         code,

@@ -21,7 +21,7 @@ import type { Request, Response } from 'express';
 import { createHash } from 'node:crypto';
 import { BulkSvcService } from './bulk-svc.service.js';
 import { BulkReadinessService } from './health/bulk-readiness.service.js';
-import { BulkImportService } from './bulk-import.service.js';
+import { BulkImportService, prepareBulkUpload } from './bulk-import.service.js';
 import { BulkStorageService } from './storage/bulk-storage.service.js';
 import { BulkUserBearerGuard } from './auth/bulk-user-bearer.guard.js';
 import type { BulkAuthenticatedRequest } from './auth/bulk-user-bearer.guard.js';
@@ -178,6 +178,7 @@ export class BulkSvcController {
         ? uuidFromDigest(createHash('sha256').update(contentHash).digest('hex'))
         : correlation.toLowerCase();
     const parsed = parseBulkTemplate(file.buffer, format);
+    prepareBulkUpload(parsed);
     const batchId = uuidFromDigest(
       createHash('sha256')
         .update(`bulk-import:${ownerSub}:${correlationId}`)
@@ -385,10 +386,31 @@ export class BulkSvcController {
   async crearExportacionGeneralProductos(
     @Body() body: { formato?: unknown },
     @Req() request: BulkAuthenticatedRequest,
+    @Headers('x-correlation-id') correlationId?: string,
   ) {
     return this.exports.create(
       body?.formato as 'CSV' | 'XLSX',
       requireActorSub(request),
+      correlationId === undefined
+        ? undefined
+        : validateExportCorrelation(correlationId),
+    );
+  }
+
+  @UseGuards(BulkUserBearerGuard)
+  @Get(
+    'api/v1/carga-masiva/productos/exportaciones/por-correlacion/:correlationId',
+  )
+  @HttpCode(200)
+  async conciliarExportacionGeneralPorCorrelacion(
+    @Param('correlationId') correlationId: string,
+    @Req() request: BulkAuthenticatedRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    response.setHeader('Cache-Control', 'private, no-store');
+    return this.exports.getByCorrelation(
+      requireActorSub(request),
+      validateExportCorrelation(correlationId),
     );
   }
 
@@ -435,6 +457,20 @@ function assertBatchId(batchId: string): void {
   ) {
     throw new BulkDomainError('BATCH_NOT_FOUND', 'El lote no existe.');
   }
+}
+
+function validateExportCorrelation(value: string): string {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      value,
+    )
+  ) {
+    throw new BulkDomainError(
+      'INVALID_INPUT',
+      'La correlación debe ser un UUID válido.',
+    );
+  }
+  return value.toLowerCase();
 }
 
 function uuidFromDigest(digest: string): string {

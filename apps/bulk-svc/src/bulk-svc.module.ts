@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { telemetryLifecycle } from '@g6/observability';
+import { Logger, Module } from '@nestjs/common';
 import { BulkSvcController } from './bulk-svc.controller.js';
 import { BulkSvcService } from './bulk-svc.service.js';
 import { BulkImportService } from './bulk-import.service.js';
@@ -30,41 +31,35 @@ import {
 import { BulkContractResultDispatcherService } from './messaging/bulk-contract-result-dispatcher.js';
 import { BulkServiceBusRuntime } from './messaging/bulk-service-bus.runtime.js';
 import { BULK_EXPORT_SOURCE } from './export/bulk-export-source.js';
-import { HttpBulkExportSource } from './export/http-bulk-export-source.js';
+import { configureBulkExportSource } from './export/http-bulk-export-source.js';
 
 @Module({
   imports: [],
   controllers: [BulkSvcController],
   providers: [
+    telemetryLifecycle,
     BulkSvcService,
     BulkImportService,
     BulkExportService,
     BulkContentService,
+    // Las lecturas del worker requieren JWT interno G6 y almacenamiento privado.
     {
       provide: BULK_EXPORT_SOURCE,
       useFactory: () => {
-        const catalogUrl = process.env.BULK_EXPORT_CATALOG_URL;
-        const pricingUrl = process.env.BULK_EXPORT_PRICING_URL;
-        const inventoryUrl = process.env.BULK_EXPORT_INVENTORY_URL;
-        const tokenUrl = process.env.BULK_EXPORT_TOKEN_URL;
-        const clientSecret = process.env.BULK_EXPORT_CLIENT_SECRET;
         if (
-          !catalogUrl ||
-          !pricingUrl ||
-          !inventoryUrl ||
-          !tokenUrl ||
-          !clientSecret
-        ) {
+          !process.env.SUPABASE_URL ||
+          !process.env.SUPABASE_SERVICE_ROLE_KEY ||
+          !process.env.BULK_STORAGE_BUCKET
+        )
+          return null;
+        try {
+          return configureBulkExportSource();
+        } catch {
+          new Logger(BulkSvcModule.name).error(
+            'Configuración del proveedor de exportación interna inválida.',
+          );
           return null;
         }
-        return new HttpBulkExportSource({
-          catalogUrl,
-          pricingUrl,
-          inventoryUrl,
-          tokenUrl,
-          clientId: process.env.BULK_EXPORT_CLIENT_ID ?? 'bulk-svc',
-          clientSecret,
-        });
       },
     },
     BulkStorageService,

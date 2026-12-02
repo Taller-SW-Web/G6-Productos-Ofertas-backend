@@ -303,6 +303,11 @@ export class CombosSvcService {
       );
     try {
       const operationSignal = AbortSignal.timeout(20000);
+      const readController = new AbortController();
+      const readSignal = AbortSignal.any([
+        operationSignal,
+        readController.signal,
+      ]);
       const pricingInstant = new Date().toISOString();
       const catalog = new CatalogSkuContextClient(
         catalogUrl,
@@ -310,9 +315,13 @@ export class CombosSvcService {
         fetch,
         () => this.identity?.invalidate('catalogo:leer'),
       );
-      const productIds = new Map<string, string>();
-      const catalogObservedAt = new Map<string, string>();
-      const contexts = await mapWithConcurrency(items, 5, async (item) => {
+      const pricing = new PricingClient(
+        pricingUrl,
+        (signal) => this.serviceBearer('precios:leer', signal),
+        fetch,
+        () => this.identity?.invalidate('precios:leer'),
+      );
+      const catalogRead = mapWithConcurrency(items, 5, async (item) => {
         // Capture before the provider read. This local instant is only a
         // conservative race detector; Catalog has no authoritative revision
         // in its context DTO, so cross-service ordering cannot be proven.
@@ -320,29 +329,37 @@ export class CombosSvcService {
         const context = await catalog.getContext(
           item.sku,
           correlationId,
-          operationSignal,
+          readSignal,
         );
         return { context, requestedAt };
       });
+      const pricingRead = pricing.getPrices(
+        items.map((item) => item.sku),
+        pricingInstant,
+        undefined,
+        correlationId,
+        { signal: readSignal },
+      );
+      pricingRead.catch(() => undefined);
+      let contexts: Array<{
+        context: Awaited<ReturnType<CatalogSkuContextClient['getContext']>>;
+        requestedAt: string;
+      }>;
+      try {
+        contexts = await catalogRead;
+      } catch (error) {
+        readController.abort();
+        throw error;
+      }
+      const productIds = new Map<string, string>();
+      const catalogObservedAt = new Map<string, string>();
       for (const [index, result] of contexts.entries()) {
         const { context } = result;
         const item = items[index]!;
         productIds.set(item.sku, context.productId);
         catalogObservedAt.set(item.sku, result.requestedAt);
       }
-      const pricing = new PricingClient(
-        pricingUrl,
-        (signal) => this.serviceBearer('precios:leer', signal),
-        fetch,
-        () => this.identity?.invalidate('precios:leer'),
-      );
-      const prices = await pricing.getPrices(
-        items.map((item) => item.sku),
-        pricingInstant,
-        undefined,
-        correlationId,
-        { signal: operationSignal },
-      );
+      const prices = await pricingRead;
       const quantities = new Map(
         items.map((item) => [item.sku, item.cantidad]),
       );

@@ -1,9 +1,9 @@
 {
-  "docsSha": "490172c11cb4b83ddd1996f8d5834d0402184cf8",
-  "contractState": "MASTER_MERGED",
+  "docsSha": "9885c84e62283f79259e333cfbf41b697e5277f7",
+  "contractState": "PR_166_HOMOLOGATED",
   "openApiVersion": "0.7.0-rc.3",
   "approvalStatus": "APPROVED_G6",
-  "operationCount": 154,
+  "operationCount": 157,
   "operations": [
     {
       "method": "POST",
@@ -2406,6 +2406,89 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/carga-masiva/productos/exportaciones/por-correlacion/{correlationId}",
+      "operationId": "conciliarExportacionGeneralPorCorrelacion",
+      "service": "bulk-svc",
+      "security": [
+        "userBearer"
+      ],
+      "scope": null,
+      "audience": null,
+      "clients": null,
+      "role": null,
+      "introspection": false,
+      "headers": [
+        {
+          "name": "x-correlation-id",
+          "required": false,
+          "minLength": null,
+          "maxLength": null
+        }
+      ],
+      "requestTypes": [],
+      "responses": {
+        "200": {
+          "types": [
+            "application/json"
+          ],
+          "codes": [],
+          "headers": [
+            "cache-control"
+          ]
+        },
+        "400": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "VALIDACION"
+          ],
+          "headers": []
+        },
+        "401": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "TOKEN_INVALIDO"
+          ],
+          "headers": []
+        },
+        "403": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "SCOPE_INSUFICIENTE"
+          ],
+          "headers": []
+        },
+        "404": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "LOTE_NO_ENCONTRADO"
+          ],
+          "headers": []
+        },
+        "503": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "SERVICIO_NO_DISPONIBLE"
+          ],
+          "headers": []
+        }
+      },
+      "internal": false,
+      "runtimeStatus": null,
+      "errorCodesDeclared": true,
+      "unclassifiedErrorStatuses": []
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/carga-masiva/productos/importaciones/por-correlacion/{correlationId}",
       "operationId": "conciliarImportacionGeneralPorCorrelacion",
       "service": "bulk-svc",
@@ -3929,6 +4012,15 @@
           ],
           "codes": [
             "SCOPE_INSUFICIENTE"
+          ],
+          "headers": []
+        },
+        "409": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "IDEMPOTENCY_CONFLICT"
           ],
           "headers": []
         },
@@ -9332,6 +9424,150 @@
           ],
           "codes": [
             "SERVICIO_NO_DISPONIBLE"
+          ],
+          "headers": []
+        }
+      },
+      "internal": false,
+      "runtimeStatus": null,
+      "errorCodesDeclared": true,
+      "unclassifiedErrorStatuses": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/precios/administracion/productos/{productoId}",
+      "operationId": "obtenerDefinicionPrecioProductoAdministracion",
+      "service": "pricing-svc",
+      "security": [
+        "userBearer"
+      ],
+      "scope": null,
+      "audience": null,
+      "clients": null,
+      "role": null,
+      "introspection": false,
+      "headers": [
+        {
+          "name": "x-correlation-id",
+          "required": false,
+          "minLength": null,
+          "maxLength": null
+        }
+      ],
+      "requestTypes": [],
+      "responses": {
+        "200": {
+          "types": [
+            "application/json"
+          ],
+          "codes": [],
+          "headers": []
+        },
+        "400": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "VALIDACION"
+          ],
+          "headers": []
+        },
+        "401": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "TOKEN_INVALIDO"
+          ],
+          "headers": []
+        },
+        "403": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "SCOPE_INSUFICIENTE"
+          ],
+          "headers": []
+        },
+        "404": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "PRECIO_NO_ENCONTRADO"
+          ],
+          "headers": []
+        }
+      },
+      "internal": false,
+      "runtimeStatus": null,
+      "errorCodesDeclared": true,
+      "unclassifiedErrorStatuses": []
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/precios/administracion/skus/{sku}",
+      "operationId": "obtenerDefinicionPrecioSkuAdministracion",
+      "service": "pricing-svc",
+      "security": [
+        "userBearer"
+      ],
+      "scope": null,
+      "audience": null,
+      "clients": null,
+      "role": null,
+      "introspection": false,
+      "headers": [
+        {
+          "name": "x-correlation-id",
+          "required": false,
+          "minLength": null,
+          "maxLength": null
+        }
+      ],
+      "requestTypes": [],
+      "responses": {
+        "200": {
+          "types": [
+            "application/json"
+          ],
+          "codes": [],
+          "headers": []
+        },
+        "400": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "VALIDACION"
+          ],
+          "headers": []
+        },
+        "401": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "TOKEN_INVALIDO"
+          ],
+          "headers": []
+        },
+        "403": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "SCOPE_INSUFICIENTE"
+          ],
+          "headers": []
+        },
+        "404": {
+          "types": [
+            "application/problem+json"
+          ],
+          "codes": [
+            "PRECIO_NO_ENCONTRADO"
           ],
           "headers": []
         }

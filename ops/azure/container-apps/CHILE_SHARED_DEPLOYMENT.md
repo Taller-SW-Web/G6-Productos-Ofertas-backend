@@ -6,6 +6,17 @@
 
 Las nueve aplicaciones se pueden seleccionar individualmente. `all` se rechaza para Chile. El plan RBAC inicial usa Catalog, Inventory, Pricing, Promotions y Gateway; los otros cuatro requieren selección expresa y autorización del owner RBAC.
 
+## OpenTelemetry obligatorio
+
+OpenTelemetry es obligatorio en todo nuevo despliegue a `chile-shared`: seleccionar
+`otel_enabled=true`. El preflight y `deploy.sh` rechazan su desactivación antes de
+modificar Azure. `otel_sampling_ratio` conserva el valor predeterminado `0.1` y
+admite ajustes explícitos entre `0` y `1`. Se verifican `G6_OTEL_ENABLED=true`,
+exporter `azure`, sampling, versión SHA y la connection string mediante
+`secretRef: appinsights-connection-string`. Esta exigencia no aplica a `--inspect`
+ni a `--restore`; la recuperación conserva el estado previo. La ventana
+`AZURE_CHILE_DEPLOY_ENABLED=false` permanece cerrada hasta autorización operativa.
+
 ## Gateway: perfil aislado G5 durante uso de Marketplace
 
 El workflow manual admite `gateway_route_profile=g5-labelled` únicamente con `destination=chile-shared` y `service=api-gateway`. El perfil estándar continúa igual para Gateway y para todos los demás servicios.
@@ -23,11 +34,11 @@ La recuperación supervisada solo retira `g5-h5` y el flag H5 si el recibo ident
 
 Este perfil no abre la ventana ni aprueba un despliegue. Sigue requiriendo el Environment `azure-h5-chile`, su aprobación humana, `AZURE_CHILE_DEPLOY_ENABLED=true` y un SHA vigente de `master` con CI aprobada.
 
-## Verificación de Gateway bajo Modalidad B
+## Verificación de Gateway directo (sin APIM)
 
-Para el release general usa el perfil estándar y conserva la revisión y la URL de la etiqueta G5. El smoke del CD valida el recibo con la revisión y el digest servidos, liveness desde el runner privado, rechazo anónimo en APIM con correlación y rechazo directo con HTTP 403.
+Para el release general usa el perfil estándar y conserva la revisión y la URL de la etiqueta G5. Tras el retiro de APIM, el smoke del CD valida el recibo con la revisión, digest, salud y tráfico servidos, liveness `/health` 200 en el Gateway directo y rechazo anónimo `401/403` con eco de `X-Correlation-Id`.
 
-Después de desplegar el Gateway, abre el Frontend con la sesión existente de G7 con rol `GESTOR_COMERCIAL`. En la pantalla de administración de productos, identifica la petición de solo lectura `GET /api/v1/productos/administracion` vía APIM y confirma el HTTP 200 y su `X-Correlation-Id`. Guarda solo la operación, el estado, el identificador de correlación y la hora UTC. Busca ese mismo identificador en el registro JSON `gateway_request` del contenedor de Gateway, filtrado a la revisión del recibo del mismo run. Comprueba operación `listarProductosAdministracion`, código HTTP 200, el campo `owner=catalog-svc` y `upstreamReached=true`. Captura la revisión y el digest servidos antes y después de la solicitud. Si falta la sesión o la traza correlacionada, registra el nivel de evidencia alcanzado y el caso L2 pendiente. Omite cuerpos de negocio y credenciales del paquete de evidencia.
+Después de desplegar el Gateway, abre el Frontend con la sesión existente de G7 con rol `GESTOR_COMERCIAL`. En la pantalla de administración de productos, identifica la petición de solo lectura `GET /api/v1/productos/administracion` contra el Gateway directo y confirma el HTTP 200 y su `X-Correlation-Id`. Guarda solo la operación, el estado, el identificador de correlación y la hora UTC. Busca ese mismo identificador en el registro JSON `gateway_request` del contenedor de Gateway, filtrado a la revisión del recibo del mismo run. Comprueba operación `listarProductosAdministracion`, código HTTP 200, el campo `owner=catalog-svc` y `upstreamReached=true`. Captura la revisión y el digest servidos antes y después de la solicitud. Si falta la sesión o la traza correlacionada, registra el nivel de evidencia alcanzado y el caso L2 pendiente. Omite cuerpos de negocio y credenciales del paquete de evidencia.
 
 ## Corte de Price Audit y consumidor R16
 
@@ -44,7 +55,7 @@ Un owner autorizado administra manualmente la variable `AZURE_CHILE_DEPLOY_ENABL
 1. Antes de abrir la ventana, confirmar Marketplace protegido y la regla de revisión humana de `azure-h5-chile`. Los únicos revisores son `mrcastilla8` y `AXL031`. Cualquiera puede aprobar un job pendiente. La política acordada conserva `prevent_self_review=false` y requiere una aprobación humana registrada, incluso cuando el aprobador disparó el run. El bypass administrativo está deshabilitado y solo se admite la rama `master`.
 2. Verificar con permisos de lectura que el nombre `AZURE_CHILE_DEPLOY_ENABLED` no exista en variables de repositorio ni de organización; debe existir exclusivamente en el Environment `azure-h5-chile`. No puede haber homónimos en scopes superiores que actúen como fallback del contexto `vars`.
 3. Para abrir la ventana, establecer `AZURE_CHILE_DEPLOY_ENABLED` con valor exacto `true` en `azure-h5-chile`. La aprobación humana del Environment sigue siendo obligatoria. Preparación, auditoría de dependencias y publicación de imágenes pueden avanzar con la ventana cerrada porque no modifican las ACA.
-4. Ejecutar el workflow manual existente `CD Azure Container Apps H5`, elegir `chile-shared`, seleccionar un servicio individual y proporcionar el SHA completo vigente de `master` con CI exitosa.
+4. Ejecutar el workflow manual existente `CD Azure Container Apps H5`, elegir `chile-shared`, seleccionar un servicio individual, `otel_enabled=true` y proporcionar el SHA completo vigente de `master` con CI exitosa.
 5. Para cerrar la ventana, quitar la variable o asignarle un valor distinto de `true`; esto bloquea nuevos despliegues antes de OIDC, pero no cancela ni invalida retroactivamente un job activo. Antes de comenzar Marketplace protegido, cerrar la ventana y comprobar en Actions que no existan ejecuciones CD activas o pendientes que puedan continuar.
 6. Durante ventanas protegidas de Marketplace, mantener el piloto histórico #234 fuera del carril. La recuperación parte del mismo run, sus recibos completos y una aprobación humana de `mrcastilla8` o `AXL031` en el Environment. El cierre de la ventana impide nuevos despliegues y conserva el proceso supervisado de recuperación.
 

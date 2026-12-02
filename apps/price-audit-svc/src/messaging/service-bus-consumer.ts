@@ -1,3 +1,5 @@
+import { observeReceiver } from '@g6/observability';
+import { createG6ServiceBusClient } from '../g6-local-service-bus-client.js';
 import {
   Inject,
   Injectable,
@@ -213,7 +215,7 @@ export class AuditServiceBusRuntime
         },
       } as unknown as ServiceBusReceiver;
     } else {
-      this.client = new ServiceBusClient(
+      this.client = createG6ServiceBusClient(
         this.config.serviceBus.namespace,
         this.config.serviceBus.managedIdentityClientId
           ? new ManagedIdentityCredential({
@@ -224,11 +226,13 @@ export class AuditServiceBusRuntime
           retryOptions: { maxRetries: 0, timeoutInMs: 5000 },
         },
       );
-      this.receiver = this.client.createReceiver(QUEUE, {
-        receiveMode: 'peekLock',
-        skipParsingBodyAsJson: true,
-        maxAutoLockRenewalDurationInMs: 60_000,
-      });
+      this.receiver = observeReceiver(
+        this.client.createReceiver(QUEUE, {
+          receiveMode: 'peekLock',
+          skipParsingBodyAsJson: true,
+          maxAutoLockRenewalDurationInMs: 60_000,
+        }),
+      );
     }
     const receiver = this.receiver;
     const handler = new AuditServiceBusHandler(this.repository, receiver);

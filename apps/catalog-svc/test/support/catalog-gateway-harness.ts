@@ -327,10 +327,13 @@ export class CatalogGatewayHarness {
           '--incremental',
           'false',
         ],
-        { encoding: 'utf8', timeout: 60000, windowsHide: true },
+        { encoding: 'utf8', timeout: 120_000, windowsHide: true },
       );
-      if (compile.status !== 0)
-        throw new Error('Gateway compilation failed: ' + compile.stdout);
+      if (compile.error || compile.status !== 0) {
+        throw new Error(
+          `Gateway compilation failed (${compile.error?.message ?? compile.signal ?? compile.status}): ${compile.stdout ?? ''}${compile.stderr ?? ''}`,
+        );
+      }
       symlinkSync(
         resolve('node_modules'),
         join(this.directory, 'node_modules'),

@@ -380,18 +380,23 @@ export class CatalogMutationService {
         )
           catalogError(422, 'PERFIL_FISICO_INVALIDO');
         await this.references(tx, fields, input.atributos ?? []);
-        await this.masters.masters(
-          fields,
-          actor.authorization,
-          actor.correlationId,
-        );
-        const attrs = await this.masters.attributes(
-          fields.tipo_producto_id,
-          input.atributos ?? [],
-          false,
-          actor.authorization,
-          actor.correlationId,
-        );
+        const [mastersResult, attrsResult] = await Promise.allSettled([
+          this.masters.masters(
+            fields,
+            actor.authorization,
+            actor.correlationId,
+          ),
+          this.masters.attributes(
+            fields.tipo_producto_id,
+            input.atributos ?? [],
+            false,
+            actor.authorization,
+            actor.correlationId,
+          ),
+        ]);
+        if (mastersResult.status === 'rejected') throw mastersResult.reason;
+        if (attrsResult.status === 'rejected') throw attrsResult.reason;
+        const attrs = attrsResult.value;
         const product = await this.repository.insertProduct(tx, {
           id,
           ...fields,
@@ -486,18 +491,23 @@ export class CatalogMutationService {
         )
           catalogError(422, 'ATRIBUTO_IDENTIFICADOR_INVALIDO');
         await this.references(tx, aggregate, [...identifying, ...other]);
-        await this.masters.masters(
-          aggregate,
-          actor.authorization,
-          actor.correlationId,
-        );
-        const attrs = await this.masters.attributes(
-          aggregate.tipo_producto_id,
-          [...identifying, ...other],
-          false,
-          actor.authorization,
-          actor.correlationId,
-        );
+        const [mastersResult, attrsResult] = await Promise.allSettled([
+          this.masters.masters(
+            aggregate,
+            actor.authorization,
+            actor.correlationId,
+          ),
+          this.masters.attributes(
+            aggregate.tipo_producto_id,
+            [...identifying, ...other],
+            false,
+            actor.authorization,
+            actor.correlationId,
+          ),
+        ]);
+        if (mastersResult.status === 'rejected') throw mastersResult.reason;
+        if (attrsResult.status === 'rejected') throw attrsResult.reason;
+        const attrs = attrsResult.value;
         const selected = await tx
           .select()
           .from(productIdentifyingCharacteristics)
@@ -688,22 +698,44 @@ export class CatalogMutationService {
               .map((a) => a.caracteristica_id),
           });
         await assertMasterReferences(tx, introducedReferences);
-        const schema = await this.masters.masters(
-          refs,
-          actor.authorization,
-          actor.correlationId,
-        );
-        const canonicalAttrs =
-          attributes === undefined
-            ? undefined
-            : await this.masters.attributes(
-                refs.tipo_producto_id,
-                attributes,
-                false,
-                actor.authorization,
-                actor.correlationId,
-                changingType ? schema?.schemaVersion : undefined,
-              );
+        let canonicalAttrs:
+          Awaited<ReturnType<CatalogMasterClient['attributes']>> | undefined;
+        if (attributes !== undefined && !changingType) {
+          const [mastersResult, attrsResult] = await Promise.allSettled([
+            this.masters.masters(
+              refs,
+              actor.authorization,
+              actor.correlationId,
+            ),
+            this.masters.attributes(
+              refs.tipo_producto_id,
+              attributes,
+              false,
+              actor.authorization,
+              actor.correlationId,
+            ),
+          ]);
+          if (mastersResult.status === 'rejected') throw mastersResult.reason;
+          if (attrsResult.status === 'rejected') throw attrsResult.reason;
+          canonicalAttrs = attrsResult.value;
+        } else {
+          const schema = await this.masters.masters(
+            refs,
+            actor.authorization,
+            actor.correlationId,
+          );
+          canonicalAttrs =
+            attributes === undefined
+              ? undefined
+              : await this.masters.attributes(
+                  refs.tipo_producto_id,
+                  attributes,
+                  false,
+                  actor.authorization,
+                  actor.correlationId,
+                  changingType ? schema?.schemaVersion : undefined,
+                );
+        }
         if (child) {
           if (
             canonicalAttrs?.some((a) =>
@@ -975,18 +1007,24 @@ export class CatalogMutationService {
         ...aggregate.attributes,
         ...(child?.attributes ?? []),
       ]);
-      await this.masters.masters(
-        aggregate,
-        actor.authorization,
-        actor.correlationId,
-      );
-      await this.masters.attributes(
-        aggregate.tipo_producto_id,
-        [...aggregate.attributes, ...(child?.attributes ?? [])].map(attribute),
-        false,
-        actor.authorization,
-        actor.correlationId,
-      );
+      const [mastersResult, attrsResult] = await Promise.allSettled([
+        this.masters.masters(
+          aggregate,
+          actor.authorization,
+          actor.correlationId,
+        ),
+        this.masters.attributes(
+          aggregate.tipo_producto_id,
+          [...aggregate.attributes, ...(child?.attributes ?? [])].map(
+            attribute,
+          ),
+          false,
+          actor.authorization,
+          actor.correlationId,
+        ),
+      ]);
+      if (mastersResult.status === 'rejected') throw mastersResult.reason;
+      if (attrsResult.status === 'rejected') throw attrsResult.reason;
       const data: Record<string, unknown> =
         dependency === 'PRICING'
           ? {

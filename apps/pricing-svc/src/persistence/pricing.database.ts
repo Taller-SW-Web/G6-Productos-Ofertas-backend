@@ -6,7 +6,11 @@ import {
 } from '@nestjs/common';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
-import { PRICING_CONFIG, type PricingConfig } from '../config/environment.js';
+import {
+  PRICING_CONFIG,
+  pricingPoolDefaults,
+  type PricingConfig,
+} from '../config/environment.js';
 import { pricingSchema } from './pricing.schema.js';
 
 export type PricingDb = NodePgDatabase<typeof pricingSchema>;
@@ -18,23 +22,48 @@ export type PricingTransaction = Parameters<
 export class PricingDatabase implements OnApplicationShutdown {
   readonly db: PricingDb;
   private readonly pool: Pool;
+  private readonly connectionLimit: number;
   private readonly logger = new Logger(PricingDatabase.name);
 
   constructor(@Inject(PRICING_CONFIG) config: PricingConfig) {
+    const settings = config.pool ?? pricingPoolDefaults;
+    this.connectionLimit = settings.max;
     this.pool = new Pool({
       connectionString: config.databaseUrl,
       ssl: config.databaseSsl,
-      max: 2,
-      connectionTimeoutMillis: 2000,
-      idleTimeoutMillis: 10000,
-      query_timeout: 2000,
-      statement_timeout: 2000,
+      max: settings.max,
+      connectionTimeoutMillis: settings.connectionTimeoutMillis,
+      idleTimeoutMillis: 10_000,
+      query_timeout: settings.statementTimeoutMillis,
+      statement_timeout: settings.statementTimeoutMillis,
+      // Headroom for the legacy relay's 2 s bounded confirmation inside a tx.
+      idle_in_transaction_session_timeout:
+        settings.idleTransactionTimeoutMillis,
       options: '-c search_path=pg_catalog,pricing',
+    });
+    // pg-pool monitors idle clients. Checked-out clients can also lose
+    // their connection while waiting between queries inside a transaction.
+    this.pool.on('connect', (client) => {
+      client.on('error', (error: Error & { code?: string }) => {
+        if (error.code === '25P03')
+          this.logger.warn(
+            'PostgreSQL cerró una transacción inactiva de Pricing.',
+          );
+      });
     });
     this.pool.on('error', () =>
       this.logger.warn('Conexión PostgreSQL inactiva no disponible.'),
     );
     this.db = drizzle(this.pool, { schema: pricingSchema, logger: false });
+  }
+
+  poolState() {
+    return {
+      limit: this.connectionLimit,
+      total: this.pool.totalCount,
+      idle: this.pool.idleCount,
+      waiting: this.pool.waitingCount,
+    };
   }
 
   async check(): Promise<boolean> {
@@ -54,6 +83,10 @@ export class PricingDatabase implements OnApplicationShutdown {
       `);
       return compatibility.rows[0]?.compatible === true;
     } catch {
+      this.logger.warn({
+        event: 'pricing_database_readiness_failed',
+        ...this.poolState(),
+      });
       return false;
     }
   }
