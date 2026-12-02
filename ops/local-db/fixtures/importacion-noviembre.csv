@@ -1,0 +1,3 @@
+row_id,sku,nombre,precio_marketplace_pen,estado,resultado_simulado
+B04,AF-TRAIL-NEG-42,Zapatillas Trail Cordillera,299.00,ACTIVO,COMPLETED
+B05,OP-URBAN-NEG-42,Zapatillas Urban Classic,219.00,INACTIVO,FAILED

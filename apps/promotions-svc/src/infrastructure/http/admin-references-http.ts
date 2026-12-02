@@ -24,62 +24,85 @@ export class HttpAdminReferences implements AdminReferences {
     try {
       signal.throwIfAborted();
       return await withDeadline(async (timeout) => {
-        const bounded = AbortSignal.any([signal, timeout]);
+        const readController = new AbortController();
+        const bounded = AbortSignal.any([
+          signal,
+          timeout,
+          readController.signal,
+        ]);
         const products = new Set<string>(),
           skus = new Set<string>(),
           categories = new Set<string>();
-        for (const id of new Set(request.products)) {
-          const row = await this.reader.read(
-            'obtenerProducto',
-            '/productos/' + encodeURIComponent(id) + '?canal=MARKETPLACE',
-            bounded,
-            true,
-          );
-          if (row === null) continue; // Not eligible/visible; no claim about administrative existence.
-          if (
-            !object(row) ||
-            !valid(row, upstreamSchemas.ProductoDetalleComercial) ||
-            row.product_id !== id
-          )
-            throw new Error('INVALID_ADMIN_PRODUCT');
-          products.add(id);
-        }
-        for (const sku of new Set(request.skus)) {
-          const row = await this.reader.read(
-            'obtenerContextoSku',
-            '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
-            bounded,
-            true,
-          );
-          if (row === null) continue;
-          if (
-            !object(row) ||
-            !valid(row, upstreamSchemas.PricingCatalogContext) ||
-            row.sku !== sku ||
-            typeof row.productId !== 'string' ||
-            !row.productId.trim()
-          )
-            throw new Error('INVALID_ADMIN_SKU');
-          if (row.active && row.eligible) skus.add(sku);
-        }
-        for (const id of new Set(request.categories)) {
-          const row = await this.reader.read(
-            'obtenerCategoriaAdmin',
-            '/categorias/' + encodeURIComponent(id),
-            bounded,
-            true,
-          );
-          if (row === null) continue;
-          if (
-            !object(row) ||
-            !valid(row, upstreamSchemas.CategoriaAdmin) ||
-            row.categoriaId !== id
-          )
-            throw new Error('INVALID_ADMIN_CATEGORY');
-          if (row.estado === 'ACTIVO') categories.add(id);
+        const uniqueProducts = [...new Set(request.products)];
+        const uniqueSkus = [...new Set(request.skus)];
+        const uniqueCategories = [...new Set(request.categories)];
+        try {
+          await Promise.all([
+            limitedAdminReads(
+              uniqueProducts,
+              bounded,
+              async (id, readSignal) => {
+                const row = await this.reader.read(
+                  'obtenerProducto',
+                  '/productos/' + encodeURIComponent(id) + '?canal=MARKETPLACE',
+                  readSignal,
+                  true,
+                );
+                if (row === null) return; // Not eligible/visible; no claim about administrative existence.
+                if (
+                  !object(row) ||
+                  !valid(row, upstreamSchemas.ProductoDetalleComercial) ||
+                  row.product_id !== id
+                )
+                  throw new Error('INVALID_ADMIN_PRODUCT');
+                products.add(id);
+              },
+            ),
+            limitedAdminReads(uniqueSkus, bounded, async (sku, readSignal) => {
+              const row = await this.reader.read(
+                'obtenerContextoSku',
+                '/productos/skus/' + encodeURIComponent(sku) + '/contexto',
+                readSignal,
+                true,
+              );
+              if (row === null) return;
+              if (
+                !object(row) ||
+                !valid(row, upstreamSchemas.PricingCatalogContext) ||
+                row.sku !== sku ||
+                typeof row.productId !== 'string' ||
+                !row.productId.trim()
+              )
+                throw new Error('INVALID_ADMIN_SKU');
+              if (row.active && row.eligible) skus.add(sku);
+            }),
+            limitedAdminReads(
+              uniqueCategories,
+              bounded,
+              async (id, readSignal) => {
+                const row = await this.reader.read(
+                  'obtenerCategoriaAdmin',
+                  '/categorias/' + encodeURIComponent(id),
+                  readSignal,
+                  true,
+                );
+                if (row === null) return;
+                if (
+                  !object(row) ||
+                  !valid(row, upstreamSchemas.CategoriaAdmin) ||
+                  row.categoriaId !== id
+                )
+                  throw new Error('INVALID_ADMIN_CATEGORY');
+                if (row.estado === 'ACTIVO') categories.add(id);
+              },
+            ),
+          ]);
+        } catch (error) {
+          readController.abort();
+          throw error;
         }
         return { products, skus, categories };
-      }, 2500);
+      }, 4000);
     } catch {
       throw new CommercialDependencyError(
         'referencias administrativas',
@@ -87,5 +110,30 @@ export class HttpAdminReferences implements AdminReferences {
         'fuentes contractuales disponibles y coherentes; errores técnicos no son referencias ausentes',
       );
     }
+  }
+}
+
+async function limitedAdminReads<T>(
+  items: readonly T[],
+  parent: AbortSignal,
+  read: (item: T, signal: AbortSignal) => Promise<void>,
+): Promise<void> {
+  if (!items.length) return;
+  const controller = new AbortController();
+  const signal = AbortSignal.any([parent, controller.signal]);
+  let next = 0;
+  try {
+    await Promise.all(
+      Array.from({ length: Math.min(4, items.length) }, async () => {
+        while (next < items.length) {
+          signal.throwIfAborted();
+          const index = next++;
+          await read(items[index], signal);
+        }
+      }),
+    );
+  } catch (error) {
+    controller.abort();
+    throw error;
   }
 }

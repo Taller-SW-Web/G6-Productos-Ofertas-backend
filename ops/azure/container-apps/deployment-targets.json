@@ -33,7 +33,6 @@
       "resourceGroup": "rg-g6-aca-chile",
       "acaEnvironment": "env-g6-phase1-chile",
       "location": "Chile Central",
-      "apimOrigin": "https://apim-g6-productos-chile.azure-api.net",
       "githubEnvironment": "azure-h5-chile",
       "approvedReviewers": [
         { "type": "User", "id": 129343979, "login": "AXL031" },

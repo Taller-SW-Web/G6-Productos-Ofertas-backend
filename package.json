@@ -63,14 +63,26 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
-    "test:e2e": "vitest run --config ./vitest.config.e2e.ts"
+    "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
+    "test:observability": "node --test ops/observability/test/*.test.mjs",
+    "test:observability:integration": "node ops/observability/test/integration.mjs"
   },
   "dependencies": {
+    "@azure/core-tracing": "1.4.0",
     "@azure/identity": "4.14.1",
+    "@azure/opentelemetry-instrumentation-azure-sdk": "1.1.0-beta.1",
     "@azure/service-bus": "7.10.0",
+    "@g6/observability": "file:ops/observability",
+    "@microsoft/opentelemetry": "1.5.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/core": "^12.0.1",
     "@nestjs/platform-express": "12.3.0",
+    "@opentelemetry/api": "1.9.1",
+    "@opentelemetry/api-logs": "0.221.0",
+    "@opentelemetry/core": "2.10.0",
+    "@opentelemetry/instrumentation-undici": "0.29.0",
+    "@opentelemetry/resources": "2.10.0",
+    "@opentelemetry/sdk-metrics": "2.10.0",
     "amqplib": "2.2.0",
     "drizzle-orm": "0.45.4",
     "pdfkit": "^0.20.2",
@@ -96,5 +108,11 @@
     "typescript": "^6.0.2",
     "vite-tsconfig-paths": "^5.1.4",
     "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "@opentelemetry/instrumentation-http": "0.222.0",
+    "@nestjs/cli": {
+      "minimatch": "11.0.10"
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { telemetryLifecycle } from '@g6/observability';
 import { Module } from '@nestjs/common';
 import { ApiGatewayController } from './api-gateway.controller.js';
 import { ApiGatewayService } from './api-gateway.service.js';
@@ -15,6 +16,7 @@ import { GatewayReadiness } from './routing/gateway-readiness.js';
   imports: [],
   controllers: [ApiGatewayController, GatewayProxyController],
   providers: [
+    telemetryLifecycle,
     ApiGatewayService,
     {
       provide: GATEWAY_SETTINGS,

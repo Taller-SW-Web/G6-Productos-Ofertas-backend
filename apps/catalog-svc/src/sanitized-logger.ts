@@ -1,3 +1,4 @@
+import { logFields } from '@g6/observability';
 import { LoggerService } from '@nestjs/common';
 
 const sensitiveKey =
@@ -65,6 +66,12 @@ export class SanitizedLogger implements LoggerService {
   private emit(level: string, message: unknown, context: unknown[]): void {
     this.write(
       JSON.stringify({
+        ...logFields(
+          level,
+          typeof message === 'object' && message !== null
+            ? (message as Record<string, unknown>)
+            : {},
+        ),
         timestamp: new Date().toISOString(),
         level,
         service: 'catalog-svc',

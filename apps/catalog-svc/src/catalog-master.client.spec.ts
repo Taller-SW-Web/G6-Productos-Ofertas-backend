@@ -340,4 +340,72 @@ describe('Authoritative catalog master validation', () => {
       response: { code: 'TIPO_PRODUCTO_INVALIDO' },
     });
   });
+  it('validates category, brand and product type in parallel without summing latencies', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    vi.stubGlobal('fetch', async (url: URL) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      inFlight -= 1;
+      const body = url.pathname.includes('/categorias/')
+        ? {
+            categoriaId: 'cat',
+            nombre: 'Category',
+            estado: 'ACTIVO',
+            version: 1,
+          }
+        : url.pathname.includes('/marcas/')
+          ? {
+              marcaId: 'brand',
+              nombre: 'Brand',
+              estado: 'ACTIVO',
+              version: 1,
+            }
+          : {
+              tipoProductoId: 'type',
+              nombre: 'Type',
+              estado: 'ACTIVO',
+              schemaVersion: 2,
+            };
+      return new Response(JSON.stringify(body), {
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    const started = Date.now();
+    await expect(
+      client.masters(
+        { categoria_id: 'cat', marca_id: 'brand', tipo_producto_id: 'type' },
+        authorization,
+        correlation,
+      ),
+    ).resolves.toEqual({ schemaVersion: 2 });
+    expect(maxInFlight).toBe(3);
+    expect(Date.now() - started).toBeLessThan(350);
+  });
+  it('preserves deterministic category -> brand -> type error precedence when parallel calls fail', async () => {
+    vi.stubGlobal('fetch', async (url: URL) => {
+      if (url.pathname.includes('/categorias/')) {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        return new Response('{}', {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('{}', {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    await expect(
+      client.masters(
+        { categoria_id: 'cat', marca_id: 'brand', tipo_producto_id: 'type' },
+        authorization,
+        correlation,
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'CATEGORIA_INVALIDA' },
+    });
+  });
 });

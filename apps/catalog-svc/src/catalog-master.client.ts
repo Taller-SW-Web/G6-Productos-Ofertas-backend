@@ -116,7 +116,7 @@ export class CatalogMasterClient {
     correlationId: string,
   ): Promise<{ schemaVersion: number }> {
     const authorization = await this.serviceAuthorization(requestAuthorization);
-    for (const master of [
+    const checks = [
       {
         id: product.categoria_id,
         path: 'categorias',
@@ -129,13 +129,28 @@ export class CatalogMasterClient {
         key: 'marcaId',
         code: 'MARCA_INVALIDA',
       },
-    ]) {
-      const value = await this.get(
-        '/api/v1/' + master.path + '/' + encodeURIComponent(master.id),
+    ] as const;
+    const [categoryResult, brandResult, typeResult] = await Promise.allSettled([
+      ...checks.map((master) =>
+        this.get(
+          '/api/v1/' + master.path + '/' + encodeURIComponent(master.id),
+          authorization,
+          correlationId,
+          master.code,
+        ),
+      ),
+      this.get(
+        '/api/v1/tipos-producto/' +
+          encodeURIComponent(product.tipo_producto_id),
         authorization,
         correlationId,
-        master.code,
-      );
+        'TIPO_PRODUCTO_INVALIDO',
+      ),
+    ]);
+    for (const [index, result] of [categoryResult, brandResult].entries()) {
+      const master = checks[index]!;
+      if (result.status === 'rejected') throw result.reason;
+      const value = result.value;
       if (value === null || (object(value) && value.estado === 'INACTIVO'))
         catalogError(422, master.code);
       if (
@@ -148,12 +163,8 @@ export class CatalogMasterClient {
       )
         throw new ServiceUnavailableException();
     }
-    const type = await this.get(
-      '/api/v1/tipos-producto/' + encodeURIComponent(product.tipo_producto_id),
-      authorization,
-      correlationId,
-      'TIPO_PRODUCTO_INVALIDO',
-    );
+    if (typeResult.status === 'rejected') throw typeResult.reason;
+    const type = typeResult.value;
     if (type === null || (object(type) && type.estado === 'INACTIVO'))
       catalogError(422, 'TIPO_PRODUCTO_INVALIDO');
     if (

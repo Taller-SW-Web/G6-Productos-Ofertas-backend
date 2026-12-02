@@ -1,0 +1,25 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: ${H6_LAB_PASSWORD:?test runner generates a disposable password}
+    ports: ['127.0.0.1::5432']
+  sql:
+    image: mcr.microsoft.com/azure-sql-edge:latest
+    environment:
+      ACCEPT_EULA: ${H6_ACCEPT_EULA:?explicit license acceptance required}
+      MSSQL_SA_PASSWORD: ${H6_LAB_PASSWORD}
+  emulator:
+    image: mcr.microsoft.com/azure-messaging/servicebus-emulator:latest
+    environment:
+      ACCEPT_EULA: ${H6_ACCEPT_EULA:?explicit license acceptance required}
+      SQL_SERVER: sql
+      MSSQL_SA_PASSWORD: ${H6_LAB_PASSWORD}
+      SQL_WAIT_INTERVAL: '15'
+      EMULATOR_HTTP_PORT: '5300'
+    volumes:
+      [
+        '../../local-service-bus/config/Config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro',
+      ]
+    ports: ['127.0.0.1::5672', '127.0.0.1::5300']
+    depends_on: [sql]

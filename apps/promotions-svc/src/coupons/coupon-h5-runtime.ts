@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -169,11 +170,13 @@ export function nativeCouponH5Bus(
   const client = new ServiceBusClient(config.namespace, identity);
   return {
     sender: client.createSender(couponH5Queue),
-    receiver: client.createReceiver(couponH5Queue, {
-      receiveMode: 'peekLock',
-      skipParsingBodyAsJson: true,
-      maxAutoLockRenewalDurationInMs: 60_000,
-    }),
+    receiver: observeReceiver(
+      client.createReceiver(couponH5Queue, {
+        receiveMode: 'peekLock',
+        skipParsingBodyAsJson: true,
+        maxAutoLockRenewalDurationInMs: 60_000,
+      }),
+    ),
     close: () => client.close(),
   };
 }

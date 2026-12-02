@@ -9,7 +9,9 @@ async function fixture(
   change: (
     path: string,
     value: unknown,
-  ) => { status?: number; body?: unknown } = (_p, body) => ({ body }),
+  ) => { status?: number; body?: unknown; delayMs?: number } = (_p, body) => ({
+    body,
+  }),
   options: Omit<InternalHttpOptions, 'origin'> = { mode: 'RESTRICTED_DEMO' },
 ) {
   const calls: string[] = [];
@@ -44,8 +46,14 @@ async function fixture(
             variants: [],
           };
     const value = change(path, raw);
-    res.writeHead(value.status ?? 200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify(value.body ?? {}));
+    const send = () => {
+      res.writeHead(value.status ?? 200, {
+        'content-type': 'application/json',
+      });
+      res.end(JSON.stringify(value.body ?? {}));
+    };
+    if (value.delayMs === undefined) send();
+    else setTimeout(send, value.delayMs).unref();
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -72,11 +80,14 @@ describe('Authoritative HTTP admin references #74', () => {
       expect([...result.products]).toEqual(['P']);
       expect([...result.skus]).toEqual(['0001']);
       expect([...result.categories]).toEqual(['C']);
-      expect(calls).toEqual([
-        '/api/v1/productos/P?canal=MARKETPLACE',
-        '/api/v1/productos/skus/0001/contexto',
-        '/api/v1/categorias/C',
-      ]);
+      expect(calls).toHaveLength(3);
+      expect(new Set(calls)).toEqual(
+        new Set([
+          '/api/v1/productos/P?canal=MARKETPLACE',
+          '/api/v1/productos/skus/0001/contexto',
+          '/api/v1/categorias/C',
+        ]),
+      );
     });
   });
   it.each(['PUBLIC_READ_ONLY', 'AUTHENTICATED'] as const)(
@@ -205,5 +216,42 @@ describe('Authoritative HTTP admin references #74', () => {
       ).rejects.toBeInstanceOf(CommercialDependencyError);
       expect(calls).toEqual([]);
     });
+  });
+  it('overlaps slow Catalog and Taxonomy admin reads inside the 4s deadline', async () => {
+    await fixture(
+      async (client, calls) => {
+        const started = performance.now();
+        const result = await client.verify(refs, new AbortController().signal);
+        const elapsed = performance.now() - started;
+        expect([...result.products]).toEqual(['P']);
+        expect([...result.skus]).toEqual(['0001']);
+        expect([...result.categories]).toEqual(['C']);
+        expect(elapsed).toBeLessThan(3200);
+        expect(calls).toHaveLength(3);
+      },
+      (path, body) => ({
+        body,
+        delayMs: path.includes('/categorias/')
+          ? 1800
+          : path.includes('/skus/')
+            ? 1500
+            : 2000,
+      }),
+    );
+  });
+  it('aborts sibling admin reads immediately when one upstream fails', async () => {
+    await fixture(
+      async (client) => {
+        const started = performance.now();
+        await expect(
+          client.verify(refs, new AbortController().signal),
+        ).rejects.toBeInstanceOf(CommercialDependencyError);
+        expect(performance.now() - started).toBeLessThan(1000);
+      },
+      (path, body) =>
+        path.includes('/categorias/')
+          ? { status: 503, body: { code: 'SERVICIO_NO_DISPONIBLE' } }
+          : { body, delayMs: 3500 },
+    );
   });
 });

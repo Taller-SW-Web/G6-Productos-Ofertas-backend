@@ -7,28 +7,28 @@ Monorepo NestJS oficial con TypeScript y npm para el backend de **Productos y Of
 
 Repositorio de documentación normativa: [G6-Productos-Ofertas-docs](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs)
 
-## Objetivo vigente — Hito 5
+## Objetivo académico vigente — Hito 6
 
-> CI/CD incluyendo revision Seguridad — Evidencia de Pruebas de integración — Evidencia de Pruebas de performance — Uso de API Management y Mecanismo asincrónico entre Microservicios
-
-Los cuatro criterios de aceptación —CI/CD con revisión de seguridad, pruebas de integración, pruebas de performance y uso de APIM junto con mensajería entre microservicios— se siguen de forma independiente en [Docs: HITO_5.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/pull/130). El acuerdo y la matriz Marketplace H4 siguen siendo referencias históricas aplicables a la compatibilidad HTTP actual. Oracle describe procedimientos heredados y no es el destino operativo vigente.
+La entrega está prevista para el **12 de diciembre de 2026**. Consulta el expediente, la [matriz de aceptación](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/h6/MATRIZ_ACEPTACION_H6.md) y el [plan de evidencias](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/h6/PLAN_EVIDENCIAS_Y_DEMOS_H6.md) en [Docs: HITO_6.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/HITO_6.md). Hito 5 y sus artefactos permanecen como historial técnico; la vigencia contractual procede de versión/aprobación, no del hito. El estado APIM/Gateway es temporal: APIM Chile fue retirado el 29/11/2026 y se prevé restaurarlo antes de la presentación. La configuración y scripts de esa transición no se ejecutan ni alteran en este cambio documental.
 
 ---
 
 ## 1. Ramas de Trabajo y Ownership
 
-El repositorio utiliza **seis ramas personales permanentes**, una por integrante del equipo. No se crean ramas por tarea (`feat/...`, `fix/...`). Cada desarrollador implementa sus Issues y abre Pull Requests hacia `master` exclusivamente desde su rama asignada:
+Se conservan las seis ramas personales permanentes como espacios de trabajo preferentes; también se permiten ramas temporales `trabajo/<desarrollador>/<descripcion-en-kebab-case>`, una por objetivo cohesivo y PR. Poma, Vera y Axel pueden corregir código en cualquiera de los nueve microservicios; esta colaboración no modifica los permisos efectivos configurados por GitHub ni las protecciones de `master`.
 
-| Rama | Desarrollador | Aplicaciones Propias Autorizadas |
+| Rama histórica | Integrante | Conocimiento/ownership funcional histórico |
 |---|---|---|
-| `castilla` | Castilla | `apps/bulk-svc`, `apps/combos-svc` |
-| `poma` | Poma | `apps/catalog-svc` |
-| `cueva` | Cueva | `apps/promotions-svc` |
-| `lopez` | Lopez | `apps/taxonomy-svc` |
-| `vera` | Vera | `apps/pricing-svc`, `apps/price-audit-svc` |
-| `taco` | Taco | `apps/inventory-svc` |
+| `castilla` | Marco Castilla | `apps/bulk-svc`, `apps/combos-svc` |
+| `poma` | Gabriel Poma | `apps/catalog-svc` |
+| `cueva` | Axel Cueva | `apps/promotions-svc` |
+| `lopez` | Leonardo López | `apps/taxonomy-svc` |
+| `vera` | Leonardo Vera | `apps/pricing-svc`, `apps/price-audit-svc` |
+| `taco` | Miguel Taco | `apps/inventory-svc` |
 
-*Nota:* `apps/api-gateway` es transversal y requiere Issue explícito y coordinación. La rama `infra/foundation` (PR #2) es una excepción temporal de inicialización y no forma parte del flujo de desarrollo regular. Consulta la matriz detallada y reglas de gobernanza en [AGENTS.md](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-backend/blob/master/AGENTS.md#3-matriz-de-ownership-de-aplicaciones).
+La tabla identifica experiencia y ownership funcional de largo plazo; **no concede permisos exclusivos de edición**. Para H6, Poma, Vera y Axel tienen el mismo rol de desarrollo compartido sobre los nueve servicios. Marco audita código y revisa correcciones; Miguel Taco y Leonardo López realizan auditoría funcional con pruebas locales y en despliegues. Los desarrolladores corrigen defectos reportados. La distribución completa está en [Docs: reparto H6](https://github.com/Taller-SW-Web/G6-Productos-Ofertas-docs/blob/master/hitos/h6/REPARTO_TRABAJO_H6.md).
+
+`apps/api-gateway` sigue siendo transversal y requiere coordinación y revisión proporcional a su impacto; archivos compartidos como `libs/`, `.github/`, dependencias y configuración del monorepo requieren revisión pertinente. Esta política de colaboración no cambia los permisos de GitHub, las protecciones de `master` ni autoriza aprobar, fusionar o desplegar. La rama histórica `infra/foundation` (PR #2) permanece como antecedente.
 
 ---
 

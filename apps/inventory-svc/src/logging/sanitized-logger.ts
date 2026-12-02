@@ -1,3 +1,4 @@
+import { enrichLog } from '@g6/observability';
 import { ConsoleLogger, LoggerService } from '@nestjs/common';
 
 const SENSITIVE_KEY =
@@ -67,26 +68,44 @@ export class SanitizedLogger implements LoggerService {
   constructor(private readonly target: LoggerService = new ConsoleLogger()) {}
 
   log(message: unknown, ...optionalParams: unknown[]): void {
-    this.target.log(sanitize(message), ...sanitizeArgs(optionalParams));
+    this.target.log(
+      enrichLog(sanitize(message)),
+      ...sanitizeArgs(optionalParams),
+    );
   }
 
   error(message: unknown, ...optionalParams: unknown[]): void {
-    this.target.error(sanitize(message), ...sanitizeArgs(optionalParams));
+    this.target.error(
+      enrichLog(sanitize(message), 'error'),
+      ...sanitizeArgs(optionalParams),
+    );
   }
 
   warn(message: unknown, ...optionalParams: unknown[]): void {
-    this.target.warn(sanitize(message), ...sanitizeArgs(optionalParams));
+    this.target.warn(
+      enrichLog(sanitize(message), 'warn'),
+      ...sanitizeArgs(optionalParams),
+    );
   }
 
   debug(message: unknown, ...optionalParams: unknown[]): void {
-    this.target.debug?.(sanitize(message), ...sanitizeArgs(optionalParams));
+    this.target.debug?.(
+      enrichLog(sanitize(message), 'debug'),
+      ...sanitizeArgs(optionalParams),
+    );
   }
 
   verbose(message: unknown, ...optionalParams: unknown[]): void {
-    this.target.verbose?.(sanitize(message), ...sanitizeArgs(optionalParams));
+    this.target.verbose?.(
+      enrichLog(sanitize(message), 'debug'),
+      ...sanitizeArgs(optionalParams),
+    );
   }
 
   fatal(message: unknown, ...optionalParams: unknown[]): void {
-    this.target.fatal?.(sanitize(message), ...sanitizeArgs(optionalParams));
+    this.target.fatal?.(
+      enrichLog(sanitize(message), 'error'),
+      ...sanitizeArgs(optionalParams),
+    );
   }
 }

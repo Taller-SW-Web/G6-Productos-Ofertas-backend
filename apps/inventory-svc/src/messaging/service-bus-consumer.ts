@@ -1,3 +1,4 @@
+import { observeReceiver } from '@g6/observability';
 /**
  * Consumidor punto a punto Azure Service Bus para inventory-svc (H5).
  *
@@ -428,16 +429,20 @@ export class InventoryServiceBusConsumerRuntime
         }
       }
 
-      this.receiver ??= this.client.createReceiver(QUEUE_CATALOG, {
-        receiveMode: 'peekLock',
-        skipParsingBodyAsJson: true,
-        maxAutoLockRenewalDurationInMs: 60_000,
-      });
-      this.bulkReceiver ??= this.client.createReceiver(QUEUE_BULK, {
-        receiveMode: 'peekLock',
-        skipParsingBodyAsJson: true,
-        maxAutoLockRenewalDurationInMs: 60_000,
-      });
+      this.receiver ??= observeReceiver(
+        this.client.createReceiver(QUEUE_CATALOG, {
+          receiveMode: 'peekLock',
+          skipParsingBodyAsJson: true,
+          maxAutoLockRenewalDurationInMs: 60_000,
+        }),
+      );
+      this.bulkReceiver ??= observeReceiver(
+        this.client.createReceiver(QUEUE_BULK, {
+          receiveMode: 'peekLock',
+          skipParsingBodyAsJson: true,
+          maxAutoLockRenewalDurationInMs: 60_000,
+        }),
+      );
 
       await this.receiver.peekMessages(1);
       await this.bulkReceiver.peekMessages(1);
