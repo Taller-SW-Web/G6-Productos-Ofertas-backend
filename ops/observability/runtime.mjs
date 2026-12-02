@@ -205,29 +205,30 @@ const traceIdPattern = /^[0-9a-f]{32}$/i;
 const spanIdPattern = /^[0-9a-f]{16}$/i;
 
 function consoleFailureCategory(line) {
-  if (/\b(?:ENOTFOUND|EAI_AGAIN)\b/i.test(line)) return 'dns_failure';
-  if (/\bECONNREFUSED\b/i.test(line)) return 'connection_refused';
-  if (/\b(?:ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE)\b/i.test(line))
+  const value = line.toLowerCase();
+  if (value.includes('enotfound') || value.includes('eai_again')) return 'dns_failure';
+  if (value.includes('econnrefused')) return 'connection_refused';
+  if (['econnreset', 'ehostunreach', 'enetunreach', 'epipe'].some((code) => value.includes(code)))
     return 'connection_failure';
-  if (/\b(?:ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_CERT)/i.test(line))
+  if (['err_tls_', 'cert_', 'unable_to_', 'self_signed_cert'].some((code) => value.includes(code)))
     return 'tls_failure';
-  if (/\b(?:ETIMEDOUT|TimeoutError|timeout|timed out)\b/i.test(line))
+  if (['etimedout', 'timeouterror', 'timeout', 'timed out'].some((code) => value.includes(code)))
     return 'timeout';
-  if (/\bAbortError\b|\bclient.*cancel/i.test(line)) return 'cancelled';
-  if (/\b53300\b|pool.*exhaust/i.test(line)) return 'pool_exhausted';
-  if (/\b57014\b|query.*cancel/i.test(line))
+  if (value.includes('aborterror') || (value.includes('client') && value.includes('cancel'))) return 'cancelled';
+  if (value.includes('53300') || (value.includes('pool') && value.includes('exhaust'))) return 'pool_exhausted';
+  if (value.includes('57014') || (value.includes('query') && value.includes('cancel')))
     return 'query_cancelled_or_timeout';
-  if (/\b(?:JWKS|G7)\b/i.test(line)) return 'g7_jwks_unavailable';
-  if (/\bscope\b|\b403\b/i.test(line)) return 'scope_or_authorization';
-  if (/\b(?:SQLSTATE|PostgreSQL|database|DrizzleQueryError)\b/i.test(line))
+  if (value.includes('jwks') || value.includes('g7')) return 'g7_jwks_unavailable';
+  if (value.includes('scope') || value.includes('403')) return 'scope_or_authorization';
+  if (['sqlstate', 'postgresql', 'database', 'drizzlequeryerror'].some((code) => value.includes(code)))
     return 'persistence_failure';
-  if (/\b(?:invalid response|content.?type)\b/i.test(line))
+  if (value.includes('invalid response') || value.includes('content-type') || value.includes('content type'))
     return 'upstream_invalid_response';
   return 'application_error';
 }
 
 export function sanitizeConsoleLine(line, stream = 'stdout', config = identity) {
-  const text = String(line).replace(/[\r\n]+$/, '');
+  const text = String(line).slice(0, 16384).replace(/[\r\n]$/, '');
   if (!text || !config) return '';
   let parsed;
   try {
