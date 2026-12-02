@@ -66,7 +66,7 @@ const items = [
       query: readFileSync(
         new URL(`queries/${name}.kql`, import.meta.url),
         'utf8',
-      ),
+      ).replace(/\r\n?/g, '\n'),
       queryType: 0,
       resourceType: 'microsoft.operationalinsights/workspaces',
       timeContextFromParameter: 'TimeRange',
