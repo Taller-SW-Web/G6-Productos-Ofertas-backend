@@ -191,9 +191,10 @@ describe('Gateway forwarding against isolated HTTP providers', () => {
       )
       .expect(403);
     expect(calls).toHaveLength(0);
-    const authorize = vi
-      .spyOn(signed.identity, 'authorize')
-      .mockResolvedValue(undefined);
+    const authorize = vi.spyOn(signed.identity, 'authorize').mockResolvedValue({
+      tipo: 'acceso',
+      sub: '11111111-1111-1111-1111-111111111111',
+    });
     try {
       await upload().expect(400);
       await upload('A'.repeat(129)).expect(400);

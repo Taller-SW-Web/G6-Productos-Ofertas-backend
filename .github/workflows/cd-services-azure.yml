@@ -151,7 +151,7 @@ jobs:
           printf 'gateway_route_profile=%s\n' "$GATEWAY_ROUTE_PROFILE" >> "$GITHUB_OUTPUT"
           printf 'otel_enabled=%s\n' "${OTEL_ENABLED:-false}" >> "$GITHUB_OUTPUT"
           printf 'otel_sampling_ratio=%s\n' "${OTEL_SAMPLING_RATIO:-0.1}" >> "$GITHUB_OUTPUT"
-          printf 'observability_alerts_enabled=%s\n' "$OBSERVABILITY_ALERTS_ENABLED" >> "$GITHUB_OUTPUT"
+          printf 'observability_alerts_enabled=%s\n' "${OBSERVABILITY_ALERTS_ENABLED:-true}" >> "$GITHUB_OUTPUT"
 
       - name: Validar CI exitosa, HEAD vigente de master y allowlist de servicios
         id: source
