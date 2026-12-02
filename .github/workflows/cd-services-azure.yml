@@ -44,7 +44,7 @@ run-name: H5 CD ${{ inputs.destination }} ${{ inputs.pilot_self_review && 'azure
           - g5-labelled
         default: standard
       otel_enabled:
-        description: Activar configuración OpenTelemetry (Application Insights) en la misma revisión
+        description: Activar OpenTelemetry (obligatorio para chile-shared) en la misma revisión
         required: false
         type: boolean
         default: false
@@ -110,6 +110,10 @@ jobs:
           OTEL_SAMPLING_RATIO: ${{ inputs.otel_sampling_ratio }}
         run: |
           set -Eeuo pipefail
+          if [[ "$DESTINATION" == chile-shared && "$OTEL_ENABLED" != true ]]; then
+            echo 'CHILE_OTEL_REQUIRED: chile-shared exige otel_enabled=true; despliegue rechazado.' >&2
+            exit 1
+          fi
           if [[ "$OTEL_ENABLED" == true ]]; then
             [[ "$OTEL_SAMPLING_RATIO" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] || {
               echo 'OTEL_SAMPLING_RATIO_INVALID: debe estar entre 0 y 1.' >&2
