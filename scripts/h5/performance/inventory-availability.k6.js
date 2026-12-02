@@ -89,8 +89,8 @@ const groups = manifest.mandatory_groups ?? {};
 
 /**
  * Distribución de SKU según PERF-03 usando exclusivamente claves reales de manifest.json:
- *   60% disponibles (threshold_plus_one_sku, partial_reserved_sku)
- *   15% stock-bajo / en umbral (exact_threshold_sku, with_blocked_sku)
+ *   60% disponibles (threshold_plus_one_sku, partial_reserved_sku, with_blocked_sku — available=9 > umbral=5)
+ *   15% stock-bajo / en umbral (exact_threshold_sku — available=5 <= umbral=5)
  *   10% agotados (available_zero_sku, reserved_zero_available_sku)
  *   10% no registrados en Inventory (unregistered_sku)
  *    5% sin identidad vendible / desactivado en catálogo (deactivated_catalog_sku)
@@ -98,15 +98,13 @@ const groups = manifest.mandatory_groups ?? {};
 const SKUS_AVAILABLE = [
   groups.threshold_plus_one_sku,
   groups.partial_reserved_sku,
+  groups.with_blocked_sku,
 ].filter(Boolean);
 if (SKUS_AVAILABLE.length === 0) {
   SKUS_AVAILABLE.push('SYN-TEST-AVAIL-01');
 }
 
-const SKUS_LOW_STOCK = [
-  groups.exact_threshold_sku,
-  groups.with_blocked_sku,
-].filter(Boolean);
+const SKUS_LOW_STOCK = [groups.exact_threshold_sku].filter(Boolean);
 if (SKUS_LOW_STOCK.length === 0) {
   SKUS_LOW_STOCK.push('SYN-TEST-LOW-01');
 }
@@ -166,11 +164,19 @@ const responses503 = new Counter('h5_perf03_unavailable_503_responses');
 const responses5xx = new Counter('h5_perf03_server_5xx_responses');
 const unexpectedErrorRate = new Rate('h5_perf03_unexpected_error_rate');
 const responseBytes = new Counter('h5_perf03_response_bytes');
-const availabilityLatencyMs = new Trend(
-  'h5_perf03_availability_duration_ms',
+const availability2xxLatencyMs = new Trend(
+  'h5_perf03_availability_2xx_duration_ms',
   true,
 );
-const verifyLatencyMs = new Trend('h5_perf03_verify_duration_ms', true);
+const availabilityErrorLatencyMs = new Trend(
+  'h5_perf03_availability_error_duration_ms',
+  true,
+);
+const verify2xxLatencyMs = new Trend('h5_perf03_verify_2xx_duration_ms', true);
+const verifyErrorLatencyMs = new Trend(
+  'h5_perf03_verify_error_duration_ms',
+  true,
+);
 
 /**
  * Cálculo de VUs por escenario.
@@ -191,6 +197,7 @@ export const options =
           'avg',
           'min',
           'med',
+          'p(50)',
           'max',
           'p(90)',
           'p(95)',
@@ -224,6 +231,7 @@ export const options =
           'avg',
           'min',
           'med',
+          'p(50)',
           'max',
           'p(90)',
           'p(95)',
@@ -237,14 +245,17 @@ export const options =
         },
       };
 
-function recordStatus(res, okCounter) {
+function recordStatus(res, okCounter, okTrend, errorTrend) {
   responseBytes.add(res.body ? String(res.body).length : 0);
   const s = res.status;
+  const duration = res.timings?.duration ?? 0;
   if (s >= 200 && s < 300) {
     okCounter.add(1);
+    okTrend.add(duration);
     unexpectedErrorRate.add(false);
     return;
   }
+  errorTrend.add(duration);
   if (s === 400) {
     responses400.add(1);
     unexpectedErrorRate.add(true);
@@ -307,8 +318,12 @@ export function readCommercialAvailability() {
       },
     },
   );
-  availabilityLatencyMs.add(getRes.timings.duration);
-  recordStatus(getRes, get2xx);
+  recordStatus(
+    getRes,
+    get2xx,
+    availability2xxLatencyMs,
+    availabilityErrorLatencyMs,
+  );
 
   check(getRes, {
     'GET disponibilidad comercial status 200 o 429': (r) =>
@@ -342,8 +357,12 @@ export function verifyCommercialAvailability() {
       },
     },
   );
-  verifyLatencyMs.add(postVerifyRes.timings.duration);
-  recordStatus(postVerifyRes, verify2xx);
+  recordStatus(
+    postVerifyRes,
+    verify2xx,
+    verify2xxLatencyMs,
+    verifyErrorLatencyMs,
+  );
 
   check(postVerifyRes, {
     'POST verificar cantidad status 200 o 429': (r) =>

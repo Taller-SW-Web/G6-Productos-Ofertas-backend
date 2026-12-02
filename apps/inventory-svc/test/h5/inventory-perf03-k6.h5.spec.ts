@@ -37,13 +37,22 @@ describe('TAC-A03 / PERF-03 — Validación contractual del módulo k6 de dispon
     expect(source).toContain('h5_perf03_unexpected_error_rate');
     expect(source).toContain("['rate<0.01']");
 
-    // Métricas por clase de respuesta HTTP (separadas según PERF-03)
+    // Métricas por clase de respuesta HTTP y latencias p50/p95/p99 separadas (2xx vs errores)
     expect(source).toContain('h5_perf03_bad_request_400_responses');
     expect(source).toContain('h5_perf03_auth_rejected_responses');
     expect(source).toContain('h5_perf03_not_found_404_responses');
     expect(source).toContain('h5_perf03_unprocessable_422_responses');
     expect(source).toContain('h5_perf03_unavailable_503_responses');
     expect(source).toContain('h5_perf03_server_5xx_responses');
+    expect(source).toContain('h5_perf03_availability_2xx_duration_ms');
+    expect(source).toContain('h5_perf03_availability_error_duration_ms');
+    expect(source).toContain('h5_perf03_verify_2xx_duration_ms');
+    expect(source).toContain('h5_perf03_verify_error_duration_ms');
+    expect(source).toContain("'p(50)'");
+    expect(source).toContain("'p(95)'");
+    expect(source).toContain("'p(99)'");
+    expect(source).not.toContain('h5_perf03_availability_duration_ms');
+    expect(source).not.toContain('h5_perf03_verify_duration_ms');
 
     // Distribución de SKU 60/15/10/10/5 sobre grupos reales (sin claves inexistentes ni canal alternativo)
     expect(source).toContain('60');
@@ -130,5 +139,12 @@ describe('TAC-A03 / PERF-03 — Validación contractual del módulo k6 de dispon
     expect(source).toContain('zero: 10');
     expect(source).toContain('unregistered: 10');
     expect(source).toContain('non_sellable: 5');
+
+    // SKUS_LOW_STOCK no debe incluir with_blocked_sku (available=9 > threshold=5)
+    const lowStockMatch = source.match(
+      /const SKUS_LOW_STOCK\s*=\s*\[([\s\S]*?)\]\.filter/,
+    );
+    expect(lowStockMatch?.[1]).toContain('exact_threshold_sku');
+    expect(lowStockMatch?.[1]).not.toContain('with_blocked_sku');
   });
 });
