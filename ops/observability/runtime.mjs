@@ -39,6 +39,9 @@ let shutdown;
 let identity;
 let enabled = false;
 let extraInstrumentation;
+let serverRequestCounter;
+let serverRequestDuration;
+const spanCorrelationIds = new WeakMap();
 
 export function readConfig(service, env = process.env) {
   if (!services.includes(service)) throw new Error('OTEL_SERVICE_INVALID');
@@ -67,6 +70,9 @@ export function readConfig(service, env = process.env) {
   const version = env.G6_SERVICE_VERSION ?? 'local';
   if (!/^[a-zA-Z0-9._-]{1,64}$/.test(version))
     throw new Error('OTEL_VERSION_INVALID');
+  const revision = env.CONTAINER_APP_REVISION ?? 'local';
+  if (!/^[a-zA-Z0-9._-]{1,100}$/.test(revision))
+    throw new Error('OTEL_REVISION_INVALID');
   const level = env.G6_OTEL_LOG_LEVEL ?? 'info';
   if (!['debug', 'info', 'warn', 'error'].includes(level))
     throw new Error('OTEL_LOG_LEVEL_INVALID');
@@ -114,6 +120,7 @@ export function readConfig(service, env = process.env) {
     attributeLimit,
     environment,
     version,
+    revision,
     level,
     trust: trust === 'true',
   };
@@ -155,6 +162,223 @@ const operations = new Set([
   'create',
   'publish',
 ]);
+const exceptionTypes = new Set([
+  'Error',
+  'TypeError',
+  'RangeError',
+  'AbortError',
+  'TimeoutError',
+  'GatewayFailure',
+  'PricingPersistenceError',
+  'DatabaseError',
+  'DrizzleQueryError',
+  'FetchError',
+]);
+const diagnosticKeys = new Set([
+  'event_name',
+  'operation_id',
+  'method',
+  'owner',
+  'destination',
+  'scope_required',
+  'authn_result',
+  'authz_result',
+  'client_id',
+  'status',
+  'upstream_status',
+  'duration_ms',
+  'transport_state',
+  'result_origin',
+  'failure_origin',
+  'failure_phase',
+  'failure_category',
+  'upstream_reached',
+  'pre_upstream_outcome',
+  'revision',
+  'upstream_service',
+  'http_method',
+  'attempt',
+  'sql_state',
+  'client_timeout',
+]);
+const traceIdPattern = /^[0-9a-f]{32}$/i;
+const spanIdPattern = /^[0-9a-f]{16}$/i;
+
+function consoleFailureCategory(line) {
+  if (/\b(?:ENOTFOUND|EAI_AGAIN)\b/i.test(line)) return 'dns_failure';
+  if (/\bECONNREFUSED\b/i.test(line)) return 'connection_refused';
+  if (/\b(?:ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE)\b/i.test(line))
+    return 'connection_failure';
+  if (/\b(?:ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_CERT)/i.test(line))
+    return 'tls_failure';
+  if (/\b(?:ETIMEDOUT|TimeoutError|timeout|timed out)\b/i.test(line))
+    return 'timeout';
+  if (/\bAbortError\b|\bclient.*cancel/i.test(line)) return 'cancelled';
+  if (/\b53300\b|pool.*exhaust/i.test(line)) return 'pool_exhausted';
+  if (/\b57014\b|query.*cancel/i.test(line))
+    return 'query_cancelled_or_timeout';
+  if (/\b(?:JWKS|G7)\b/i.test(line)) return 'g7_jwks_unavailable';
+  if (/\bscope\b|\b403\b/i.test(line)) return 'scope_or_authorization';
+  if (/\b(?:SQLSTATE|PostgreSQL|database|DrizzleQueryError)\b/i.test(line))
+    return 'persistence_failure';
+  if (/\b(?:invalid response|content.?type)\b/i.test(line))
+    return 'upstream_invalid_response';
+  return 'application_error';
+}
+
+export function sanitizeConsoleLine(line, stream = 'stdout', config = identity) {
+  const text = String(line).replace(/[\r\n]+$/, '');
+  if (!text || !config) return '';
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = undefined;
+  }
+  const gatewayEvent =
+    parsed &&
+    typeof parsed === 'object' &&
+    (parsed.event === 'gateway_request' ||
+      parsed.event_name === 'gateway.request.completed');
+  if (gatewayEvent) {
+    if (Number(parsed.status) < 400) return '';
+    const attributes = normalizeDiagnosticRecord(parsed).attributes;
+    return JSON.stringify({
+      timestamp: new Date().toISOString(),
+      service: config.service,
+      environment: config.environment,
+      version: config.version,
+      revision: config.revision,
+      ...attributes,
+      ...(traceIdPattern.test(parsed.trace_id ?? '')
+        ? { trace_id: parsed.trace_id }
+        : {}),
+      ...(spanIdPattern.test(parsed.span_id ?? '')
+        ? { span_id: parsed.span_id }
+        : {}),
+      severity: Number(parsed.status) >= 500 ? 'error' : 'warn',
+    });
+  }
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    (parsed.code === 'OTEL_STARTED' || parsed.message === 'G6_OTEL_STARTED')
+  )
+    return JSON.stringify({
+      timestamp: new Date().toISOString(),
+      service: config.service,
+      environment: config.environment,
+      version: config.version,
+      revision: config.revision,
+      event_name: 'telemetry.start',
+      outcome: 'observed',
+    });
+  if (parsed && typeof parsed === 'object' && parsed.code === 'OTEL_START_FAILED')
+    return JSON.stringify({
+      timestamp: new Date().toISOString(),
+      service: config.service,
+      environment: config.environment,
+      version: config.version,
+      revision: config.revision,
+      event_name: 'telemetry.start.failed',
+      failure_origin: config.service,
+      failure_phase: 'telemetry_exporter_startup',
+      failure_category: 'exporter_start_failed',
+      severity: 'error',
+    });
+  const severity =
+    stream === 'stderr' || /\b(?:ERROR|FATAL|WARN|WARNING)\b/i.test(text)
+      ? /\b(?:WARN|WARNING)\b/i.test(text) && stream !== 'stderr'
+        ? 'warn'
+        : 'error'
+      : undefined;
+  if (!severity) return '';
+  const activeSpan = trace.getSpan(context.active());
+  const span = activeSpan?.spanContext();
+  const correlationId = activeSpan
+    ? spanCorrelationIds.get(activeSpan)
+    : undefined;
+  return JSON.stringify({
+    timestamp: new Date().toISOString(),
+    service: config.service,
+    environment: config.environment,
+    version: config.version,
+    revision: config.revision,
+    event_name: 'application.console.failure',
+    failure_origin: config.service,
+    failure_phase: 'application',
+    failure_category: consoleFailureCategory(text),
+    severity,
+    ...(span ? { trace_id: span.traceId, span_id: span.spanId } : {}),
+    ...(correlationId ? { correlation_id: correlationId } : {}),
+  });
+}
+
+function installConsoleSanitizer() {
+  for (const [streamName, stream] of [
+    ['stdout', process.stdout],
+    ['stderr', process.stderr],
+  ]) {
+    const originalWrite = stream.write.bind(stream);
+    stream.write = function (chunk, encoding, callback) {
+      const callbackFn =
+        typeof encoding === 'function'
+          ? encoding
+          : typeof callback === 'function'
+            ? callback
+            : undefined;
+      const encodingName = typeof encoding === 'string' ? encoding : undefined;
+      const text = Buffer.isBuffer(chunk)
+        ? chunk.toString(encodingName ?? 'utf8')
+        : String(chunk);
+      const safeText = text
+        .split(/(?<=\n)/)
+        .map((line) => sanitizeConsoleLine(line, streamName))
+        .filter(Boolean)
+        .map((line) => `${line}\n`)
+        .join('');
+      if (!safeText) {
+        if (callbackFn) queueMicrotask(() => callbackFn());
+        return true;
+      }
+      return encodingName
+        ? originalWrite(safeText, encodingName, callbackFn)
+        : originalWrite(safeText, callbackFn);
+    };
+  }
+}
+
+export function normalizeDiagnosticRecord(record = {}) {
+  const status = Number.isInteger(record.status) ? record.status : undefined;
+  const attributes = {};
+  for (const [key, value] of Object.entries(record)) {
+    const normalized = key.replace(
+      /[A-Z]/g,
+      (letter) => `_${letter.toLowerCase()}`,
+    );
+    if (!diagnosticKeys.has(normalized)) continue;
+    if (typeof value === 'string' && value.length <= 180) {
+      const valid =
+        normalized === 'operation_id'
+          ? /^[A-Za-z0-9_./{}:-]+$/.test(value)
+          : /^[\w.:-]+$/.test(value);
+      if (valid) attributes[normalized] = value;
+    } else if (
+      typeof value === 'boolean' ||
+      (typeof value === 'number' && Number.isFinite(value))
+    )
+      attributes[normalized] = value;
+  }
+  for (const key of ['correlationId', 'correlation_id', 'messageId', 'causationId']) {
+    const value = record[key];
+    if (typeof value === 'string' && uuid.test(value))
+      attributes[key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)] = value;
+  }
+  return {
+    attributes,
+    severity: status >= 500 ? 'error' : status >= 400 ? 'warn' : undefined,
+  };
+}
 const methods = new Set([
   'GET',
   'POST',
@@ -206,10 +430,23 @@ export function sanitizeSpan(span) {
     a['error.type'] = span.kind === 2 ? 'server_error' : 'dependency_error';
   if (span.status.message) span.status.message = '[redacted]';
   for (const event of span.events) {
+    const attrs = event.attributes ?? {};
+    const rawType = attrs['exception.type'];
+    const type = exceptionTypes.has(rawType) ? rawType : 'Error';
+    const category =
+      type === 'PricingPersistenceError' ||
+      type === 'DatabaseError' ||
+      type === 'DrizzleQueryError'
+        ? 'persistence_error'
+        : type === 'AbortError' || type === 'TimeoutError'
+          ? 'transport_interrupted'
+          : type === 'GatewayFailure'
+            ? 'gateway_error'
+            : 'internal_error';
     event.name = 'exception';
     event.attributes = {
-      'exception.type': 'Error',
-      'exception.message': '[redacted]',
+      'exception.type': type,
+      'exception.message': category,
     };
   }
   for (const link of span.links) link.attributes = {};
@@ -241,12 +478,16 @@ async function start(service) {
   identity = config;
   if (!config.enabled) return;
   try {
-    // No application imports have executed yet. The loader registers import-in-the-middle.
-    await import('@microsoft/opentelemetry/loader');
+    // No application imports have executed yet. Set distro environment before loading the SDK.
     process.env.APPLICATIONINSIGHTS_SDKSTATS_DISABLED = 'true';
     process.env.APPLICATIONINSIGHTS_STATSBEAT_DISABLED = 'true';
     process.env.MICROSOFT_OTEL_SDKSTATS_DISABLED = 'true';
     process.env.APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL = 'true';
+    if (config.exporter === 'azure')
+      process.env.APPLICATIONINSIGHTS_OPENTELEMETRY_RESOURCE_METRIC_DISABLED = 'true';
+    if (config.exporter === 'azure' && config.environment === 'azure-chile')
+      installConsoleSanitizer();
+    await import('@microsoft/opentelemetry/loader');
     process.env.OTEL_NODE_RESOURCE_DETECTORS = 'none';
     process.env.OTEL_PROPAGATORS = 'tracecontext';
     process.env.OTEL_TRACES_SAMPLER = 'parentbased_trace_id_ratio';
@@ -314,10 +555,22 @@ async function start(service) {
       async forceFlush() {},
       async shutdown() {},
     };
+    const httpMeter = metrics.getMeter('g6.http');
+    serverRequestCounter = httpMeter.createCounter(
+      'g6.http.server.request.count',
+      {
+        unit: '{request}',
+      },
+    );
+    serverRequestDuration = httpMeter.createHistogram(
+      'g6.http.server.request.duration',
+      { unit: 'ms' },
+    );
     useMicrosoftOpenTelemetry({
       resource: resourceFromAttributes({
         'service.name': service,
         'service.version': config.version,
+        'g6.revision': config.revision,
         'deployment.environment.name': config.environment,
       }),
       tracesPerSecond: 0,
@@ -351,13 +604,46 @@ async function start(service) {
             const active = context.active();
             const started = performance.now();
             response.once('finish', () =>
-              context.with(active, () =>
-                logFields('info', {
-                  correlationId: req.headers['x-correlation-id'],
-                  durationMs: performance.now() - started,
-                  status: response.statusCode,
-                }),
-              ),
+              context.with(active, () => {
+                const status = response.statusCode;
+                const durationMs = performance.now() - started;
+                const method = methods.has(req.method) ? req.method : 'OTHER';
+                const route =
+                  typeof req.route?.path === 'string' &&
+                  /^[A-Za-z0-9_./{}:-]{1,180}$/.test(req.route.path)
+                    ? req.route.path
+                    : 'unmatched';
+                const attributes = {
+                  'http.request.method': method,
+                  'http.route': route,
+                  'http.response.status_code': status,
+                  outcome:
+                    status >= 500
+                      ? 'server_error'
+                      : status >= 400
+                        ? 'client_error'
+                        : 'responded',
+                };
+                serverRequestCounter?.add(1, attributes);
+                serverRequestDuration?.record(durationMs, attributes);
+                // Gateway writes one richer completion event after it knows
+                // whether an upstream response was actually received.
+                if (
+                  status >= 400 &&
+                  identity.service !== 'api-gateway' &&
+                  !(identity.service === 'pricing-svc' && status >= 500)
+                )
+                  logFields(status >= 500 ? 'error' : 'warn', {
+                    eventName: 'http.server.request.failed',
+                    method,
+                    operationId: route,
+                    correlationId: req.headers['x-correlation-id'],
+                    durationMs,
+                    status,
+                    failureOrigin: 'service',
+                    failurePhase: 'response',
+                  });
+              }),
             );
           },
           applyCustomAttributesOnSpan(span, req) {
@@ -365,8 +651,10 @@ async function start(service) {
             if (typeof route === 'string' && route.length < 180)
               span.setAttribute('http.route', route);
             const correlation = req.headers?.['x-correlation-id'];
-            if (typeof correlation === 'string' && uuid.test(correlation))
+            if (typeof correlation === 'string' && uuid.test(correlation)) {
               span.setAttribute('correlation_id', correlation);
+              spanCorrelationIds.set(span, correlation);
+            }
           },
         },
         postgreSql: { enabled: true, enhancedDatabaseReporting: false },
@@ -457,6 +745,14 @@ export function setHttpRoute(route) {
   if (enabled) trace.getActiveSpan()?.setAttribute('g6.http.route', route);
 }
 
+export function setCorrelationId(correlationId) {
+  if (enabled && uuid.test(correlationId)) {
+    const span = trace.getActiveSpan();
+    span?.setAttribute('correlation_id', correlationId);
+    if (span) spanCorrelationIds.set(span, correlationId);
+  }
+}
+
 export function enrichLog(value, level = 'info') {
   if (!enabled) return value;
   const record =
@@ -468,12 +764,14 @@ export function enrichLog(value, level = 'info') {
 
 export function logFields(level = 'info', record = {}) {
   if (!enabled) return {};
-  const span = trace.getSpan(context.active())?.spanContext();
+  const activeSpan = trace.getSpan(context.active());
+  const span = activeSpan?.spanContext();
   const fields = {
     timestamp: new Date().toISOString(),
     service: identity.service,
     environment: identity.environment,
     version: identity.version,
+    revision: identity.revision,
     operation:
       record.code === 'OTEL_STARTED'
         ? 'telemetry.start'
@@ -491,9 +789,30 @@ export function logFields(level = 'info', record = {}) {
               ? 'accepted'
               : 'responded',
     ...(span ? { trace_id: span.traceId, span_id: span.spanId } : {}),
+    ...(typeof record.correlationId === 'string' && uuid.test(record.correlationId)
+      ? { correlation_id: record.correlationId }
+      : typeof record.correlation_id === 'string' && uuid.test(record.correlation_id)
+        ? { correlation_id: record.correlation_id }
+        : activeSpan && spanCorrelationIds.has(activeSpan)
+          ? { correlation_id: spanCorrelationIds.get(activeSpan) }
+        : {}),
+    ...(typeof record.eventName === 'string' && /^[\w.-]{1,120}$/.test(record.eventName)
+      ? { event_name: record.eventName }
+      : {}),
+    ...(typeof record.operationId === 'string' && /^[A-Za-z0-9_./{}:-]{1,180}$/.test(record.operationId)
+      ? { operation_id: record.operationId }
+      : {}),
+    ...(typeof record.clientId === 'string' && /^[\w.-]{1,100}$/.test(record.clientId)
+      ? { client_id: record.clientId }
+      : {}),
+    ...(typeof record.status === 'number' ? { status: record.status } : {}),
+    ...(typeof record.durationMs === 'number' ? { duration_ms: record.durationMs } : {}),
+    ...(typeof record.failureCategory === 'string' && /^[\w.-]{1,100}$/.test(record.failureCategory)
+      ? { failure_category: record.failureCategory }
+      : {}),
   };
   // Export only bounded operational fields, never the original logger's arbitrary message.
-  const attributes = {};
+  const attributes = normalizeDiagnosticRecord(record).attributes;
   for (const key of [
     'correlationId',
     'correlation_id',
@@ -501,13 +820,26 @@ export function logFields(level = 'info', record = {}) {
     'message_id',
     'causation_id',
   ])
-    if (uuid.test(record[key] ?? '')) attributes[key] = record[key];
+    if (uuid.test(record[key] ?? ''))
+      attributes[
+        key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`)
+      ] = record[key];
   for (const key of ['status', 'durationMs', 'duration_ms'])
     if (typeof record[key] === 'number' && Number.isFinite(record[key]))
       attributes[key] = record[key];
+  attributes.service = fields.service;
+  attributes.environment = fields.environment;
+  attributes.version = fields.version;
+  attributes.revision = fields.revision;
+  for (const key of ['operation', 'outcome']) attributes[key] = fields[key];
   const order = ['debug', 'info', 'warn', 'error'];
-  const normalizedLevel = order.includes(level) ? level : 'info';
-  if (order.indexOf(normalizedLevel) >= order.indexOf(identity.level))
+  const normalizedLevel =
+    normalizeDiagnosticRecord(record).severity ??
+    (order.includes(level) ? level : 'info');
+  if (
+    !(typeof record.status === 'number' && record.status < 400) &&
+    order.indexOf(normalizedLevel) >= order.indexOf(identity.level)
+  )
     logs.getLogger('g6.operational').emit({
       body: record.code === 'OTEL_STARTED' ? 'G6_OTEL_STARTED' : 'G6_OPERATION',
       severityText: normalizedLevel,

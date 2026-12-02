@@ -1,0 +1,6 @@
+let DailyBytes = union withsource=Signal AppRequests, AppDependencies, AppTraces, AppExceptions, AppMetrics
+| where TimeGenerated > ago(24h)
+| where AppRoleName in ('api-gateway','catalog-svc','pricing-svc','inventory-svc','taxonomy-svc','promotions-svc','combos-svc','price-audit-svc','bulk-svc')
+| summarize BilledBytes=sum(_BilledSize);
+DailyBytes
+| project BilledBytes

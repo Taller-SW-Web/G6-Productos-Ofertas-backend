@@ -189,7 +189,7 @@ test(
         );
         assert.ok(statuses.includes(responseStatus));
         const captured = JSON.stringify(envelopes.slice(start));
-        assert.ok(!captured.includes(sensitive));
+        assert.ok(!captured.includes(sensitive), captured.match(/.{0,100}sensitive-payload-must-not-export.{0,120}/g)?.join('\n') ?? 'sensitive payload leaked');
         assert.ok(!captured.includes(connectionString));
         assert.ok(!output.includes(sensitive));
         assert.ok(!output.includes('OTEL_START_FAILED'));

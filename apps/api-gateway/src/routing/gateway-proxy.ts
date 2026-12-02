@@ -1,4 +1,4 @@
-import { logFields, setHttpRoute } from '@g6/observability';
+import { logFields, setCorrelationId, setHttpRoute } from '@g6/observability';
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { finished } from 'node:stream/promises';
@@ -148,13 +148,21 @@ export class GatewayProxy {
         ? incomingCorrelation
         : randomUUID();
     res.setHeader('X-Correlation-Id', correlationId);
+    setCorrelationId(correlationId);
     let finalStatus = 500;
     let resultOrigin: 'gateway' | 'provider' = 'gateway';
     let failureOrigin: 'gateway' | 'provider' | null = null;
     let transportState: 'completed' | 'aborted' | 'failed' | 'rejected' =
       'completed';
     let upstreamReached = false;
+    let upstreamStatus: number | null = null;
     let preUpstreamOutcome: string | null = null;
+    let clientId: string | null = null;
+    let authnResult = 'not_attempted';
+    let authzResult = 'not_attempted';
+    let failureCategory: string | null = null;
+    let failurePhase = 'routing';
+    let clientCancelled = false;
     if (!route) {
       finalStatus = 404;
       transportState = 'rejected';
@@ -163,7 +171,22 @@ export class GatewayProxy {
       res.status(404).end();
       process.stdout.write(
         JSON.stringify({
-          ...logFields('info', { correlationId, status: finalStatus }),
+          ...logFields(finalStatus >= 500 ? 'error' : 'info', {
+            eventName: 'gateway.request.completed',
+            correlationId,
+            operationId: null,
+            method: req.method,
+            owner: null,
+            status: finalStatus,
+            durationMs: Math.max(0, Date.now() - startedAt),
+            transportState,
+            resultOrigin,
+            failureOrigin,
+            failurePhase,
+            failureCategory: 'route_not_found',
+            upstreamReached,
+            preUpstreamOutcome,
+          }),
           service: 'api-gateway',
           event: 'gateway_request',
           operationId: null,
@@ -187,7 +210,10 @@ export class GatewayProxy {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.settings.timeoutMs);
     const disconnected = () => {
-      if (!res.writableEnded) controller.abort();
+      if (!res.writableEnded) {
+        clientCancelled = true;
+        controller.abort();
+      }
     };
     res.on('close', disconnected);
     let upload: ReturnType<typeof streamedRequest> | undefined;
@@ -218,7 +244,12 @@ export class GatewayProxy {
       }
       const authorization = bypass ? undefined : req.header('authorization');
       try {
-        await this.identity.authorize(route, authorization);
+        failurePhase = 'authentication';
+        const identity = await this.identity.authorize(route, authorization);
+        authnResult = 'authenticated';
+        authzResult = 'authorized';
+        if (identity.tipo === 'servicio' && typeof identity.sub === 'string')
+          clientId = identity.sub;
       } catch (authError: unknown) {
         if (authError instanceof GatewayFailure) {
           preUpstreamOutcome =
@@ -230,11 +261,29 @@ export class GatewayProxy {
         } else {
           preUpstreamOutcome = 'auth_unavailable';
         }
+        authnResult =
+          authError instanceof GatewayFailure && authError.status === 401
+            ? 'rejected'
+            : preUpstreamOutcome === 'auth_unavailable'
+              ? 'dependency_unavailable'
+              : 'not_authorized';
+        authzResult =
+          preUpstreamOutcome === 'forbidden'
+            ? 'insufficient_scope'
+            : 'not_authorized';
+        failureCategory =
+          preUpstreamOutcome === 'auth_unavailable'
+            ? 'g7_jwks_unavailable'
+            : preUpstreamOutcome === 'forbidden'
+              ? 'scope_insufficient'
+              : 'authentication_rejected';
         throw authError;
       }
       const base = this.settings.upstreams[route.service];
       if (!base) {
         preUpstreamOutcome = 'upstream_not_configured';
+        failurePhase = 'upstream_configuration';
+        failureCategory = 'upstream_not_configured';
         throw new GatewayFailure(503, 'SERVICIO_NO_DISPONIBLE');
       }
       const headers: Record<string, string> = {
@@ -304,14 +353,18 @@ export class GatewayProxy {
       };
       // Native fetch is instrumented once by Undici. It injects the active W3C
       // client context, including tracestate; injecting here would duplicate it.
-      upstreamReached = true;
+      failurePhase = 'upstream_request';
       const response = await fetch(new URL(req.originalUrl, base), init);
+      upstreamReached = true;
+      upstreamStatus = response.status;
+      failurePhase = 'upstream_response';
       const contractResponse = route.responses[String(response.status)];
       if (
         !contractResponse ||
         (response.status >= 300 && response.status < 400)
       ) {
         await response.body?.cancel();
+        failureCategory = 'upstream_invalid_response';
         throw new GatewayFailure(503, 'SERVICIO_NO_DISPONIBLE');
       }
       for (const header of contractResponse.headers) {
@@ -359,6 +412,8 @@ export class GatewayProxy {
         }
         resultOrigin = 'provider';
         failureOrigin = 'provider';
+        failureCategory =
+          response.status >= 500 ? 'upstream_5xx' : 'upstream_rejected';
         transportState = 'rejected';
         finalStatus = sendGatewayProblem(
           res,
@@ -379,8 +434,10 @@ export class GatewayProxy {
       if (
         response.status !== 204 &&
         (!responseType || !contractResponse.types.includes(responseType))
-      )
+      ) {
+        failureCategory = 'upstream_invalid_content_type';
         throw new GatewayFailure(503, 'SERVICIO_NO_DISPONIBLE');
+      }
       if (responseType)
         res.setHeader('Content-Type', response.headers.get('content-type')!);
       if (responseType && responseType !== 'application/json') {
@@ -404,6 +461,57 @@ export class GatewayProxy {
         error instanceof GatewayFailure
           ? error
           : new GatewayFailure(503, 'SERVICIO_NO_DISPONIBLE');
+      if (!failureCategory) {
+        const failureWithCause = error as NodeJS.ErrnoException & {
+          cause?: NodeJS.ErrnoException;
+        };
+        const code =
+          typeof failureWithCause?.code === 'string'
+            ? failureWithCause.code
+            : typeof failureWithCause?.cause?.code === 'string'
+              ? failureWithCause.cause.code
+              : '';
+        const name = error instanceof Error ? error.name : '';
+        failureCategory =
+          clientCancelled || req.aborted
+            ? 'client_cancelled'
+            : code === 'ENOTFOUND' || code === 'EAI_AGAIN'
+              ? 'dns_failure'
+              : code === 'ECONNREFUSED'
+                ? 'connection_refused'
+                : [
+                      'ECONNRESET',
+                      'EHOSTUNREACH',
+                      'ENETUNREACH',
+                      'EPIPE',
+                    ].includes(code)
+                  ? 'connection_failure'
+                  : /^(?:ERR_TLS_|CERT_|UNABLE_TO_|SELF_SIGNED_CERT|DEPTH_ZERO)/.test(
+                        code,
+                      )
+                    ? 'tls_failure'
+                    : code === 'ETIMEDOUT' || name === 'TimeoutError'
+                      ? 'timeout'
+                      : name === 'AbortError'
+                        ? clientCancelled || req.aborted
+                          ? 'client_cancelled'
+                          : 'gateway_timeout'
+                        : preUpstreamOutcome === 'auth_unavailable'
+                          ? 'g7_jwks_unavailable'
+                          : preUpstreamOutcome === 'forbidden'
+                            ? 'scope_insufficient'
+                            : preUpstreamOutcome === 'validation_failed'
+                              ? 'request_validation'
+                              : preUpstreamOutcome === 'auth_failed'
+                                ? 'authentication_rejected'
+                                : preUpstreamOutcome ===
+                                    'upstream_not_configured'
+                                  ? 'upstream_not_configured'
+                                  : upstreamReached
+                                    ? 'upstream_failure_unclassified'
+                                    : 'gateway_internal';
+      }
+      failurePhase = failurePhase === 'routing' ? 'gateway' : failurePhase;
       failureOrigin = 'gateway';
       if (!res.destroyed && !res.headersSent) {
         resultOrigin = 'gateway';
@@ -426,7 +534,31 @@ export class GatewayProxy {
       upload?.close();
       process.stdout.write(
         JSON.stringify({
-          ...logFields('info', { correlationId, status: finalStatus }),
+          ...logFields(
+            finalStatus >= 500 ? 'error' : finalStatus >= 400 ? 'warn' : 'info',
+            {
+              eventName: 'gateway.request.completed',
+              correlationId,
+              clientId,
+              operationId: route.operationId,
+              method: route.method,
+              owner: route.service,
+              destination: route.service,
+              scopeRequired: route.scope,
+              authnResult,
+              authzResult,
+              status: finalStatus,
+              upstreamStatus,
+              durationMs: Math.max(0, Date.now() - startedAt),
+              transportState,
+              resultOrigin,
+              failureOrigin,
+              failurePhase,
+              failureCategory,
+              upstreamReached,
+              preUpstreamOutcome,
+            },
+          ),
           service: 'api-gateway',
           event: 'gateway_request',
           operationId: route.operationId,

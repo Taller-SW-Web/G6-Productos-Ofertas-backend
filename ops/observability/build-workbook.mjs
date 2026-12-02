@@ -29,12 +29,17 @@ const parameters = [
   },
   { name: 'TraceId', type: 1, value: '' },
   { name: 'CorrelationId', type: 1, value: '' },
+  { name: 'ClientId', type: 1, value: '' },
+  { name: 'Operation', type: 1, value: '' },
+  { name: 'Revision', type: 1, value: '' },
+  { name: 'HttpStatus', type: 1, value: '' },
+  { name: 'FailureCategory', type: 1, value: '' },
 ];
 const items = [
   {
     type: 1,
     content: {
-      json: '# G6 H6 · Observabilidad\nSin registros no significa saludable. El inventario configurado se documenta en el runbook; estas consultas no detectan por sí solas un SDK ausente. Latencias calculadas sobre muestras observadas. Resultado 202 indica admisión, no finalización.\nResultado: 5xx aplica a HTTP; failed aplica a dependencias. Todos muestra el conjunto completo. Para seguir operaciones use TraceId o CorrelationId (UUID opacos), nunca datos de usuarios.',
+      json: '# G6 H6 · Observabilidad\nSin registros no significa saludable. El inventario configurado se documenta en el runbook; estas consultas no detectan por sí solas un SDK ausente. Latencias calculadas sobre muestras observadas. Resultado 202 indica admisión, no finalización.\nErrores HTTP 5xx provienen de eventos operativos no muestreados; el total de AppRequests es una muestra. ContainerAppHTTPLogs se excluye por privacidad. Para encontrar un incidente use tiempo, servicio, operación, cliente, revisión o categoría, sin requerir CorrelationId. No use datos de usuarios.',
     },
     name: 'context',
   },
@@ -43,24 +48,31 @@ const items = [
     content: { version: 'KqlParameterItem/1.0', parameters, style: 'pills' },
     name: 'filters',
   },
-  ...['signals', 'http', 'dependencies', 'messaging', 'traces', 'logs'].map(
-    (name) => ({
-      type: 3,
-      name,
-      content: {
-        version: 'KqlItem/1.0',
-        title: name,
-        query: readFileSync(
-          new URL(`queries/${name}.kql`, import.meta.url),
-          'utf8',
-        ),
-        queryType: 0,
-        resourceType: 'microsoft.operationalinsights/workspaces',
-        timeContextFromParameter: 'TimeRange',
-        visualization: 'table',
-      },
-    }),
-  ),
+  ...[
+    'signals',
+    'http',
+    'dependencies',
+    'messaging',
+    'traces',
+    'logs',
+    'incidents',
+    'ingestion',
+  ].map((name) => ({
+    type: 3,
+    name,
+    content: {
+      version: 'KqlItem/1.0',
+      title: name,
+      query: readFileSync(
+        new URL(`queries/${name}.kql`, import.meta.url),
+        'utf8',
+      ),
+      queryType: 0,
+      resourceType: 'microsoft.operationalinsights/workspaces',
+      timeContextFromParameter: 'TimeRange',
+      visualization: 'table',
+    },
+  })),
 ];
 writeFileSync(
   new URL('workbook.json', import.meta.url),
