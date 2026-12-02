@@ -18,7 +18,7 @@ case "$1 $2 $3" in
     if [[ "$*" == *"--query properties.appLogsConfiguration.destination"* ]]; then printf '%s\n' "$destination"; else printf '{"id":"/subscriptions/test/resourceGroups/rg/providers/Microsoft.App/managedEnvironments/env","properties":{"appLogsConfiguration":{"destination":"%s"}}}\n' "$destination"; fi ;;
   'monitor log-analytics workspace'*) printf '/subscriptions/test/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law\n' ;;
   'monitor action-group show'*) printf '/subscriptions/test/resourceGroups/rg/providers/Microsoft.Insights/actionGroups/ag\n' ;;
-  'monitor diagnostic-settings categories list'*) printf '{"value":[{"name":"ContainerAppConsoleLogs"},{"name":"ContainerAppSystemLogs"}]}\n' ;;
+  'monitor diagnostic-settings categories'*) printf '{"value":[{"name":"ContainerAppConsoleLogs"},{"name":"ContainerAppSystemLogs"}]}\n' ;;
   'monitor diagnostic-settings list'*) printf '{"value":%s}\n' "$(read_state diagnostics)" ;;
   'deployment group what-if'*) exit 0 ;;
   'containerapp env update'*)
