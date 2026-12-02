@@ -208,17 +208,15 @@ describe('Pricing H5 Service Bus R03, R07, R14, R15, R16, R17 (ESCRITA_NO_EJECUT
       execute: vi.fn().mockResolvedValue(undefined),
       select: vi.fn().mockImplementation(() => ({
         from: () => ({
-          where: () => ({
-            limit: async () => [],
-            then: (resolve: (v: unknown[]) => void) => resolve([]),
-          }),
+          where: () =>
+            Object.assign(Promise.resolve([]), {
+              limit: async () => [],
+            }),
         }),
       })),
-      insert: vi.fn().mockImplementation((table: unknown) => ({
+      insert: vi.fn().mockImplementation((_table: unknown) => ({
         values: (vals: unknown) => {
           const rows = Array.isArray(vals) ? vals : [vals];
-          const tableObj = table as Record<symbol, string>;
-          const tableName = String(Object.values(tableObj)[0] ?? '');
           if (
             rows[0] &&
             typeof rows[0] === 'object' &&

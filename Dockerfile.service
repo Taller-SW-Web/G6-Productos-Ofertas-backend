@@ -21,6 +21,7 @@ FROM base AS runtime
 ENV NODE_ENV=production
 ENV CATALOG_SVC_HOST=0.0.0.0 TAXONOMY_SVC_HOST=0.0.0.0
 WORKDIR /app
+RUN apk upgrade --no-cache
 COPY package.json package-lock.json ./
 COPY ops/observability ./ops/observability
 # El runtime ejecuta Node directamente. npm solo instala dependencias durante el build.

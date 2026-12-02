@@ -409,7 +409,7 @@ integration('bulk-svc disposable PostgreSQL 17 + RabbitMQ 4.2.9', () => {
 
   afterEach(async () => {
     await consumer.onModuleDestroy();
-    await Promise.allSettled([...replayInFlight]);
+    await Promise.allSettled(replayInFlight);
   });
 
   afterAll(async () => {
@@ -1878,7 +1878,7 @@ async function waitFor(
 
 async function waitForReplayIdle(): Promise<void> {
   while (replayInFlight.size > 0) {
-    await Promise.allSettled([...replayInFlight]);
+    await Promise.allSettled(replayInFlight);
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }

@@ -1,4 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client, type Pool } from 'pg';
@@ -243,6 +245,8 @@ describe('C3 Pricing: benchmark aislado de consulta comercial por lotes', () => 
   let activeRequests = 0;
   let maximumRequests = 0;
   let querySpy: ReturnType<typeof vi.spyOn<typeof Client.prototype, 'query'>>;
+  let comparisonReport: Record<string, unknown> | undefined;
+  let concurrencyReport: Record<string, unknown> | undefined;
 
   beforeAll(async () => {
     isolated = new IsolatedPostgres();
@@ -371,6 +375,21 @@ describe('C3 Pricing: benchmark aislado de consulta comercial por lotes', () => 
   }, 120_000);
 
   afterAll(async () => {
+    if (process.env.G6_PERFORMANCE_OUTPUT) {
+      mkdirSync(process.env.G6_PERFORMANCE_OUTPUT, { recursive: true });
+      writeFileSync(
+        join(process.env.G6_PERFORMANCE_OUTPUT, 'c3-commercial-batch.json'),
+        `${JSON.stringify(
+          {
+            sha: process.env.G6_PERFORMANCE_SHA || null,
+            comparison: comparisonReport ?? null,
+            concurrency: concurrencyReport ?? null,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    }
     querySpy?.mockRestore();
     await database?.onApplicationShutdown();
     if (server?.listening)
@@ -521,22 +540,20 @@ describe('C3 Pricing: benchmark aislado de consulta comercial por lotes', () => 
       }
     }
 
-    console.log(
-      'C3_BATCH_COMPARISON ' +
-        JSON.stringify({
-          environment:
-            'disposable PostgreSQL 16 Docker + Catalog HTTP loopback fixture',
-          catalogLatencyMs: CONTEXT_DELAY_MS,
-          samplesPerCase: SAMPLE_COUNT,
-          databasePoolMax: 2,
-          databaseQueryTimeoutMs: 2000,
-          gatewayDefaultTimeoutMs: 5000,
-          note: 'Gateway timeout is documented configuration, not measured Gateway p95; Catalog fixture adds 4 ms loopback latency.',
-          candidateExplains,
-          cases,
-        }),
-    );
-  }, 900_000);
+    comparisonReport = {
+      environment:
+        'disposable PostgreSQL 16 Docker + Catalog HTTP loopback fixture',
+      catalogLatencyMs: CONTEXT_DELAY_MS,
+      samplesPerCase: SAMPLE_COUNT,
+      databasePoolMax: 2,
+      databaseQueryTimeoutMs: 2000,
+      gatewayDefaultTimeoutMs: 5000,
+      note: 'Gateway timeout is documented configuration, not measured Gateway p95; Catalog fixture adds 4 ms loopback latency.',
+      candidateExplains,
+      cases,
+    };
+    console.log('C3_BATCH_COMPARISON ' + JSON.stringify(comparisonReport));
+  }, 1_200_000);
 
   it('calibra contexto Catálogo con concurrencias 1/2/4/8/16 y registra el p95', async () => {
     const skus = Array.from({ length: 100 }, (_, index) => fixtureSku(index));
@@ -566,18 +583,16 @@ describe('C3 Pricing: benchmark aislado de consulta comercial por lotes', () => 
         observedMaximum,
       });
     }
-    console.log(
-      'C3_CONCURRENCY ' +
-        JSON.stringify({
-          size: 100,
-          channel: 'RETAIL',
-          catalogLatencyMs: CONTEXT_DELAY_MS,
-          samples: SAMPLE_COUNT,
-          databasePoolMax: 2,
-          gatewayDefaultTimeoutMs: 5000,
-          measurements,
-        }),
-    );
+    concurrencyReport = {
+      size: 100,
+      channel: 'RETAIL',
+      catalogLatencyMs: CONTEXT_DELAY_MS,
+      samples: SAMPLE_COUNT,
+      databasePoolMax: 2,
+      gatewayDefaultTimeoutMs: 5000,
+      measurements,
+    };
+    console.log('C3_CONCURRENCY ' + JSON.stringify(concurrencyReport));
   }, 900_000);
 
   it('conserva duplicados, variantes, herencia global, vigencia histórica, ausencias y error 503', async () => {

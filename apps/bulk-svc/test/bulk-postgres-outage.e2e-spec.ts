@@ -385,6 +385,29 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA bulk TO bulk_fixture_app;`,
     rememberEnvironment('BULK_STORAGE_BUCKET', storageTestBucket);
     rememberEnvironment('SUPABASE_SERVICE_ROLE_KEY', storageTestKey);
     rememberEnvironment('SUPABASE_URL', await startStorageTestServer());
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_CATALOG_ORIGIN',
+      'http://127.0.0.1:41001',
+    );
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_PRICING_ORIGIN',
+      'http://127.0.0.1:41002',
+    );
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_INVENTORY_ORIGIN',
+      'http://127.0.0.1:41003',
+    );
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_ALLOWED_ORIGINS',
+      'http://127.0.0.1:41001,http://127.0.0.1:41002,http://127.0.0.1:41003',
+    );
+    rememberEnvironment('G6_INTERNAL_BULK_EXPORT_KID', 'bulk-outage-test-kid');
+    rememberEnvironment(
+      'G6_INTERNAL_BULK_EXPORT_PRIVATE_KEY',
+      testJwtKeys.privateKey
+        .export({ type: 'pkcs8', format: 'pem' })
+        .toString(),
+    );
 
     const moduleRef = await Test.createTestingModule({
       imports: [BulkSvcModule],

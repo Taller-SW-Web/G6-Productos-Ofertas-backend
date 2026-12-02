@@ -829,9 +829,9 @@ try {
       relative(tmpdir(), resolve(directory)),
     )
   ) {
-    throw new Error('INVALID_TEST_CLEANUP_PATH');
-  }
-  if (
+    console.error('INVALID_TEST_CLEANUP_PATH');
+    process.exitCode = 1;
+  } else if (
     process.exitCode !== 1 ||
     !process.env.G6_PROMOTIONS_TEST_PG_BIN ||
     nativePostgres
