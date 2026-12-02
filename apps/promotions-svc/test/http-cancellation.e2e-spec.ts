@@ -64,7 +64,8 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
   let seen = deferred<void>(),
     closed = deferred<void>();
   let calls: string[] = [];
-  let holdAt = '/contexto';
+  let upstreamDelays: Record<string, number> = {};
+  let holdAt: string | undefined;
   let base = '';
   let closeAt = 0;
   const trace = randomUUID();
@@ -115,6 +116,7 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
   };
   beforeEach(async () => {
     calls = [];
+    upstreamDelays = {};
     seen = deferred<void>();
     closed = deferred<void>();
     closeAt = 0;
@@ -126,7 +128,7 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       expect(req.headers.authorization).toBe('Bearer ' + ownToken);
       expect(req.headers['x-correlation-id']).toBe(trace);
       calls.push(url.pathname);
-      if (url.pathname.includes(holdAt)) {
+      if (holdAt && url.pathname.includes(holdAt)) {
         held = res;
         const responseClosed = closed;
         res.once('close', () => {
@@ -155,8 +157,14 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
                 origen: 'PRODUCTO',
               }
             : product(id);
-      res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(data));
+      const send = () => {
+        if (res.destroyed) return;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify(data));
+      };
+      const responseDelay = upstreamDelays[url.pathname];
+      if (responseDelay) setTimeout(send, responseDelay).unref();
+      else send();
     });
     upstream.listen(0, '127.0.0.1');
     await once(upstream, 'listening');
@@ -326,6 +334,76 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       body: { result_amount: 80, promotion_id: null },
     });
   });
+  it.each([
+    ['/api/v1/promociones/evaluar', 'promociones:evaluar'],
+    ['/api/v1/cupones/validar', 'cupones:validar'],
+  ])(
+    'evaluates a coupon without product_id after slow Catalog and Pricing reads: %s',
+    async (path, scope) => {
+      holdAt = undefined;
+      upstreamDelays = {
+        '/api/v1/productos/skus/CANCEL-SKU/contexto': 2500,
+        '/api/v1/productos/ORIGIN': 1750,
+        '/api/v1/precios/skus/CANCEL-SKU': 1750,
+      };
+      const promotionId = randomUUID();
+      read.mockResolvedValueOnce({
+        promotions: [
+          {
+            id: promotionId,
+            state: 'ACTIVO',
+            modality: 'CUPON',
+            discountType: 'PORCENTAJE',
+            discountValue: '5',
+            validFrom: '2026-01-01T00:00:00Z',
+            validUntil: '2099-01-01T00:00:00Z',
+            enabledChannels: ['MARKETPLACE'],
+            scopes: [{ productId: 'ORIGIN', sku: null }],
+            priority: 1,
+            policy: {
+              pricingOffer: true,
+              automaticPromotion: false,
+              coupon: false,
+            },
+          },
+        ],
+        coupon: {
+          promotionId,
+          state: 'ACTIVO',
+          minimumAmount: '50',
+          maxGlobalUses: null,
+          maxCustomerUses: 1,
+          used: 0,
+          customerUsed: 0,
+        },
+      });
+      const response = await within(
+        open(path, scope, {
+          ...basket,
+          coupon_code: 'ENTRENA5',
+          customer_ref: randomUUID(),
+        }),
+        6500,
+      );
+      expect(response).toMatchObject({
+        status: 200,
+        body: {
+          result_amount: 76,
+          currency: 'PEN',
+          ...(scope === 'cupones:validar'
+            ? { valid: true, benefit: { promotion_id: promotionId } }
+            : { promotion_id: promotionId, reason: null }),
+        },
+      });
+      expect(calls[0]).toBe('/api/v1/productos/skus/CANCEL-SKU/contexto');
+      expect(calls.slice(1).sort()).toEqual([
+        '/api/v1/precios/skus/CANCEL-SKU',
+        '/api/v1/productos/ORIGIN',
+      ]);
+      expect(read).toHaveBeenCalledTimes(1);
+    },
+    8000,
+  );
   it.each([true, false])(
     'shares the recommendation deadline after a slow origin read (candidate responds: %s)',
     async (candidateResponds) => {
@@ -371,21 +449,32 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       await within(closed.promise, 1500);
     },
   );
-  it('still times out a hanging upstream while the client remains connected', async () => {
-    holdAt = '/contexto';
-    const started = performance.now();
-    const response = open(
-      '/api/v1/promociones/evaluar',
-      'promociones:evaluar',
-      basket,
-    );
-    await within(seen.promise, 2000);
-    expect(await within(response, 6000)).toMatchObject({
-      status: 503,
-      body: { code: 'SERVICIO_NO_DISPONIBLE', correlationId: trace },
-    });
-    await within(closed.promise, 1500);
-    expect(closeAt - started).toBeGreaterThanOrEqual(3900);
-    expect(read).not.toHaveBeenCalled();
-  });
+  it.each([
+    { line: basket.lines[0], stage: '/contexto', deadline: 6000 },
+    {
+      line: { ...basket.lines[0], product_id: 'ORIGIN' },
+      stage: '/productos/ORIGIN',
+      deadline: 4000,
+    },
+  ])(
+    'cancels a hanging upstream after the $deadline ms basket deadline',
+    async ({ line, stage, deadline }) => {
+      holdAt = stage;
+      const started = performance.now();
+      const response = open(
+        '/api/v1/promociones/evaluar',
+        'promociones:evaluar',
+        { ...basket, lines: [line] },
+      );
+      await within(seen.promise, 2000);
+      expect(await within(response, deadline + 1500)).toMatchObject({
+        status: 503,
+        body: { code: 'SERVICIO_NO_DISPONIBLE', correlationId: trace },
+      });
+      await within(closed.promise, 1500);
+      expect(closeAt - started).toBeGreaterThanOrEqual(deadline - 100);
+      expect(read).not.toHaveBeenCalled();
+    },
+    9500,
+  );
 });

@@ -37,6 +37,7 @@ import {
 } from './http-validation.js';
 
 const COMMERCIAL_CONTEXT_TIMEOUT_MS = 4000;
+const BASKET_WITH_SKU_RESOLUTION_TIMEOUT_MS = 6000;
 
 const iso = (s: string) => new Date(s).toISOString();
 export function promotionDto(p: PromotionQueryRow) {
@@ -141,12 +142,13 @@ export class PromotionsQueryService {
   private commercialReadContext(
     correlationId: string,
     at: string,
+    deadlineMs = COMMERCIAL_CONTEXT_TIMEOUT_MS,
   ): CommercialReadContext {
     return {
       correlationId,
       at,
-      deadlineAt: performance.now() + COMMERCIAL_CONTEXT_TIMEOUT_MS,
-      deadlineMs: COMMERCIAL_CONTEXT_TIMEOUT_MS,
+      deadlineAt: performance.now() + deadlineMs,
+      deadlineMs,
       observe: (event) =>
         this.logger.commercialStage({ correlationId, ...event }),
     };
@@ -271,6 +273,10 @@ export class PromotionsQueryService {
         const commercialTrace = this.commercialReadContext(
           context.correlationId,
           at,
+          // Catalog must resolve and validate the SKU before the parallel reads.
+          body.lines.some((line) => !line.product_id)
+            ? BASKET_WITH_SKU_RESOLUTION_TIMEOUT_MS
+            : COMMERCIAL_CONTEXT_TIMEOUT_MS,
         );
         // External calls precede the short, read-only database transaction.
         const basketContext = await this.facts

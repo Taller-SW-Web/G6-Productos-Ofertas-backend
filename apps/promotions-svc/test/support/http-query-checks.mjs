@@ -475,8 +475,15 @@ export async function verifyHttpReadQueries(resources, baseConfig, adminPool) {
         }
         for (const entry of stages.filter(
           (stage) => stage.stage === 'commercial_context',
-        ))
-          assert.equal(entry.deadline_ms, 4000);
+        )) {
+          // Performance comparisons also run this harness on the prior revision.
+          assert.ok(
+            entry.deadline_ms === 4000 ||
+              (entry.deadline_ms === 6000 &&
+                body.lines.some((line) => !line.product_id)),
+            `Unexpected commercial deadline: ${entry.deadline_ms}`,
+          );
+        }
       }
       assert.equal(
         matching.length,
