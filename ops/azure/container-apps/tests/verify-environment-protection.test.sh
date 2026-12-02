@@ -57,11 +57,11 @@ expect_reject MOCK_BRANCHES=master,release
 expect_reject MOCK_TYPE=tag
 expect_reject MOCK_REQUIRED_REVIEWERS=false
 echo 'PASS: insufficient protections fail closed'
-bash "$VERIFIER" "$repo" azure-h5-pilot-234 pricing-svc brazil-isolated deploy true >/dev/null
+bash "$VERIFIER" "$repo" azure-h5-pilot-234 pricing-svc chile-shared deploy true >/dev/null
 for service in all catalog-svc api-gateway; do
-  if bash "$VERIFIER" "$repo" azure-h5-pilot-234 "$service" brazil-isolated deploy true >/dev/null 2>&1; then echo 'FAIL: pilot exception scope broadened' >&2; exit 1; fi
+  if bash "$VERIFIER" "$repo" azure-h5-pilot-234 "$service" chile-shared deploy true >/dev/null 2>&1; then echo 'FAIL: pilot exception scope broadened' >&2; exit 1; fi
 done
 if bash "$VERIFIER" "$repo" azure-h5-chile promotions-svc chile-shared deploy true >/dev/null 2>&1; then echo 'FAIL: Chile pilot self review accepted' >&2; exit 1; fi
-if bash "$VERIFIER" "$repo" azure-h5-chile promotions-svc brazil-isolated deploy false >/dev/null 2>&1; then echo 'FAIL: Chile approval policy was accepted for Brazil' >&2; exit 1; fi
-if env MOCK_SELF_REVIEW=false MOCK_REVIEWER_ID=143348512 bash "$VERIFIER" "$repo" azure-h5 promotions-svc brazil-isolated deploy false >/dev/null 2>&1; then echo 'FAIL: Chile approval policy was accepted by Brazil validator' >&2; exit 1; fi
-echo 'PASS: pilot exception remains limited to historical Pricing/Audit behavior'
+if bash "$VERIFIER" "$repo" azure-h5-chile promotions-svc brazil-isolated deploy false >/dev/null 2>&1; then echo 'FAIL: Brazil destination accepted' >&2; exit 1; fi
+if bash "$VERIFIER" "$repo" azure-h5 promotions-svc brazil-isolated deploy false >/dev/null 2>&1; then echo 'FAIL: legacy Brazil environment accepted' >&2; exit 1; fi
+echo 'PASS: pilot exception remains limited to Pricing/Audit in Chile; Brazil is rejected'

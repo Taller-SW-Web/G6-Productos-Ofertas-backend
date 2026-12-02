@@ -12,10 +12,19 @@ jq -e '.services | type == "array" and length == 9 and all(.[]; type == "string"
 jq -e --arg service "$service" '.services | index($service) != null or $service == "all"' "$targets_file" >/dev/null || fail 'servicio fuera de la allowlist'
 
 case "$pilot_self_review" in true|false) ;; *) fail 'pilot_self_review debe ser true o false' ;; esac
-[[ "$destination" == brazil-isolated || "$destination" == chile-shared ]] || fail 'destino desconocido; no se aplica fallback'
+[[ "$destination" == chile-shared ]] || fail 'Brazilsouth está retirado; solo se admite chile-shared'
+
+if [[ "$pilot_self_review" == true ]]; then
+  jq -ce --arg service "$service" '
+    . as $root
+    | $root.pilot
+    | select(.services | index($service) != null)
+    | . + {destination:"chile-shared",subscriptionId:$root.subscriptionId,pilotSelfReview:true}
+  ' "$targets_file" || fail 'PILOT_SELF_REVIEW_SCOPE_REJECTED'
+  exit 0
+fi
 
 if [[ "$destination" == chile-shared ]]; then
-  [[ "$pilot_self_review" == false ]] || fail 'PILOT_SELF_REVIEW_CHILE_REJECTED'
   [[ "$service" != all ]] || fail 'CHILE_ALL_SERVICES_REJECTED'
   jq -ce --arg destination "$destination" --arg service "$service" '
     . as $root
@@ -26,20 +35,3 @@ if [[ "$destination" == chile-shared ]]; then
   ' "$targets_file"
   exit 0
 fi
-
-if [[ "$pilot_self_review" == true ]]; then
-  jq -ce --arg service "$service" '
-    . as $root
-    | $root.pilot
-    | select(.services | index($service) != null)
-    | . + {destination:"brazil-isolated",subscriptionId:$root.subscriptionId,pilotSelfReview:true}
-  ' "$targets_file" || fail 'PILOT_SELF_REVIEW_SCOPE_REJECTED'
-  exit 0
-fi
-
-jq -ce --arg destination "$destination" '
-  . as $root
-  | $root.destinations[$destination]
-  | select(. != null)
-  | . + {destination:$destination,subscriptionId:$root.subscriptionId,pilotSelfReview:false}
-' "$targets_file"

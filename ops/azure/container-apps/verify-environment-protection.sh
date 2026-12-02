@@ -7,16 +7,15 @@ repository="$1"
 [[ "$repository" == Taller-SW-Web/G6-Productos-Ofertas-backend ]] || fail 'repositorio no autorizado'
 [[ -n "${GH_TOKEN:-}" ]] || fail 'se requiere GH_TOKEN de solo lectura'
 
-environment_name="${2:-azure-h5}"
+environment_name="${2:-azure-h5-chile}"
 service="${3:-}"
-destination="${4:-brazil-isolated}"
+destination="${4:-chile-shared}"
 mode="${5:-deploy}"
 pilot="${6:-false}"
 [[ "$mode" == deploy || "$mode" == recovery ]] || fail 'modo no autorizado'
 [[ "$pilot" == true || "$pilot" == false ]] || fail 'pilot_self_review inválido'
 case "$environment_name:$destination:$pilot" in
-  azure-h5:brazil-isolated:false) ;;
-  azure-h5-pilot-234:brazil-isolated:true) [[ "$service" == pricing-svc || "$service" == price-audit-svc ]] || fail 'excepción #234 fuera de alcance' ;;
+  azure-h5-pilot-234:chile-shared:true) [[ "$service" == pricing-svc || "$service" == price-audit-svc ]] || fail 'excepción #234 fuera de alcance' ;;
   azure-h5-chile:chile-shared:false) ;;
   *) fail 'combinación de destino y Environment no autorizada' ;;
 esac

@@ -1,5 +1,5 @@
 name: CD Azure Container Apps H5
-run-name: H5 CD ${{ inputs.destination }} ${{ inputs.pilot_self_review && 'azure-h5-pilot-234' || (inputs.destination == 'chile-shared' && 'azure-h5-chile' || 'azure-h5') }} ${{ inputs.service }} ${{ inputs.sha }} pilot=${{ inputs.pilot_self_review }}
+run-name: H5 CD ${{ inputs.destination }} ${{ inputs.pilot_self_review && 'azure-h5-pilot-234' || 'azure-h5-chile' }} ${{ inputs.service }} ${{ inputs.sha }} pilot=${{ inputs.pilot_self_review }}
 'on':
   workflow_dispatch:
     inputs:
@@ -8,9 +8,8 @@ run-name: H5 CD ${{ inputs.destination }} ${{ inputs.pilot_self_review && 'azure
         required: true
         type: choice
         options:
-          - brazil-isolated
           - chile-shared
-        default: brazil-isolated
+        default: chile-shared
       service:
         description: Servicio a publicar y desplegar (o all para los nueve)
         required: true

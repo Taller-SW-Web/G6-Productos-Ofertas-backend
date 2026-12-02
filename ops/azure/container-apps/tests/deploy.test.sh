@@ -179,8 +179,9 @@ done
 export AZURE_CHILE_DEPLOY_ENABLED=true
 echo 'PASS: Chile deploy rejects missing/false/TRUE gate before any Azure mutation'
 MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false \
-  bash "$DEPLOY" --inspect api-gateway "$PREVIOUS" > "$TEMP/isolated.log" 2>&1 ||
-  { cat "$TEMP/isolated.log"; fail 'azure-h5 no consultó su grupo aislado'; }
+  bash "$DEPLOY" --inspect api-gateway "$PREVIOUS" > "$TEMP/isolated.log" 2>&1 &&
+  fail 'azure-h5 permitió consultar el destino retirado de Brasil'
+grep -Fq 'combinación de destino y GitHub Environment no autorizada' "$TEMP/isolated.log" || fail 'Brasil no fue rechazado antes de Azure'
 if H5_DEPLOY_ENVIRONMENT=production bash "$DEPLOY" --inspect api-gateway "$PREVIOUS" >/dev/null 2>&1; then
   fail 'acepta un environment fuera de la allowlist'
 fi
@@ -305,9 +306,11 @@ grep -Fq 'minReplicas=1 y maxReplicas=1' "$TEMP/promotions-min-zero.log" || fail
 printf 'PASS: Promotions conserva Single y rechaza minReplicas=0 antes de mutar Azure\n'
 
 cp "$MOCK_STATE" "$TEMP/brazil-state.json"
-MOCK_STATE="$TEMP/brazil-state.json" MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork MOCK_SCALE_ZERO=true H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false bash "$DEPLOY" api-gateway "$BRAZIL_TARGET" > "$TEMP/brazil.log" 2>&1 || { cat "$TEMP/brazil.log"; fail 'Brazil behavior changed by Chile hot-replica rule'; }
-grep -Fq 'modo=scale-to-zero réplicas=0' "$TEMP/brazil.log" || fail 'Brazil scale-to-zero verification behavior changed'
-printf 'PASS: Brasil conserva la verificación previa de escala cero\n'
+if MOCK_STATE="$TEMP/brazil-state.json" MOCK_RESOURCE_GROUP=rg-g6-sb-h5-int-fork MOCK_SCALE_ZERO=true H5_DEPLOY_ENVIRONMENT=azure-h5 H5_DEPLOY_DESTINATION=brazil-isolated H5_PILOT_SELF_REVIEW=false bash "$DEPLOY" api-gateway "$BRAZIL_TARGET" > "$TEMP/brazil.log" 2>&1; then
+  fail 'destino Brasil retirado fue aceptado por el deployer'
+fi
+grep -Fq 'combinación de destino y GitHub Environment no autorizada' "$TEMP/brazil.log" || fail 'Brasil no se rechazó antes de consultar Azure'
+printf 'PASS: el deployer bloquea Brasil antes de cualquier llamada a Azure\n'
 
 # Regresión run 45868007664: catalog-svc en Chile con runningState=RunningAtMaxScale y runningStatus dinámico
 cat > "$TEMP/catalog-maxscale.json" <<EOF
