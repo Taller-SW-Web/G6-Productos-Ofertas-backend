@@ -1,4 +1,3 @@
-import { PHASE1_PUBLIC_OPERATION_IDS } from '../phase1-public-reads.js';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PRICING_CONFIG, type PricingConfig } from '../config/environment.js';
@@ -39,7 +38,7 @@ export class CatalogContextHttp implements PricingCatalogContext {
   async resolve(
     sku: string,
     correlationId = randomUUID(),
-    operationId?: 'consultarPrecios' | 'obtenerPrecioSku',
+    _operationId?: 'consultarPrecios' | 'obtenerPrecioSku',
   ) {
     try {
       if ((!this.h4 && !this.config.catalogUrl) || !uuid.test(correlationId))

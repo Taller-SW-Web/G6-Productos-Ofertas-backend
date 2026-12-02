@@ -4,7 +4,7 @@ const component = process.env.COMPONENT;
 const jobResults = JSON.parse(process.env.JOB_RESULTS ?? '{}');
 const scenarioJobs = {
   catalog: ['catalog_http_performance'],
-  pricing: ['pricing_individual_http_performance'],
+  pricing: ['pricing_individual_http_performance', 'pricing_commercial_batch_performance'],
   combos: ['combos_h5_http_performance'],
   promotions: ['promotions_http_performance', 'promotions_paired_http_performance'],
   'inventory-gateway': ['gateway_inventory_http_performance'],

@@ -7,6 +7,7 @@ import {
 import { mkdir, writeFile } from 'node:fs/promises';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -135,11 +136,19 @@ describe.skipIf(!dockerAvailable)(
 
     beforeAll(async () => {
       // CI runs e2e before its build step. Compile the actual production entry point.
-      command(process.execPath, [
-        resolve('node_modules/@nestjs/cli/bin/nest.js'),
-        'build',
-        'catalog-svc',
-      ]);
+      if (existsSync(resolve('libs/g6-internal-http'))) {
+        command(process.execPath, [
+          resolve('node_modules/typescript/bin/tsc'),
+          '--build',
+          'apps/catalog-svc/tsconfig.app.json',
+        ]);
+      } else {
+        command(process.execPath, [
+          resolve('node_modules/@nestjs/cli/bin/nest.js'),
+          'build',
+          'catalog-svc',
+        ]);
+      }
       directory = mkdtempSync(join(tmpdir(), 'catalog-runtime-'));
       const certs = join(directory, 'certs');
       mkdirSync(certs);

@@ -115,7 +115,7 @@ function authorizationProfile(
       const reservationId = randomUUID();
       input.reservation_id = reservationId;
       input.operations = {
-        ...(input.operations ?? {}),
+        ...input.operations,
         ...(scenario.id === 'G5-H5-03' || scenario.id === 'G5-H5-06'
           ? { coupon: randomUUID() }
           : {}),
@@ -154,7 +154,7 @@ function authorizationProfile(
     }
     if (scenario.requires_existing_coupon)
       input.operations = {
-        ...(input.operations ?? {}),
+        ...input.operations,
         coupon: input.operations?.coupon ?? randomUUID(),
       };
     cases[id] = input;
@@ -276,7 +276,7 @@ test('update es idempotente, no rota UUID y authorize nunca activa execute', asy
           'G5-H5-01': {
             ...profile.cases['G5-H5-01'],
             operations: {
-              ...(profile.cases['G5-H5-01'].operations ?? {}),
+              ...profile.cases['G5-H5-01'].operations,
               reserve: randomUUID(),
             },
           },
