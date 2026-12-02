@@ -54,35 +54,6 @@ const internalOperationIds = [
   'obtenerEvidenciaReservaCuponInterno',
   'obtenerContenidoCargaMasivaInternoH5',
 ];
-const exportLookup = snapshot.operations.find(
-  (operation) => operation.operationId === 'obtenerExportacionGeneralProductos',
-)!;
-const exportCorrelationCandidate = {
-  ...exportLookup,
-  operationId: 'conciliarExportacionGeneralPorCorrelacion',
-  path: '/api/v1/carga-masiva/productos/exportaciones/por-correlacion/{correlationId}',
-  responses: {
-    '200': {
-      types: ['application/json'],
-      codes: [],
-      headers: ['cache-control'],
-    },
-    '400': {
-      types: ['application/problem+json'],
-      codes: ['VALIDACION'],
-      headers: [],
-    },
-    '401': exportLookup.responses['401']!,
-    '403': exportLookup.responses['403']!,
-    '404': exportLookup.responses['404']!,
-    '503': exportLookup.responses['503']!,
-  },
-};
-const exportCreationConflict = {
-  types: ['application/problem+json'],
-  codes: ['IDEMPOTENCY_CONFLICT'],
-  headers: [],
-};
 const pricingAdminOperationIds = [
   'obtenerDefinicionPrecioProductoAdministracion',
   'obtenerDefinicionPrecioSkuAdministracion',
@@ -167,18 +138,16 @@ function routeMetadata(route: (typeof CONTRACT_ROUTES)[number]) {
 describe('Gateway parity with the pinned H5 OpenAPI snapshot', () => {
   it('uses the latest internally approved Docs snapshot and its full inventory', () => {
     expect(snapshot).toMatchObject({
-      docsSha: '06c2065a239b6c5b6d83209bb9a4d96a050389e0',
-      contractState: 'MASTER_MERGED',
+      docsSha: '9885c84e62283f79259e333cfbf41b697e5277f7',
+      contractState: 'PR_166_HOMOLOGATED',
       openApiVersion: '0.7.0-rc.3',
       approvalStatus: 'APPROVED_G6',
     });
     expect(snapshot.operations).toHaveLength(snapshot.operationCount);
-    const expectedBaseCount =
-      snapshot.operations.filter(
-        (operation) =>
-          !operation.internal &&
-          !h5OperationIds.includes(operation.operationId),
-      ).length + 1;
+    const expectedBaseCount = snapshot.operations.filter(
+      (operation) =>
+        !operation.internal && !h5OperationIds.includes(operation.operationId),
+    ).length;
     expect(CONTRACT_ROUTES).toHaveLength(expectedBaseCount);
     expect(G5_H5_ROUTES).toHaveLength(h5OperationIds.length);
     expect(
@@ -194,19 +163,6 @@ describe('Gateway parity with the pinned H5 OpenAPI snapshot', () => {
         operation,
       ]),
     );
-    // Candidate G6 extension documented in CONTRATO_EXPORTACION_INTERNA_G6.md.
-    expect(contractById.has(exportCorrelationCandidate.operationId)).toBe(
-      false,
-    );
-    contractById.set(
-      exportCorrelationCandidate.operationId,
-      exportCorrelationCandidate,
-    );
-    const creation = contractById.get('crearExportacionGeneralProductos')!;
-    contractById.set(creation.operationId, {
-      ...creation,
-      responses: { ...creation.responses, '409': exportCreationConflict },
-    });
     for (const id of pricingAdminOperationIds) {
       const contract = contractById.get(id)!;
       // These reads have an established runtime role and correlation metadata.
