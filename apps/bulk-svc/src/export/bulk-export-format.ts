@@ -9,9 +9,9 @@ export interface ExportSnapshot {
   catalogObservedAt: string;
   pricingObservedAt: string;
   inventoryObservedAt: string;
-  catalogVersion: string;
-  pricingVersion: string;
-  inventoryVersion: string;
+  catalogVersion: string | null;
+  pricingVersion: string | null;
+  inventoryVersion: string | null;
 }
 
 export type ExportDataRow = ExportCatalogRecord & {
@@ -102,11 +102,11 @@ function cell(
     case 'inventory_observed_at':
       return row.snapshot.inventoryObservedAt;
     case 'catalog_version':
-      return row.snapshot.catalogVersion;
+      return row.snapshot.catalogVersion ?? '';
     case 'pricing_version':
-      return row.snapshot.pricingVersion;
+      return row.snapshot.pricingVersion ?? '';
     case 'inventory_version':
-      return row.snapshot.inventoryVersion;
+      return row.snapshot.inventoryVersion ?? '';
   }
 }
 
@@ -349,12 +349,12 @@ export function consolidateExportRows(input: {
       const startsAt =
         price.offerStartsAt === null ? NaN : Date.parse(price.offerStartsAt);
       const endsAt =
-        price.offerEndsAt === null ? NaN : Date.parse(price.offerEndsAt);
+        price.offerEndsAt === null ? Infinity : Date.parse(price.offerEndsAt);
       if (
         !Number.isFinite(startsAt) ||
-        !Number.isFinite(endsAt) ||
+        Number.isNaN(endsAt) ||
         startsAt > requestedAt ||
-        endsAt < requestedAt ||
+        endsAt <= requestedAt ||
         startsAt > endsAt
       )
         throw new Error(

@@ -26,6 +26,29 @@ import {
 } from './persistence/bulk.repository.js';
 import { BulkStorageService } from './storage/bulk-storage.service.js';
 
+export function prepareBulkUpload(parsed: ParsedBulkTemplate) {
+  const envDefaultLocation =
+    process.env.BULK_DEFAULT_LOCATION_ID &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      process.env.BULK_DEFAULT_LOCATION_ID,
+    )
+      ? process.env.BULK_DEFAULT_LOCATION_ID
+      : null;
+  return {
+    ...parsed,
+    rows: parsed.rows.map((row) => {
+      const defaultLocationId = row.defaultLocationId ?? envDefaultLocation;
+      if ((row.stockInicial ?? 0) > 0 && !defaultLocationId) {
+        throw new BulkDomainError(
+          'PLANTILLA_INCOMPATIBLE',
+          `Fila ${row.rowNumber}: stock_inicial positivo requiere una ubicación de Inventario.`,
+        );
+      }
+      return { ...row, defaultLocationId };
+    }),
+  };
+}
+
 @Injectable()
 export class BulkImportService {
   constructor(
@@ -49,15 +72,9 @@ export class BulkImportService {
         'template_version debe ser 2.',
       );
     const batchId = input.batchId ?? randomUUID();
-    const parsedFile =
-      input.parsed ?? parseBulkTemplate(input.bytes, input.format);
-    const envDefaultLocation =
-      process.env.BULK_DEFAULT_LOCATION_ID &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        process.env.BULK_DEFAULT_LOCATION_ID,
-      )
-        ? process.env.BULK_DEFAULT_LOCATION_ID
-        : null;
+    const parsedFile = prepareBulkUpload(
+      input.parsed ?? parseBulkTemplate(input.bytes, input.format),
+    );
     const parsed = {
       ...parsedFile,
       rows: parsedFile.rows.map((row) => {
@@ -68,7 +85,6 @@ export class BulkImportService {
           ...row,
           rowId,
           rowOperationId: rowId,
-          defaultLocationId: row.defaultLocationId ?? envDefaultLocation,
         };
       }),
     };

@@ -110,6 +110,15 @@ integration('bulk-svc disposable PostgreSQL 17 + RabbitMQ 4.2.9', () => {
     await pool.query(retryMigration);
     await pool.query(serviceBusDeliveryMigration);
     await pool.query(serviceBusAllDestinationsMigration);
+    await pool.query(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          'apps/bulk-svc/migrations/0011_export_admission_correlation.sql',
+        ),
+        'utf8',
+      ),
+    );
     const retryTables = await pool.query<{ table_name: string }>(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'bulk' AND table_name IN ('batch_resume_requests','retry_commands','domain_attempts') ORDER BY table_name",
     );
@@ -272,6 +281,14 @@ integration('bulk-svc disposable PostgreSQL 17 + RabbitMQ 4.2.9', () => {
       format: 'CSV',
       templateVersion: 2,
       sha256: 'same-original-bytes',
+      rows: [
+        {
+          rowId,
+          vendibleSkus: ['TEST_G6_AUDIT-SKU'],
+          stockInicial: 0,
+          defaultLocationId: null,
+        },
+      ],
     };
     const input = {
       batchId,
@@ -367,7 +384,7 @@ integration('bulk-svc disposable PostgreSQL 17 + RabbitMQ 4.2.9', () => {
       batchId: id(),
       correlationId: separateCorrelation,
       inputFile: { format: 'CSV', contentRef: 'test://same-bytes' },
-      rows: [{ rowId: id(), requiredDomains: ['CATALOGO'] }],
+      rows: [{ rowId, requiredDomains: ['CATALOGO'] }],
       admissionIntent: intent,
       catalogCommands: [],
     });
@@ -379,7 +396,7 @@ integration('bulk-svc disposable PostgreSQL 17 + RabbitMQ 4.2.9', () => {
       batchId: id(),
       ownerSub: otherOwnerSub,
       inputFile: { format: 'CSV', contentRef: 'test://same-bytes' },
-      rows: [{ rowId: id(), requiredDomains: ['CATALOGO'] }],
+      rows: [{ rowId, requiredDomains: ['CATALOGO'] }],
       catalogCommands: [],
     });
     expect(

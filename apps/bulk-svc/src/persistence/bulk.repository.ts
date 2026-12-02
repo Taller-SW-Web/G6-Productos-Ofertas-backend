@@ -48,7 +48,7 @@ export interface CreateImportBatchInput {
   correlationId: string;
   inputFile: Omit<FileManifestInput, 'role'>;
   rows: ImportRowInput[];
-  admissionIntent?: Record<string, unknown>;
+  admissionIntent: Record<string, unknown>;
   catalogCommands?: OutboxInput[];
   contentDocument?: {
     contentId: string;
@@ -87,15 +87,16 @@ export interface CreateExportJobInput {
   exportId: string;
   ownerSub: string;
   format: BulkFileFormat;
+  correlationId?: string;
 }
 export interface ExportSnapshotMetadata {
   requestedAt: string;
   catalogObservedAt: string;
   pricingObservedAt: string;
   inventoryObservedAt: string;
-  catalogVersion: string;
-  pricingVersion: string;
-  inventoryVersion: string;
+  catalogVersion: string | null;
+  pricingVersion: string | null;
+  inventoryVersion: string | null;
 }
 export interface OutboxInput {
   messageId: string;
@@ -213,6 +214,22 @@ export class BulkPersistenceRepository {
   async createImportBatch(
     input: CreateImportBatchInput,
   ): Promise<CreateImportBatchResult> {
+    const intentRows = input.admissionIntent?.rows;
+    if (
+      !Array.isArray(intentRows) ||
+      intentRows.length !== input.rows.length ||
+      input.rows.some(
+        (row) =>
+          !intentRows.some(
+            (intent) =>
+              intent &&
+              typeof intent === 'object' &&
+              Reflect.get(intent, 'rowId') === row.rowId,
+          ),
+      )
+    ) {
+      throw new BulkPersistenceError('CHECK_VIOLATION');
+    }
     try {
       return await this.db.transaction(async (tx) => {
         await tx.execute(
@@ -373,16 +390,14 @@ export class BulkPersistenceRepository {
             contentType: 'application/json',
           });
         }
-        if (input.admissionIntent) {
-          await tx.insert(inbox).values({
-            messageId: input.batchId,
-            handler: 'bulk.import.admission',
-            eventName: 'bulk.import.admission',
-            correlationId: input.correlationId,
-            payload: input.admissionIntent,
-            result: 'ADMITTED',
-          });
-        }
+        await tx.insert(inbox).values({
+          messageId: input.batchId,
+          handler: 'bulk.import.admission',
+          eventName: 'bulk.import.admission',
+          correlationId: input.correlationId,
+          payload: input.admissionIntent,
+          result: 'ADMITTED',
+        });
         for (const command of input.catalogCommands ?? []) {
           await tx.insert(outbox).values({
             messageId: command.messageId,
@@ -2880,10 +2895,21 @@ export class BulkPersistenceRepository {
           exportId: input.exportId,
           ownerSub: input.ownerSub,
           format: input.format,
+          correlationId: input.correlationId,
+        })
+        .onConflictDoNothing({
+          target: [exportJobs.ownerSub, exportJobs.correlationId],
         })
         .returning();
-      if (!job) throw new Error('Export insert returned no row');
-      return job;
+      if (job) return job;
+      if (input.correlationId) {
+        const existing = await this.findOwnedExportJobByCorrelation(
+          input.ownerSub,
+          input.correlationId,
+        );
+        if (existing) return existing;
+      }
+      throw new Error('Export insert returned no row');
     } catch (error) {
       throw persistenceError(error);
     }
@@ -2916,6 +2942,27 @@ export class BulkPersistenceRepository {
           and(
             eq(exportJobs.exportId, exportId),
             eq(exportJobs.ownerSub, ownerSub),
+          ),
+        )
+        .limit(1);
+      return job ?? null;
+    } catch (error) {
+      throw persistenceError(error);
+    }
+  }
+
+  async findOwnedExportJobByCorrelation(
+    ownerSub: string,
+    correlationId: string,
+  ): Promise<typeof exportJobs.$inferSelect | null> {
+    try {
+      const [job] = await this.db
+        .select()
+        .from(exportJobs)
+        .where(
+          and(
+            eq(exportJobs.ownerSub, ownerSub),
+            eq(exportJobs.correlationId, correlationId),
           ),
         )
         .limit(1);

@@ -338,11 +338,12 @@ describe('Bulk recovery after a real PostgreSQL outage (disposable Docker only)'
       resolve('apps/bulk-svc/migrations/0008_h5_outbox_delivery.sql'),
       'utf8',
     );
-    const serviceBusAllDestinationsMigration = readFileSync(
-      resolve(
-        'apps/bulk-svc/migrations/0009_h5_outbox_delivery_all_destinations.sql',
-      ),
-      'utf8',
+    const laterMigrations = [
+      '0009_h5_outbox_delivery_all_destinations.sql',
+      '0010_import_admission_invariant.sql',
+      '0011_export_admission_correlation.sql',
+    ].map((file) =>
+      readFileSync(resolve('apps/bulk-svc/migrations', file), 'utf8'),
     );
     docker(
       [
@@ -369,7 +370,7 @@ ${actorOwnershipMigration}
 ${ownerCorrelationMigration}
 ${retryMigration}
 ${serviceBusDeliveryMigration}
-${serviceBusAllDestinationsMigration}
+${laterMigrations.join('\n')}
 GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA bulk TO bulk_fixture_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA bulk TO bulk_fixture_app;`,

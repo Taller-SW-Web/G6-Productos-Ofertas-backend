@@ -6,6 +6,7 @@
     "rootDir": "./src",
     "outDir": "../../dist/apps/bulk-svc"
   },
+  "references": [{ "path": "../../libs/g6-internal-http" }],
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "test", "**/*spec.ts"]
 }

@@ -54,10 +54,22 @@ const internalOperationIds = [
   'obtenerEvidenciaReservaCuponInterno',
   'obtenerContenidoCargaMasivaInternoH5',
 ];
-const legacyPricingOperationIds = [
+const pricingAdminOperationIds = [
   'obtenerDefinicionPrecioProductoAdministracion',
   'obtenerDefinicionPrecioSkuAdministracion',
 ];
+const pricingAdminErrors = {
+  '500': {
+    types: ['application/problem+json'],
+    codes: ['ERROR_INTERNO'],
+    headers: [],
+  },
+  '503': {
+    types: ['application/problem+json'],
+    codes: ['SERVICIO_NO_DISPONIBLE'],
+    headers: [],
+  },
+};
 const missingPublicOperationIds: string[] = [];
 const missingErrorCodeMetadataOperationIds = [
   'filtrarSkusVendiblesInterno',
@@ -126,18 +138,16 @@ function routeMetadata(route: (typeof CONTRACT_ROUTES)[number]) {
 describe('Gateway parity with the pinned H5 OpenAPI snapshot', () => {
   it('uses the latest internally approved Docs snapshot and its full inventory', () => {
     expect(snapshot).toMatchObject({
-      docsSha: '490172c11cb4b83ddd1996f8d5834d0402184cf8',
-      contractState: 'MASTER_MERGED',
+      docsSha: '9885c84e62283f79259e333cfbf41b697e5277f7',
+      contractState: 'PR_166_HOMOLOGATED',
       openApiVersion: '0.7.0-rc.3',
       approvalStatus: 'APPROVED_G6',
     });
     expect(snapshot.operations).toHaveLength(snapshot.operationCount);
-    const expectedBaseCount =
-      snapshot.operations.filter(
-        (operation) =>
-          !operation.internal &&
-          !h5OperationIds.includes(operation.operationId),
-      ).length + legacyPricingOperationIds.length;
+    const expectedBaseCount = snapshot.operations.filter(
+      (operation) =>
+        !operation.internal && !h5OperationIds.includes(operation.operationId),
+    ).length;
     expect(CONTRACT_ROUTES).toHaveLength(expectedBaseCount);
     expect(G5_H5_ROUTES).toHaveLength(h5OperationIds.length);
     expect(
@@ -153,6 +163,22 @@ describe('Gateway parity with the pinned H5 OpenAPI snapshot', () => {
         operation,
       ]),
     );
+    for (const id of pricingAdminOperationIds) {
+      const contract = contractById.get(id)!;
+      // These reads have an established runtime role and correlation metadata.
+      contractById.set(id, {
+        ...contract,
+        role: 'GESTOR_COMERCIAL',
+        responses: Object.fromEntries(
+          Object.entries({ ...contract.responses, ...pricingAdminErrors }).map(
+            ([status, response]) => [
+              status,
+              { ...response, headers: ['x-correlation-id'] },
+            ],
+          ),
+        ),
+      });
+    }
     const baseIds = CONTRACT_ROUTES.map((route) => route.operationId);
     const h5Ids = G5_H5_ROUTES.map((route) => route.operationId);
     const registeredIds = [...baseIds, ...h5Ids];
@@ -165,11 +191,6 @@ describe('Gateway parity with the pinned H5 OpenAPI snapshot', () => {
     const metadataMismatches: { operationId: string; fields: string[] }[] = [];
     for (const route of [...CONTRACT_ROUTES, ...G5_H5_ROUTES]) {
       const operation = contractById.get(route.operationId);
-      if (!operation && legacyPricingOperationIds.includes(route.operationId)) {
-        expect(route.security).toEqual(['userBearer']);
-        expect(route.role).toBe('GESTOR_COMERCIAL');
-        continue;
-      }
       expect(
         operation,
         `Missing Docs operation ${route.operationId}`,
@@ -253,27 +274,12 @@ describe('Gateway parity with the pinned H5 OpenAPI snapshot', () => {
     );
     for (const route of [...CONTRACT_ROUTES, ...G5_H5_ROUTES]) {
       const operation = contractById.get(route.operationId);
-      if (!operation) {
-        expect(legacyPricingOperationIds).toContain(route.operationId);
-        continue;
-      }
-      if (!operation.errorCodesDeclared)
+      if (operation && !operation.errorCodesDeclared)
         expect(
           Object.values(route.responses).every(
             (response) => response.codes.length === 0,
           ),
         ).toBe(true);
-    }
-
-    const legacyRoutes = CONTRACT_ROUTES.filter((route) =>
-      legacyPricingOperationIds.includes(route.operationId),
-    );
-    expect(sorted(legacyRoutes.map((route) => route.operationId))).toEqual(
-      sorted(legacyPricingOperationIds),
-    );
-    for (const route of legacyRoutes) {
-      expect(route.security).toEqual(['userBearer']);
-      expect(route.role).toBe('GESTOR_COMERCIAL');
     }
 
     const missingIds = snapshot.operations

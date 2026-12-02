@@ -1,3 +1,5 @@
+import type { BulkExportPriceTarget } from '#g6-internal-http';
+
 export const BULK_EXPORT_SOURCE = Symbol('BULK_EXPORT_SOURCE');
 
 export interface ExportCatalogRecord {
@@ -32,7 +34,7 @@ export interface ExportPage<T> {
   items: T[];
   nextCursor: string | null;
   observedAt: string;
-  version: string;
+  version: string | null;
 }
 
 /** Internal application port. Production must bind a contract-approved adapter. */
@@ -47,10 +49,12 @@ export interface BulkExportSource {
     limit: number,
     signal: AbortSignal,
     at: string,
+    targets: readonly BulkExportPriceTarget[],
   ): Promise<ExportPage<ExportPriceRecord>>;
   inventory(
     cursor: string | null,
     limit: number,
     signal: AbortSignal,
+    skus: ReadonlySet<string>,
   ): Promise<ExportPage<ExportStockRecord>>;
 }
