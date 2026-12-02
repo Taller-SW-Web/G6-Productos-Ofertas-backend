@@ -64,6 +64,9 @@ otel_service_version="${H5_OTEL_SERVICE_VERSION:-}"
 otel_sampling_ratio="${H5_OTEL_SAMPLING_RATIO:-0.1}"
 otel_secret_name="${H5_OTEL_CONNECTION_STRING_SECRET:-appinsights-connection-string}"
 case "$otel_enabled" in true|false) ;; *) fail 'H5_OTEL_ENABLED inválido' ;; esac
+if [[ "$destination" == chile-shared && "$mode" == deploy && "$otel_enabled" != true ]]; then
+  fail 'CHILE_OTEL_REQUIRED: Chile exige H5_OTEL_ENABLED=true; no se modifica Azure'
+fi
 if [[ "$otel_enabled" == true ]]; then
   [[ "$otel_exporter" == azure ]] || fail 'H5_OTEL_EXPORTER solo admite azure'
   [[ "$otel_environment" =~ ^[a-z0-9][a-z0-9-]{1,62}$ ]] || fail 'H5_OTEL_ENVIRONMENT inválido'

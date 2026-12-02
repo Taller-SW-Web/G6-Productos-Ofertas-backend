@@ -256,6 +256,47 @@ export H5_OTEL_SERVICE_VERSION=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb H5_OTEL_
 export H5_OTEL_CONNECTION_STRING_SECRET=appinsights-connection-string
 export GITHUB_RUN_ID=999001
 
+# Chile exige OTel incluso si se omite la variable; jamás invoca az en esos casos.
+mkdir "$TEMP/reject-bin"
+cat > "$TEMP/reject-bin/az" <<'REJECT_AZ'
+#!/usr/bin/env bash
+printf 'unexpected Azure call\n' >> "${AZ_CALL_LOG:?}"
+exit 99
+REJECT_AZ
+chmod +x "$TEMP/reject-bin/az"
+target="ghcr.io/taller-sw-web/g6-productos-ofertas-backend/catalog-svc@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+for enabled in false ''; do
+  if PATH="$TEMP/reject-bin:$PATH" AZ_CALL_LOG="$TEMP/rejected-az.log" H5_OTEL_ENABLED="$enabled" bash "$DEPLOY" catalog-svc "$target" > "$TEMP/rejected.out" 2>&1; then
+    echo 'FAIL: Chile permitió OTel desactivado o ausente' >&2; exit 1
+  fi
+  grep -Fq CHILE_OTEL_REQUIRED "$TEMP/rejected.out"
+done
+[[ ! -e "$TEMP/rejected-az.log" ]]
+echo 'PASS: Chile rechaza OTel desactivado/ausente antes de cualquier llamada Azure'
+
+# Inspección histórica sin OTel sigue disponible con ventana cerrada.
+state="$TEMP/legacy.state.json"
+make_state catalog-svc false > "$state"
+H5_OTEL_ENABLED=false AZURE_CHILE_DEPLOY_ENABLED=false MOCK_STATE="$state" bash "$DEPLOY" --inspect catalog-svc "$target" > "$TEMP/inspect.out" 2>&1 || { cat "$TEMP/inspect.out"; exit 1; }
+grep -Fq TARGET_NOT_ACTIVE "$TEMP/inspect.out"
+echo 'PASS: --inspect histórico funciona sin OTel con ventana cerrada'
+
+# Muestreo predeterminado y límites explícitos válidos en el ejecutor real.
+for ratio in '' 0 1; do
+  state="$TEMP/sampling-${ratio:-default}.json"
+  make_state catalog-svc true > "$state"
+  H5_OTEL_SAMPLING_RATIO="$ratio" MOCK_STATE="$state" bash "$DEPLOY" catalog-svc "$target" > "$TEMP/sampling.out" 2>&1 || { cat "$TEMP/sampling.out"; exit 1; }
+  jq -e --arg ratio "${ratio:-0.1}" '.properties.template.containers[] | select(.name == "catalog-svc") | .env | any(.name == "G6_OTEL_SAMPLING_RATIO" and .value == $ratio)' "$state" >/dev/null
+done
+for ratio in -0.1 1.1 NaN; do
+  if PATH="$TEMP/reject-bin:$PATH" AZ_CALL_LOG="$TEMP/rejected-az.log" H5_OTEL_SAMPLING_RATIO="$ratio" bash "$DEPLOY" catalog-svc "$target" > "$TEMP/sampling.out" 2>&1; then
+    echo 'FAIL: Chile permitió sampling inválido' >&2; exit 1
+  fi
+  grep -Fq 'H5_OTEL_SAMPLING_RATIO debe estar entre 0 y 1' "$TEMP/sampling.out"
+done
+[[ ! -e "$TEMP/rejected-az.log" ]]
+echo 'PASS: ejecutor conserva sampling 0.1 y acepta límites 0/1; rechaza valores inválidos sin Azure'
+
 # 1. Despliegue conjunto imagen + OTel en los 9 servicios + rollback coordinado vía reconcile-recovery
 for svc in api-gateway bulk-svc catalog-svc combos-svc inventory-svc price-audit-svc pricing-svc promotions-svc taxonomy-svc; do
   state="$TEMP/${svc}.state.json"
@@ -296,6 +337,12 @@ for svc in api-gateway bulk-svc catalog-svc combos-svc inventory-svc price-audit
     and ($env | any(.name == "APPLICATIONINSIGHTS_CONNECTION_STRING") | not)
     and ($env | any(.name == "BUSINESS_FLAG" and .value == "keep"))
   ' "$state" >/dev/null || { echo "FAIL restore OTel en $svc"; exit 1; }
+  if [[ "$svc" == catalog-svc ]]; then
+    legacy_image="$(jq -r '.previous' "$receipt")"
+    legacy_hash="$(jq -r '.config_sha256' "$receipt")"
+    H5_OTEL_ENABLED=false AZURE_CHILE_DEPLOY_ENABLED=false MOCK_STATE="$state" bash "$DEPLOY" --restore "$svc" "$legacy_image" "$target" "$legacy_hash" > "$TEMP/restore.out" 2>&1 || { cat "$TEMP/restore.out"; exit 1; }
+    echo 'PASS: --restore histórico funciona sin OTel con ventana cerrada'
+  fi
 done
 echo "PASS: 9/9 servicios despliegan imagen+OTel en una revisión y restauran digest+OTel en rollback"
 

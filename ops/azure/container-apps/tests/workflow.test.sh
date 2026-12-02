@@ -75,4 +75,38 @@ for h5_test in \
   grep -Fq "$h5_test" "$CI_WORKFLOW" || fail "CI obligatorio no ejecuta $h5_test"
 done
 grep -Fq 'ops/shared/tests/ensure-ghcr-sha-image.test.sh' "$CI_WORKFLOW" || fail 'CI no prueba el helper neutral de GHCR'
+# Ejecutar el bloque real de preflight, sin OIDC ni Azure, en lugar de copiar su lógica.
+TEMP="$(mktemp -d)"
+trap 'rm -rf "$TEMP"' EXIT
+awk '
+  /        id: target$/ { target=1 }
+  target && /        run: \|$/ { body=1; next }
+  body && /^      - name:/ { exit }
+  body { sub(/^          /, ""); print }
+' "$WORKFLOW" > "$TEMP/preflight.sh"
+[[ -s "$TEMP/preflight.sh" ]] || fail 'preflight real no encontrado'
+cd "$ROOT"
+export PILOT_SELF_REVIEW=false DISPATCH_SERVICE=catalog-svc GATEWAY_ROUTE_PROFILE=standard
+export GITHUB_OUTPUT="$TEMP/output"
+for enabled in false '' TRUE; do
+  if DESTINATION=chile-shared OTEL_ENABLED="$enabled" OTEL_SAMPLING_RATIO=0.1 bash "$TEMP/preflight.sh" > "$TEMP/rejected" 2>&1; then
+    fail "Chile aceptó otel_enabled='$enabled'"
+  fi
+  grep -Fq CHILE_OTEL_REQUIRED "$TEMP/rejected" || fail 'rechazo no proviene del gate OTel'
+done
+for ratio in 0 0.1 0.75 1; do
+  : > "$GITHUB_OUTPUT"
+  DESTINATION=chile-shared OTEL_ENABLED=true OTEL_SAMPLING_RATIO="$ratio" bash "$TEMP/preflight.sh"
+  grep -Fxq 'otel_enabled=true' "$GITHUB_OUTPUT" || fail 'OTel no se propaga'
+  grep -Fxq "otel_sampling_ratio=$ratio" "$GITHUB_OUTPUT" || fail 'sampling no se propaga'
+done
+for ratio in -0.1 1.1 NaN ''; do
+  if DESTINATION=chile-shared OTEL_ENABLED=true OTEL_SAMPLING_RATIO="$ratio" bash "$TEMP/preflight.sh" > "$TEMP/rejected" 2>&1; then
+    fail "Chile aceptó sampling='$ratio'"
+  fi
+  grep -Fq OTEL_SAMPLING_RATIO_INVALID "$TEMP/rejected" || fail 'rechazo no proviene de sampling'
+done
+DESTINATION=brazil-isolated OTEL_ENABLED=false OTEL_SAMPLING_RATIO=0.1 bash "$TEMP/preflight.sh"
+grep -A 5 '^      otel_sampling_ratio:' "$WORKFLOW" | grep -Fq "default: '0.1'" || fail 'cambió sampling predeterminado'
+printf 'PASS: preflight real exige OTel en Chile, valida sampling y conserva opt-out de Brasil\n'
 printf 'PASS: CD Azure H5 es manual, aplica gates explícitos, no depende de Oracle y cubre nueve servicios\n'
