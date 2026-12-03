@@ -143,20 +143,38 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
         ? context
         : url.pathname.includes('/inventario/')
           ? { items: [{ sku: 'REC-SKU', status: 'DISPONIBLE' }] }
-          : url.pathname.includes('/precios/')
+          : url.pathname === '/api/v1/precios'
             ? {
-                sku: id,
-                precio_regular: 100,
-                precio_oferta: 80,
-                currency: 'PEN',
-                channel_id: null,
-                valid_from: '2026-01-01T00:00:00Z',
-                valid_until: null,
-                price_version: 1,
-                vigencia_id: 'V',
-                origen: 'PRODUCTO',
+                items: (url.searchParams.get('skus') ?? '')
+                  .split(',')
+                  .filter(Boolean)
+                  .map((sku) => ({
+                    sku,
+                    precio_regular: 100,
+                    precio_oferta: 80,
+                    currency: 'PEN',
+                    channel_id: null,
+                    valid_from: '2026-01-01T00:00:00Z',
+                    valid_until: null,
+                    price_version: 1,
+                    vigencia_id: 'V',
+                    origen: 'PRODUCTO',
+                  })),
               }
-            : product(id);
+            : url.pathname.includes('/precios/')
+              ? {
+                  sku: id,
+                  precio_regular: 100,
+                  precio_oferta: 80,
+                  currency: 'PEN',
+                  channel_id: null,
+                  valid_from: '2026-01-01T00:00:00Z',
+                  valid_until: null,
+                  price_version: 1,
+                  vigencia_id: 'V',
+                  origen: 'PRODUCTO',
+                }
+              : product(id);
       const send = () => {
         if (res.destroyed) return;
         res.setHeader('Content-Type', 'application/json');
@@ -281,7 +299,7 @@ describe('Client disconnect cancels native outgoing HTTP', () => {
       'recommend-price',
       '/api/v1/recomendaciones?productoId=ORIGIN&canal=MARKETPLACE',
       'recomendaciones:leer',
-      '/precios/',
+      '/precios',
     ],
   ])(
     'closes the upstream socket on client disconnect: %s',

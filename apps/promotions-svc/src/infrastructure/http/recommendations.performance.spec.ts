@@ -35,18 +35,23 @@ describe('Recommendation HTTP latency with multiple variants', () => {
                 sku: id + '-' + i,
               })),
             }
-          : url.pathname.includes('/precios/')
+          : url.pathname === '/api/v1/precios'
             ? {
-                sku: id,
-                precio_regular: 100,
-                precio_oferta: 80 - Number(id.at(-1)),
-                currency: 'PEN',
-                channel_id: 'MARKETPLACE',
-                valid_from: '2026-01-01T00:00:00Z',
-                valid_until: null,
-                price_version: 1,
-                vigencia_id: 'FIXTURE',
-                origen: 'SKU_OVERRIDE',
+                items: url.searchParams
+                  .get('skus')!
+                  .split(',')
+                  .map((sku) => ({
+                    sku,
+                    precio_regular: 100,
+                    precio_oferta: 80 - Number(sku.at(-1)),
+                    currency: 'PEN',
+                    channel_id: 'MARKETPLACE',
+                    valid_from: '2026-01-01T00:00:00Z',
+                    valid_until: null,
+                    price_version: 1,
+                    vigencia_id: 'FIXTURE',
+                    origen: 'SKU_OVERRIDE',
+                  })),
               }
             : {
                 items: url.searchParams
@@ -57,7 +62,7 @@ describe('Recommendation HTTP latency with multiple variants', () => {
                     status: 'DISPONIBLE',
                   })),
               };
-        if (url.pathname.includes('/precios/'))
+        if (url.pathname === '/api/v1/precios')
           instants.add(url.searchParams.get('at')!);
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(body));
@@ -89,7 +94,7 @@ describe('Recommendation HTTP latency with multiple variants', () => {
         })),
       );
       expect(elapsed).toBeLessThan(2500);
-      expect(calls).toBe(31);
+      expect(calls).toBe(8);
       expect(instants.size).toBe(1);
       expect(peak).toBeLessThanOrEqual(4);
       console.info(

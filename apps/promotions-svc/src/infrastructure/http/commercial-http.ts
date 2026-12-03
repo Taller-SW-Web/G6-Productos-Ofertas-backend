@@ -128,6 +128,39 @@ export class HttpCommercialContext implements CommercialContext {
     return { categoryId, skus, hasVariants: row.tiene_variantes };
   }
 
+  private validatePrice(
+    raw: unknown,
+    channel: string,
+    at: string,
+    expectedSku?: string,
+  ) {
+    const row = object(raw);
+    const sku = text(row.sku);
+    const regular = finitePositive(row.precio_regular);
+    const offer =
+      row.precio_oferta == null ? null : finitePositive(row.precio_oferta);
+    const currency = text(row.currency);
+    const from = text(row.valid_from);
+    const until =
+      row.valid_until === undefined || row.valid_until === null
+        ? null
+        : text(row.valid_until);
+    if (
+      (expectedSku !== undefined && sku !== expectedSku) ||
+      (row.channel_id !== null && row.channel_id !== channel) ||
+      !validInstant(from) ||
+      (until !== null && !validInstant(until)) ||
+      !effectiveAt(from, until, at) ||
+      !Number.isSafeInteger(row.price_version) ||
+      Number(row.price_version) < 0 ||
+      !['PRODUCTO', 'SKU_OVERRIDE'].includes(String(row.origen)) ||
+      (offer !== null && Decimal.from(offer).compare(Decimal.from(regular)) > 0)
+    )
+      throw new Error('INVALID_PRICE_CONTEXT');
+    text(row.vigencia_id);
+    return { sku, regular, offer, currency };
+  }
+
   private async price(
     sku: string,
     channel: string,
@@ -150,30 +183,69 @@ export class HttpCommercialContext implements CommercialContext {
       trace,
     );
     if (raw === null) return null;
-    const row = object(raw);
-    const regular = finitePositive(row.precio_regular);
-    const offer =
-      row.precio_oferta == null ? null : finitePositive(row.precio_oferta);
-    const currency = text(row.currency);
-    const from = text(row.valid_from);
-    const until =
-      row.valid_until === undefined || row.valid_until === null
-        ? null
-        : text(row.valid_until);
-    if (
-      text(row.sku) !== sku ||
-      (row.channel_id !== null && row.channel_id !== channel) ||
-      !validInstant(from) ||
-      (until !== null && !validInstant(until)) ||
-      !effectiveAt(from, until, at) ||
-      !Number.isSafeInteger(row.price_version) ||
-      Number(row.price_version) < 0 ||
-      !['PRODUCTO', 'SKU_OVERRIDE'].includes(String(row.origen)) ||
-      (offer !== null && Decimal.from(offer).compare(Decimal.from(regular)) > 0)
-    )
-      throw new Error('INVALID_PRICE_CONTEXT');
-    text(row.vigencia_id);
+    const { regular, offer, currency } = this.validatePrice(
+      raw,
+      channel,
+      at,
+      sku,
+    );
     return { regular, offer, currency };
+  }
+
+  private async pricesBatch(
+    skus: readonly string[],
+    channel: string,
+    at: string,
+    signal: AbortSignal,
+    correlationId?: string,
+    trace?: CommercialReadContext,
+  ) {
+    const prices = new Map<
+      string,
+      { regular: string; offer: string | null; currency: string }
+    >();
+    if (!skus.length) return prices;
+    const batches: string[][] = [];
+    for (let offset = 0; offset < skus.length; offset += 100) {
+      batches.push(skus.slice(offset, offset + 100));
+    }
+    const batchResults = await limitedReads(
+      batches,
+      signal,
+      async (batch, batchSignal) => {
+        const batchSet = new Set(batch);
+        const row = object(
+          await this.read(
+            'consultarPrecios',
+            '/precios?skus=' +
+              encodeURIComponent(batch.join(',')) +
+              '&canal=' +
+              encodeURIComponent(channel) +
+              '&at=' +
+              encodeURIComponent(at),
+            batchSignal,
+            false,
+            correlationId,
+            trace,
+          ),
+        );
+        const seen = new Set<string>();
+        return array(row.items).map((value) => {
+          const parsed = this.validatePrice(value, channel, at);
+          if (!batchSet.has(parsed.sku) || seen.has(parsed.sku))
+            throw new Error('INVALID_PRICE_CONTEXT');
+          seen.add(parsed.sku);
+          return parsed;
+        });
+      },
+    );
+    for (const items of batchResults) {
+      for (const { sku, regular, offer, currency } of items) {
+        if (prices.has(sku)) throw new Error('INVALID_PRICE_CONTEXT');
+        prices.set(sku, { regular, offer, currency });
+      }
+    }
+    return prices;
   }
 
   async verifyCouponCatalogLines(
@@ -474,21 +546,13 @@ export class HttpCommercialContext implements CommercialContext {
         const positiveSkus = uniqueSkus.filter((sku) =>
           ['DISPONIBLE', 'STOCK_BAJO'].includes(availability.get(sku) ?? ''),
         );
-        const priceRows = await limitedReads(
+        const prices = await this.pricesBatch(
           positiveSkus,
+          channelId,
+          at,
           bounded,
-          (sku, signal) =>
-            this.price(
-              sku,
-              channelId,
-              at,
-              signal,
-              context?.correlationId,
-              context,
-            ),
-        );
-        const prices = new Map(
-          positiveSkus.map((sku, index) => [sku, priceRows[index]]),
+          context?.correlationId,
+          context,
         );
         let currency: string | undefined;
         for (const [id, skus] of products) {
