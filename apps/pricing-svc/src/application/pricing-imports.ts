@@ -282,13 +282,6 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
         current.status !== 'PROCESSING' ||
         current.updatedAt.getTime() !== leaseAt.getTime()
       ) {
-        this.logger.warn({
-          event: 'import_lease_mismatch',
-          jobId: job.id,
-          currentStatus: current?.status ?? null,
-          currentUpdatedAt: current?.updatedAt.toISOString() ?? null,
-          leaseAt: leaseAt.toISOString(),
-        });
         return false;
       }
       const codes = rows.map((row) => row.code);

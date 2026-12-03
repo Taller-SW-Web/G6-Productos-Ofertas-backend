@@ -26,6 +26,37 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
   'Importación CSV v1 HTTP/PostgreSQL',
   () => {
     const postgres = new IsolatedPostgres();
+    async function expireImportLeaseForFixture(id: string) {
+      const client = await postgres.admin!.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          'ALTER TABLE pricing.bulk_price_jobs DISABLE TRIGGER trg_bulk_price_jobs_updated_at',
+        );
+        await client.query(
+          `UPDATE pricing.bulk_price_jobs
+           SET updated_at = now() - interval '70 seconds'
+           WHERE id = $1 AND status = 'PROCESSING'`,
+          [id],
+        );
+        const result = await client.query<{ expired: boolean }>(
+          `SELECT updated_at < now() - interval '60 seconds' AS expired
+           FROM pricing.bulk_price_jobs
+           WHERE id = $1`,
+          [id],
+        );
+        expect(result.rows[0]?.expired).toBe(true);
+        await client.query(
+          'ALTER TABLE pricing.bulk_price_jobs ENABLE TRIGGER trg_bulk_price_jobs_updated_at',
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
     const identity = new SignedUser();
     let app: INestApplication;
     let imports: PricingImports;
@@ -237,12 +268,7 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
       const second = await createApp();
       try {
         expect(await second.imports.processNext()).toBe(false);
-        await postgres.admin!.query(
-          `UPDATE pricing.bulk_price_jobs
-           SET updated_at = now() - interval '70 seconds'
-           WHERE id = $1 AND status = 'PROCESSING'`,
-          [id],
-        );
+        await expireImportLeaseForFixture(id);
         const processed = await Promise.all([
           imports.processNext(),
           second.imports.processNext(),
@@ -399,12 +425,7 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
           body,
         );
         expect(await pilot.imports.processNext()).toBe(false);
-        await admin.query(
-          `UPDATE pricing.bulk_price_jobs
-           SET updated_at = now() - interval '70 seconds'
-           WHERE id = $1 AND status = 'PROCESSING'`,
-          [id],
-        );
+        await expireImportLeaseForFixture(id);
         expect(await pilot.imports.processNext()).toBe(true);
         expect(await pilot.imports.processNext()).toBe(false);
         expect(await version('pilot-update')).toBe('2');
