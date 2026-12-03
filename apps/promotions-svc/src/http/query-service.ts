@@ -489,8 +489,12 @@ export class PromotionsQueryService {
           return { recommendations: [] };
         }
         const rules = await this.persistence.read(
-          (r) => r.queries.matchingRules(product, origin.categoryId, now),
-          { deadlineAt: requestDeadlineAt, signal },
+          (r, beforeQuery) =>
+            r.queries.matchingRules(product, origin.categoryId, now, beforeQuery),
+          {
+            deadlineAt: Math.min(requestDeadlineAt, commercialDeadlineAt),
+            signal,
+          },
         );
         ensureBudget();
         if (commercialDeadlineAt - performance.now() <= 0)

@@ -287,6 +287,7 @@ export class PromotionsQueryRepository {
     productId: string,
     categoryId: string | undefined,
     at: string,
+    beforeQuery?: () => Promise<void>,
   ) {
     // Product and category ownership stays in Catalog; category is supplied by the verified facts port.
     const conditions: SQL[] = [
@@ -308,6 +309,7 @@ export class PromotionsQueryRepository {
           : undefined,
       )!,
     );
+    await beforeQuery?.();
     const rows = await this.db
       .select()
       .from(s.recommendationRules)
@@ -316,6 +318,7 @@ export class PromotionsQueryRepository {
         asc(s.recommendationRules.priority),
         asc(s.recommendationRules.id),
       );
+    await beforeQuery?.();
     return this.rulesWithItems(
       rows.filter((r) =>
         r.originType === 'PRODUCTO'

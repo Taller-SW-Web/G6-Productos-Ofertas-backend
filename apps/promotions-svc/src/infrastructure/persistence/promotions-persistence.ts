@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import * as schema from './schema.js';
 import { PromotionsRepositories } from './repositories.js';
 import {
+  configureStatementBudget,
   inPromotionsTransaction,
   type TransactionDeadlineOptions,
 } from './sql-transaction.js';
@@ -47,14 +48,20 @@ export class PromotionsPersistence {
   }
 
   read<T>(
-    work: (repositories: PromotionsRepositories) => Promise<T>,
+    work: (
+      repositories: PromotionsRepositories,
+      beforeQuery?: () => Promise<void>,
+    ) => Promise<T>,
     options?: TransactionDeadlineOptions,
   ): Promise<T> {
     return this.run(work, true, options);
   }
 
   private async run<T>(
-    work: (repositories: PromotionsRepositories) => Promise<T>,
+    work: (
+      repositories: PromotionsRepositories,
+      beforeQuery?: () => Promise<void>,
+    ) => Promise<T>,
     readOnly: boolean,
     options?: TransactionDeadlineOptions,
   ): Promise<T> {
@@ -66,6 +73,9 @@ export class PromotionsPersistence {
             new PromotionsRepositories(
               drizzle(client, { schema, logger: false }),
             ),
+            options
+              ? () => configureStatementBudget(client, options)
+              : undefined,
           ),
         readOnly,
         options,
