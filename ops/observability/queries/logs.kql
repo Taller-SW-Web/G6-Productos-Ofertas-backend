@@ -1,6 +1,0 @@
-AppTraces
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
-| where '{Service}' == '*' or AppRoleName == '{Service}'
-| where ('{TraceId}' != '' and OperationId == '{TraceId}') or ('{CorrelationId}' != '' and (tostring(Properties.correlation_id) == '{CorrelationId}' or tostring(Properties.correlationId) == '{CorrelationId}'))
-| project TimeGenerated, AppRoleName, OperationId, SeverityLevel, Message, CorrelationId=coalesce(tostring(Properties.correlation_id), tostring(Properties.correlationId))
-| order by TimeGenerated asc

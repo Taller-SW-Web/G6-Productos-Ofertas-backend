@@ -1,0 +1,169 @@
+{
+  "baselineSha": "b97fa0949fffe53c0435e624ec3bc48a7c4607fa",
+  "headSha": "b6a9fcd0c52251aab34e95f34fe4c5759f4b79d4",
+  "note": "Controlled local HTTP fixture benchmark (not Azure certification). p99 with n=10..20 has low statistical resolution. Persistence is fixture (does not measure real PgPool).",
+  "results": {
+    "A": {
+      "recreated_context": {
+        "samples": 10,
+        "p50Ms": 3041.64,
+        "p95Ms": 3094.93,
+        "p99Ms": 3094.93,
+        "maxMs": 3094.93,
+        "throughputRps": 0.33,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 30,
+          "inventory": 10,
+          "pricing_single": 40,
+          "pricing_batch": 0,
+          "aborted": 0
+        }
+      },
+      "warm": {
+        "samples": 20,
+        "p50Ms": 3056.17,
+        "p95Ms": 3068.71,
+        "p99Ms": 3071.53,
+        "maxMs": 3071.53,
+        "throughputRps": 0.33,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 80,
+          "pricing_batch": 0,
+          "aborted": 0
+        }
+      },
+      "concurrent_4": {
+        "samples": 20,
+        "p50Ms": 3044.48,
+        "p95Ms": 3069.96,
+        "p99Ms": 3070.71,
+        "maxMs": 3070.71,
+        "throughputRps": 0.33,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 80,
+          "pricing_batch": 0,
+          "aborted": 0
+        }
+      },
+      "sampleCount": 50
+    },
+    "B": {
+      "recreated_context": {
+        "samples": 10,
+        "p50Ms": 3088.24,
+        "p95Ms": 3138.31,
+        "p99Ms": 3138.31,
+        "maxMs": 3138.31,
+        "throughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 30,
+          "inventory": 10,
+          "pricing_single": 0,
+          "pricing_batch": 10,
+          "aborted": 0
+        }
+      },
+      "warm": {
+        "samples": 20,
+        "p50Ms": 3080.63,
+        "p95Ms": 3102.09,
+        "p99Ms": 3104.51,
+        "maxMs": 3104.51,
+        "throughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "concurrent_4": {
+        "samples": 20,
+        "p50Ms": 3089.34,
+        "p95Ms": 3102.81,
+        "p99Ms": 3103.46,
+        "maxMs": 3103.46,
+        "throughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "sampleCount": 50
+    },
+    "C": {
+      "recreated_context": {
+        "samples": 10,
+        "p50Ms": 3086.45,
+        "p95Ms": 3101.61,
+        "p99Ms": 3101.61,
+        "maxMs": 3101.61,
+        "throughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 30,
+          "inventory": 10,
+          "pricing_single": 0,
+          "pricing_batch": 10,
+          "aborted": 0
+        }
+      },
+      "warm": {
+        "samples": 20,
+        "p50Ms": 3088.22,
+        "p95Ms": 3103.44,
+        "p99Ms": 3105.67,
+        "maxMs": 3105.67,
+        "throughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "concurrent_4": {
+        "samples": 20,
+        "p50Ms": 3089.88,
+        "p95Ms": 3099.39,
+        "p99Ms": 3099.65,
+        "maxMs": 3099.65,
+        "throughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "sampleCount": 50
+    }
+  }
+}

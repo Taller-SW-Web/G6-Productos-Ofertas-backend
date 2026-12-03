@@ -69,40 +69,65 @@ export const priceBySku = new Map([
   ],
 ]);
 
-export async function startFixtureServer(latencies = {
-  originMs: 976,
-  rec1Ms: 773,
-  rec2Ms: 806,
-  inventoryMs: 1072,
-  pricingSingleMs: 120,
-  pricingBatchMs: 150,
-}) {
+export async function startFixtureServer(
+  latencies = {
+    originMs: 976,
+    rec1Ms: 773,
+    rec2Ms: 806,
+    inventoryMs: 1072,
+    pricingSingleMs: 120,
+    pricingBatchMs: 150,
+  },
+) {
   const requests = [];
   const server = createServer(async (req, res) => {
-    const started = performance.now();
+    const startedAt = performance.now();
     const url = new URL(req.url, 'http://127.0.0.1');
+    const correlationId = String(req.headers['x-correlation-id'] ?? '');
+    const dep = url.pathname.includes('/productos/')
+      ? 'catalog'
+      : url.pathname.endsWith('/inventario/disponibilidad/comercial')
+        ? 'inventory'
+        : url.pathname.includes('/precios/skus/')
+          ? 'pricing_single'
+          : url.pathname.endsWith('/precios')
+            ? 'pricing_batch'
+            : 'unknown';
+
+    const entry = {
+      correlationId,
+      method: req.method,
+      dep,
+      operation: url.pathname,
+      startedAt,
+      endedAt: null,
+      durationMs: null,
+      skuCount: 0,
+      statusCode: null,
+      aborted: false,
+    };
+    requests.push(entry);
+
     const ac = new AbortController();
-    let aborted = false;
     res.on('close', () => {
       if (!res.writableFinished) {
-        aborted = true;
+        entry.aborted = true;
+        entry.endedAt = performance.now();
+        entry.durationMs = entry.endedAt - startedAt;
         ac.abort();
       }
     });
 
-    const record = (dep, skuCount = 0) => {
-      requests.push({
-        method: req.method,
-        dep,
-        path: url.pathname,
-        skuCount,
-        durationMs: performance.now() - started,
-        aborted,
-      });
+    const finish = (statusCode, body) => {
+      entry.statusCode = statusCode;
+      entry.endedAt = performance.now();
+      entry.durationMs = entry.endedAt - startedAt;
+      res.writeHead(statusCode, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
     };
 
     try {
-      if (url.pathname.includes('/productos/')) {
+      if (dep === 'catalog') {
         const id = decodeURIComponent(url.pathname.split('/').at(-1));
         const ms =
           id === REC_1
@@ -123,73 +148,70 @@ export async function startFixtureServer(latencies = {
                   { variant_id: 'V-21', sku: 'REC-2-S1' },
                 ]
               : [{ variant_id: 'V-0', sku: 'ORIGIN-S0' }];
-        record('catalog', variants.length);
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            product_id: id,
-            name: id,
-            slug: id,
-            tipo_producto_id: 'TYPE',
-            marca_id: 'BRAND',
-            marca: { marca_id: 'BRAND', name: 'Fixture' },
-            categoria_id: 'CAT-1',
-            tiene_variantes: true,
-            variants,
-          }),
-        );
+        entry.skuCount = variants.length;
+        finish(200, {
+          product_id: id,
+          name: id,
+          slug: id,
+          tipo_producto_id: 'TYPE',
+          marca_id: 'BRAND',
+          marca: { marca_id: 'BRAND', name: 'Fixture' },
+          categoria_id: 'CAT-1',
+          tiene_variantes: true,
+          variants,
+        });
         return;
       }
 
-      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+      if (dep === 'inventory') {
         const skus = (url.searchParams.get('skus') ?? '')
           .split(',')
           .filter(Boolean);
+        entry.skuCount = skus.length;
         await delay(latencies.inventoryMs, undefined, { signal: ac.signal });
-        record('inventory', skus.length);
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            items: skus.map((sku) => ({ sku, status: 'DISPONIBLE' })),
-          }),
-        );
+        finish(200, {
+          items: skus.map((sku) => ({ sku, status: 'DISPONIBLE' })),
+        });
         return;
       }
 
-      if (url.pathname.includes('/precios/skus/')) {
+      if (dep === 'pricing_single') {
         const sku = decodeURIComponent(url.pathname.split('/').at(-1));
-        await delay(latencies.pricingSingleMs, undefined, { signal: ac.signal });
+        entry.skuCount = 1;
+        await delay(latencies.pricingSingleMs, undefined, {
+          signal: ac.signal,
+        });
         const price = priceBySku.get(sku);
-        record('pricing_single', 1);
         if (!price) {
-          res.writeHead(404, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ code: 'PRECIO_NO_ENCONTRADO' }));
+          finish(404, { code: 'PRECIO_NO_ENCONTRADO' });
           return;
         }
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(price));
+        finish(200, price);
         return;
       }
 
-      if (url.pathname.endsWith('/precios')) {
+      if (dep === 'pricing_batch') {
         const skus = (url.searchParams.get('skus') ?? '')
           .split(',')
           .filter(Boolean);
-        await delay(latencies.pricingBatchMs, undefined, { signal: ac.signal });
+        entry.skuCount = skus.length;
+        await delay(latencies.pricingBatchMs, undefined, {
+          signal: ac.signal,
+        });
         const items = skus.flatMap((sku) => {
           const p = priceBySku.get(sku);
           return p ? [p] : [];
         });
-        record('pricing_batch', skus.length);
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ items }));
+        finish(200, { items });
         return;
       }
 
-      res.writeHead(404);
-      res.end();
+      finish(404, { code: 'NOT_FOUND' });
     } catch {
-      record('aborted', 0);
+      if (entry.endedAt === null) {
+        entry.endedAt = performance.now();
+        entry.durationMs = entry.endedAt - startedAt;
+      }
     }
   });
 

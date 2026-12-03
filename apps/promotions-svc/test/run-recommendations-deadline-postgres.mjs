@@ -51,6 +51,10 @@ try {
   const port = docker(['port', name, '5432/tcp']);
   if (!/^127\.0\.0\.1:\d+$/.test(port))
     throw new Error('DISPOSABLE_POSTGRES_BINDING_INVALID');
+  const testUrl =
+    'postgresql://postgres:synthetic-rec-local-only@' + port + '/' + database;
+  if (!testUrl.startsWith('postgresql://postgres:synthetic-rec-local-only@127.0.0.1:'))
+    throw new Error('DISPOSABLE_POSTGRES_URL_INVALID');
   const result = spawnSync(
     process.execPath,
     [
@@ -70,22 +74,38 @@ try {
       env: {
         ...process.env,
         PROMOTIONS_REC_POSTGRES_TESTS: '1',
-        PROMOTIONS_REC_TEST_DATABASE_URL:
-          'postgresql://postgres:synthetic-rec-local-only@' +
-          port +
-          '/' +
-          database,
+        PROMOTIONS_REC_TEST_DATABASE_URL: testUrl,
       },
       timeout: 120000,
     },
   );
+  if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {
   if (created) {
     try {
-      docker(['rm', '-f', name]);
+      const label = docker([
+        'inspect',
+        '--format',
+        '{{index .Config.Labels "g6.promotions.rec.fixture"}}',
+        name,
+      ]);
+      if (label === id) {
+        docker(['rm', '-f', name]);
+      }
     } catch {
-      // Container already removed by --rm.
+      // Container may already be removed by --rm.
     }
+    const remaining = docker([
+      'ps',
+      '-aq',
+      '--filter',
+      'label=g6.promotions.rec.fixture=' + id,
+    ]);
+    if (remaining !== '') {
+      process.exitCode = 1;
+      throw new Error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
+    }
+    console.info('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
   }
 }

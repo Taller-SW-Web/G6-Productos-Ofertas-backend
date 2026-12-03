@@ -443,100 +443,214 @@ export class PromotionsQueryService {
     const requestTimeoutMs = this.recommendationsTimeouts.requestTimeoutMs;
     const contextTimeoutMs = this.recommendationsTimeouts.contextTimeoutMs;
     const requestDeadlineAt = performance.now() + requestTimeoutMs;
-    return withDeadline(async (deadlineSignal) => {
-      const signal = AbortSignal.any([clientSignal, deadlineSignal]);
-      const ensureBudget = () => {
-        signal.throwIfAborted();
-        if (requestDeadlineAt - performance.now() <= 0)
-          throw new PromotionsDependencyTimeout();
-      };
-      ensureBudget();
-      if (
-        !(await this.persistence.read(
-          (r, beforeQuery) => r.queries.hasActiveRules(now, beforeQuery),
-          { deadlineAt: requestDeadlineAt, signal },
-        ))
-      ) {
-        return { recommendations: [] };
+    const observeStage = async <T>(
+      stage: string,
+      upstream: string | undefined,
+      deadlineAt: number,
+      deadlineMs: number,
+      work: () => Promise<T>,
+    ): Promise<T> => {
+      const started = performance.now();
+      try {
+        const result = await work();
+        try {
+          this.logger.commercialStage({
+            correlationId,
+            operation: 'obtenerRecomendaciones',
+            upstream,
+            stage,
+            durationMs: performance.now() - started,
+            outcome: 'success',
+            deadlineMs,
+            budgetRemainingMs: Math.max(0, deadlineAt - performance.now()),
+          });
+        } catch {
+          // Telemetry must never alter commercial results.
+        }
+        return result;
+      } catch (error) {
+        const timeout = error instanceof PromotionsDependencyTimeout;
+        const cancelled =
+          !timeout &&
+          (clientSignal.aborted ||
+            (error instanceof Error && error.name === 'AbortError'));
+        try {
+          this.logger.commercialStage({
+            correlationId,
+            operation: 'obtenerRecomendaciones',
+            upstream,
+            stage,
+            durationMs: performance.now() - started,
+            outcome: timeout
+              ? 'timeout'
+              : cancelled
+                ? 'cancelled'
+                : error instanceof CommercialDependencyError
+                  ? 'http_error'
+                  : 'internal_error',
+            errorCode: timeout
+              ? 'SERVICIO_NO_DISPONIBLE'
+              : cancelled
+                ? 'CLIENT_CANCELLED'
+                : error instanceof CommercialDependencyError
+                  ? 'COMMERCIAL_DEPENDENCY_ERROR'
+                  : 'INTERNAL_ERROR',
+            deadlineMs,
+            budgetRemainingMs: Math.max(0, deadlineAt - performance.now()),
+          });
+        } catch {
+          // Telemetry must never alter commercial results.
+        }
+        throw error;
       }
-      ensureBudget();
-      const commercialDeadlineAt = Math.min(
-        performance.now() + contextTimeoutMs,
-        requestDeadlineAt,
-      );
-      const commercialRemainingMs = Math.floor(
-        commercialDeadlineAt - performance.now(),
-      );
-      if (commercialRemainingMs <= 0) throw new PromotionsDependencyTimeout();
-      const commercialTrace: CommercialReadContext = {
-        correlationId,
-        at: now,
-        deadlineAt: commercialDeadlineAt,
-        deadlineMs: commercialRemainingMs,
-        observe: (event) =>
-          this.logger.commercialStage({ correlationId, ...event }),
-      };
-      const origin = await this.facts.recommendationOrigin(
-        product,
-        channel,
-        signal,
-        commercialTrace,
-      );
-      ensureBudget();
-      if (!origin.active || !origin.channelEligible) {
-        return { recommendations: [] };
-      }
-      const rules = await this.persistence.read(
-        (r, beforeQuery) =>
-          r.queries.matchingRules(product, origin.categoryId, now, beforeQuery),
-        {
-          deadlineAt: Math.min(requestDeadlineAt, commercialDeadlineAt),
-          signal,
-        },
-      );
-      ensureBudget();
-      if (commercialDeadlineAt - performance.now() <= 0)
-        throw new PromotionsDependencyTimeout();
-      const facts = await this.facts.recommendationProducts(
-        [...new Set(rules.flatMap((r) => r.items.map((i) => i.productId)))],
-        channel,
-        signal,
-        commercialTrace,
-      );
-      ensureBudget();
-      if (rules.some((r) => r.items.some((i) => !facts.has(i.productId))))
-        throw new CommercialDependencyError(
-          'recomendaciones',
-          'Catálogo/Inventario',
-          'respuesta completa de elegibilidad/disponibilidad; distinguir ausencia confirmada de fallo técnico',
-        );
-      const candidates = rules.flatMap((r) =>
-        r.items.flatMap((i) => {
-          const f = facts.get(i.productId);
-          return f
-            ? [
+    };
+
+    return observeStage(
+      'recommendations_total',
+      undefined,
+      requestDeadlineAt,
+      requestTimeoutMs,
+      () =>
+        withDeadline(async (deadlineSignal) => {
+          const signal = AbortSignal.any([clientSignal, deadlineSignal]);
+          const ensureBudget = () => {
+            signal.throwIfAborted();
+            if (requestDeadlineAt - performance.now() <= 0)
+              throw new PromotionsDependencyTimeout();
+          };
+          ensureBudget();
+          if (
+            !(await observeStage(
+              'recommendations_active_rules',
+              'postgres',
+              requestDeadlineAt,
+              requestTimeoutMs,
+              () =>
+                this.persistence.read(
+                  (r, beforeQuery) =>
+                    r.queries.hasActiveRules(now, beforeQuery),
+                  { deadlineAt: requestDeadlineAt, signal },
+                ),
+            ))
+          ) {
+            return { recommendations: [] };
+          }
+          ensureBudget();
+          const commercialDeadlineAt = Math.min(
+            performance.now() + contextTimeoutMs,
+            requestDeadlineAt,
+          );
+          const commercialRemainingMs = Math.floor(
+            commercialDeadlineAt - performance.now(),
+          );
+          if (commercialRemainingMs <= 0)
+            throw new PromotionsDependencyTimeout();
+          const commercialTrace: CommercialReadContext = {
+            correlationId,
+            at: now,
+            deadlineAt: commercialDeadlineAt,
+            deadlineMs: commercialRemainingMs,
+            observe: (event) =>
+              this.logger.commercialStage({ correlationId, ...event }),
+          };
+          const origin = await observeStage(
+            'recommendations_origin',
+            'catalog',
+            commercialDeadlineAt,
+            commercialRemainingMs,
+            () =>
+              this.facts.recommendationOrigin(
+                product,
+                channel,
+                signal,
+                commercialTrace,
+              ),
+          );
+          ensureBudget();
+          if (!origin.active || !origin.channelEligible) {
+            return { recommendations: [] };
+          }
+          const rulesDeadlineAt = Math.min(
+            requestDeadlineAt,
+            commercialDeadlineAt,
+          );
+          const rules = await observeStage(
+            'recommendations_matching_rules',
+            'postgres',
+            rulesDeadlineAt,
+            commercialRemainingMs,
+            () =>
+              this.persistence.read(
+                (r, beforeQuery) =>
+                  r.queries.matchingRules(
+                    product,
+                    origin.categoryId,
+                    now,
+                    beforeQuery,
+                  ),
                 {
-                  productId: i.productId,
-                  type: r.recommendationType,
-                  priority: r.priority,
-                  order: i.itemOrder,
-                  ruleId: r.id,
-                  ...f,
+                  deadlineAt: rulesDeadlineAt,
+                  signal,
                 },
-              ]
-            : [];
-        }),
-      );
-      return {
-        recommendations: rankRecommendations(candidates, product).map((c) => ({
-          product_id: c.productId,
-          type: c.type,
-          rule_priority: c.priority,
-          presentation_order: c.order,
-          current_price: c.currentPrice,
-          availability: c.availability,
-        })),
-      };
-    }, requestTimeoutMs);
+              ),
+          );
+          ensureBudget();
+          if (commercialDeadlineAt - performance.now() <= 0)
+            throw new PromotionsDependencyTimeout();
+          const facts = await observeStage(
+            'recommendations_products',
+            'catalog',
+            commercialDeadlineAt,
+            commercialRemainingMs,
+            () =>
+              this.facts.recommendationProducts(
+                [
+                  ...new Set(
+                    rules.flatMap((r) => r.items.map((i) => i.productId)),
+                  ),
+                ],
+                channel,
+                signal,
+                commercialTrace,
+              ),
+          );
+          ensureBudget();
+          if (rules.some((r) => r.items.some((i) => !facts.has(i.productId))))
+            throw new CommercialDependencyError(
+              'recomendaciones',
+              'Catálogo/Inventario',
+              'respuesta completa de elegibilidad/disponibilidad; distinguir ausencia confirmada de fallo técnico',
+            );
+          const candidates = rules.flatMap((r) =>
+            r.items.flatMap((i) => {
+              const f = facts.get(i.productId);
+              return f
+                ? [
+                    {
+                      productId: i.productId,
+                      type: r.recommendationType,
+                      priority: r.priority,
+                      order: i.itemOrder,
+                      ruleId: r.id,
+                      ...f,
+                    },
+                  ]
+                : [];
+            }),
+          );
+          return {
+            recommendations: rankRecommendations(candidates, product).map(
+              (c) => ({
+                product_id: c.productId,
+                type: c.type,
+                rule_priority: c.priority,
+                presentation_order: c.order,
+                current_price: c.currentPrice,
+                availability: c.availability,
+              }),
+            ),
+          };
+        }, requestTimeoutMs),
+    );
   }
 }

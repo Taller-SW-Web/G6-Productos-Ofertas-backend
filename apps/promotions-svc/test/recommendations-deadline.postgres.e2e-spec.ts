@@ -69,17 +69,29 @@ const isLocal = connectionString.startsWith(
       expect(check.rows[0]?.ok).toBe(1);
     });
 
-    it('C. accumulated budget across two statements enforces remaining time on second query', async () => {
-      const deadlineAt = performance.now() + 140;
+    it('C. accumulated budget across two statements enforces remaining time on second query (600ms total, 350ms + 350ms)', async () => {
+      const deadlineAt = performance.now() + 600;
+      let firstSucceeded = false;
+      let secondStarted = false;
+      let secondTimeoutMs: number | undefined;
       let secondErr: unknown;
       try {
         await inPromotionsTransaction(
           pool,
           async (client) => {
             await configureStatementBudget(client, { deadlineAt });
-            await client.query('SELECT pg_sleep(0.07)');
+            await client.query('SELECT pg_sleep(0.35)');
+            firstSucceeded = true;
             await configureStatementBudget(client, { deadlineAt });
-            await client.query('SELECT pg_sleep(0.2)');
+            const res = await client.query('SHOW statement_timeout');
+            const raw = String(res.rows[0]?.statement_timeout ?? '');
+            secondTimeoutMs = raw.endsWith('ms')
+              ? Number.parseFloat(raw)
+              : raw.endsWith('s')
+                ? Number.parseFloat(raw) * 1000
+                : Number.NaN;
+            secondStarted = true;
+            await client.query('SELECT pg_sleep(0.35)');
           },
           true,
           { deadlineAt },
@@ -87,14 +99,31 @@ const isLocal = connectionString.startsWith(
       } catch (err) {
         secondErr = err;
       }
+      expect(firstSucceeded).toBe(true);
+      expect(secondStarted).toBe(true);
+      expect(secondTimeoutMs).toBeDefined();
+      expect(secondTimeoutMs!).toBeLessThan(600);
       expect(secondErr).toBeDefined();
       const code = (secondErr as { code?: string }).code;
-      expect(
-        code === '57014' || secondErr instanceof PromotionsDependencyTimeout,
-      ).toBe(true);
+      expect(code).toBe('57014');
       expect(pool.waitingCount).toBe(0);
       const check = await pool.query('SELECT 1 AS ok');
       expect(check.rows[0]?.ok).toBe(1);
+    });
+
+    it('C-control. without recalculating budget, two 350ms queries succeed under a 600ms per-statement timeout', async () => {
+      await inPromotionsTransaction(
+        pool,
+        async (client) => {
+          await client.query(
+            "SELECT set_config('statement_timeout', '600ms', true)",
+          );
+          await client.query('SELECT pg_sleep(0.35)');
+          await client.query('SELECT pg_sleep(0.35)');
+        },
+        true,
+      );
+      expect(pool.waitingCount).toBe(0);
     });
 
     it('D. table lock on disposable table hits lock_timeout (55P03) and recovers pool', async () => {

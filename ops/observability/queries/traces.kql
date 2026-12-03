@@ -1,6 +1,0 @@
-union withsource=Signal AppRequests, AppDependencies, AppTraces, AppExceptions
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
-| where '{Service}' == '*' or AppRoleName == '{Service}'
-| where '{TraceId}' != '' and (OperationId == '{TraceId}' or tostring(Properties['_MS.links']) has '{TraceId}')
-| project TimeGenerated, Signal, AppRoleName, OperationId, ParentId=tostring(column_ifexists('ParentId','')), Name=tostring(column_ifexists('Name','')), ResultCode=tostring(column_ifexists('ResultCode',''))
-| order by TimeGenerated asc

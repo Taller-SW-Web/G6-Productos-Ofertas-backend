@@ -1,15 +1,23 @@
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { execFileSync, spawn } from 'node:child_process';
 import {
-  ORIGIN_ID,
-  REC_1,
-  REC_2,
-  startFixtureServer,
-} from './fixture-server.mjs';
-import { HttpCommercialContext } from '../../../dist/apps/promotions-svc/apps/promotions-svc/src/infrastructure/http/commercial-http.js';
-import { PromotionsQueryService } from '../../../dist/apps/promotions-svc/apps/promotions-svc/src/http/query-service.js';
-import { PromotionsOperationLogger } from '../../../dist/apps/promotions-svc/apps/promotions-svc/src/infrastructure/logging/operation-logger.js';
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { startFixtureServer } from './fixture-server.mjs';
+
+const BASELINE_SHA = 'b97fa0949fffe53c0435e624ec3bc48a7c4607fa';
+const headRoot = process.cwd();
+const headSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+  encoding: 'utf8',
+}).trim();
+const baselineDir = join(tmpdir(), 'g6-h6-baseline-' + Date.now());
 
 function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
@@ -17,184 +25,169 @@ function percentile(sorted, p) {
   return sorted[Math.max(0, Math.min(sorted.length - 1, idx))];
 }
 
-function summarize(samples, totalWallMs, errors, httpCalls) {
-  const sorted = [...samples].sort((a, b) => a - b);
+function summarize(samples, reqsByCorr) {
+  const durations = samples.map((s) => s.durationMs).sort((a, b) => a - b);
+  const errors = samples.filter((s) => s.outcome !== 'success').length;
+  const calls = {
+    catalog: 0,
+    inventory: 0,
+    pricing_single: 0,
+    pricing_batch: 0,
+    aborted: 0,
+  };
+  for (const s of samples) {
+    for (const r of reqsByCorr.get(s.correlationId) ?? []) {
+      if (r.dep in calls) calls[r.dep]++;
+      if (r.aborted) calls.aborted++;
+    }
+  }
+  const totalMs = durations.reduce((a, b) => a + b, 0);
   return {
     samples: samples.length,
-    p50Ms: Number(percentile(sorted, 50).toFixed(2)),
-    p95Ms: Number(percentile(sorted, 95).toFixed(2)),
-    p99Ms: Number(percentile(sorted, 99).toFixed(2)),
-    maxMs: Number((sorted.at(-1) ?? 0).toFixed(2)),
-    throughputRps: Number(((samples.length / totalWallMs) * 1000).toFixed(2)),
+    p50Ms: Number(percentile(durations, 50).toFixed(2)),
+    p95Ms: Number(percentile(durations, 95).toFixed(2)),
+    p99Ms: Number(percentile(durations, 99).toFixed(2)),
+    maxMs: Number((durations.at(-1) ?? 0).toFixed(2)),
+    throughputRps:
+      totalMs > 0 ? Number(((samples.length / totalMs) * 1000).toFixed(2)) : 0,
     errors,
-    httpCalls,
+    errorRate: Number((errors / Math.max(1, samples.length)).toFixed(4)),
+    httpCalls: calls,
   };
 }
 
-const persistence = {
-  async read(fn) {
-    await delay(15);
-    return fn({
-      queries: {
-        hasActiveRules: async () => true,
-        matchingRules: async () => [
-          {
-            id: 'RULE-1',
-            recommendationType: 'CROSS_SELL',
-            priority: 1,
-            items: [
-              { productId: REC_1, itemOrder: 1 },
-              { productId: REC_2, itemOrder: 2 },
-            ],
-          },
-        ],
-      },
+function runVitestAsync(cwd, env) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(
+      process.execPath,
+      [
+        resolve(cwd, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        'scripts/h6/recommendations/candidate-runner.spec.ts',
+      ],
+      { cwd, env: { ...process.env, ...env }, stdio: 'pipe' },
+    );
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => (out += d.toString()));
+    child.stderr.on('data', (d) => (err += d.toString()));
+    child.on('error', rejectPromise);
+    child.on('close', (code) => {
+      if (code !== 0) {
+        rejectPromise(
+          new Error(`Vitest failed (code=${code}): ${err || out}`),
+        );
+        return;
+      }
+      resolvePromise({ out, err });
     });
-  },
-};
-
-function makeReq() {
-  return {
-    query: { productoId: ORIGIN_ID, canal: 'MARKETPLACE' },
-    headers: { 'x-correlation-id': '3201bc5e-c9b5-4fff-81d0-c80827873e2f' },
-    header: (n) =>
-      n.toLowerCase() === 'x-correlation-id'
-        ? '3201bc5e-c9b5-4fff-81d0-c80827873e2f'
-        : undefined,
-    on: () => {},
-    once: () => {},
-    off: () => {},
-    socket: { destroyed: false },
-  };
+  });
 }
 
-async function runCandidate(name, origin, timeouts) {
-  const createSvc = () =>
-    new PromotionsQueryService(
-      persistence,
-      new HttpCommercialContext({ origin, mode: 'RESTRICTED_DEMO' }),
-      { now: () => new Date('2026-12-02T21:32:09Z') },
-      new PromotionsOperationLogger(() => {}),
-      { settings: { recommendationsTimeouts: timeouts } },
-    );
-
-  // 10 cold (recreating service/context each time)
-  const cold = [];
-  let coldErr = 0;
-  const coldStart = performance.now();
-  for (let i = 0; i < 10; i++) {
-    const svc = createSvc();
-    const t0 = performance.now();
-    try {
-      await svc.execute('obtenerRecomendaciones', makeReq());
-    } catch {
-      coldErr++;
-    }
-    cold.push(performance.now() - t0);
-  }
-  const coldWall = performance.now() - coldStart;
-
-  // 20 warm
-  const svcWarm = createSvc();
-  const warm = [];
-  let warmErr = 0;
-  const warmStart = performance.now();
-  for (let i = 0; i < 20; i++) {
-    const t0 = performance.now();
-    try {
-      await svcWarm.execute('obtenerRecomendaciones', makeReq());
-    } catch {
-      warmErr++;
-    }
-    warm.push(performance.now() - t0);
-  }
-  const warmWall = performance.now() - warmStart;
-
-  // 20 concurrent (concurrency=4)
-  const conc = [];
-  let concErr = 0;
-  const concStart = performance.now();
-  for (let batch = 0; batch < 5; batch++) {
-    await Promise.all(
-      Array.from({ length: 4 }, async () => {
-        const t0 = performance.now();
-        try {
-          await svcWarm.execute('obtenerRecomendaciones', makeReq());
-        } catch {
-          concErr++;
-        }
-        conc.push(performance.now() - t0);
-      }),
-    );
-  }
-  const concWall = performance.now() - concStart;
-
-  return {
-    candidate: name,
-    timeouts,
-    cold: summarize(cold, coldWall, coldErr, 0),
-    warm: summarize(warm, warmWall, warmErr, 0),
-    concurrent4: summarize(conc, concWall, concErr, 0),
-    rawSamples: { cold, warm, concurrent4: conc },
-  };
-}
-
-const server = await startFixtureServer({
-  originMs: 976,
-  rec1Ms: 773,
-  rec2Ms: 806,
-  inventoryMs: 1072,
-  pricingSingleMs: 120,
-  pricingBatchMs: 150,
-});
+const server = await startFixtureServer();
+const tempFiles = [];
+let baselineCreated = false;
 
 try {
-  const b = await runCandidate('B (HEAD batch, 4000/6500ms)', server.origin, {
-    contextTimeoutMs: 4000,
-    requestTimeoutMs: 6500,
+  execFileSync('git', ['worktree', 'add', '--detach', baselineDir, BASELINE_SHA], {
+    stdio: 'pipe',
   });
-  const bCalls = server.requests.length;
-  server.requests.length = 0;
-
-  const c = await runCandidate('C (HEAD batch, 5500/6500ms)', server.origin, {
-    contextTimeoutMs: 5500,
-    requestTimeoutMs: 6500,
+  baselineCreated = true;
+  if (!existsSync(join(baselineDir, 'node_modules'))) {
+    symlinkSync(
+      join(headRoot, 'node_modules'),
+      join(baselineDir, 'node_modules'),
+      'junction',
+    );
+  }
+  mkdirSync(join(baselineDir, 'scripts/h6/recommendations'), {
+    recursive: true,
   });
-  const cCalls = server.requests.length;
-  server.requests.length = 0;
-
-  // Transport cancellation check
-  const cancelSvc = new PromotionsQueryService(
-    persistence,
-    new HttpCommercialContext({ origin: server.origin, mode: 'RESTRICTED_DEMO' }),
-    { now: () => new Date('2026-12-02T21:32:09Z') },
-    new PromotionsOperationLogger(() => {}),
-    { settings: { recommendationsTimeouts: { contextTimeoutMs: 4000, requestTimeoutMs: 4500 } } },
+  copyFileSync(
+    resolve(headRoot, 'scripts/h6/recommendations/candidate-runner.spec.ts'),
+    join(baselineDir, 'scripts/h6/recommendations/candidate-runner.spec.ts'),
   );
-  // Force commercial timeout on B (4000ms) or check aborted requests in server
-  const out = {
-    note: 'Controlled local HTTP fixture benchmark (not Azure certification). p99 with n=10..20 has low statistical resolution. Persistence is fixture (does not measure real PgPool).',
-    candidates: {
-      B: { ...b, totalHttpCalls: bCalls },
-      C: { ...c, totalHttpCalls: cCalls },
+
+  const runs = [
+    {
+      candidate: 'A',
+      cwd: baselineDir,
+      ctxMs: 4000,
+      reqMs: 4000,
     },
+    {
+      candidate: 'B',
+      cwd: headRoot,
+      ctxMs: 4000,
+      reqMs: 6500,
+    },
+    {
+      candidate: 'C',
+      cwd: headRoot,
+      ctxMs: 5500,
+      reqMs: 6500,
+    },
+  ];
+
+  const results = {};
+  for (const r of runs) {
+    const outFile = join(tmpdir(), `h6-cand-${r.candidate}-${Date.now()}.json`);
+    tempFiles.push(outFile);
+    await runVitestAsync(r.cwd, {
+      H6_CANDIDATE: r.candidate,
+      H6_FIXTURE_URL: server.origin,
+      H6_OUT_FILE: outFile,
+      H6_CONTEXT_TIMEOUT_MS: String(r.ctxMs),
+      H6_REQUEST_TIMEOUT_MS: String(r.reqMs),
+    });
+    const parsed = JSON.parse(readFileSync(outFile, 'utf8'));
+    const reqsByCorr = new Map();
+    for (const req of server.requests) {
+      const list = reqsByCorr.get(req.correlationId) ?? [];
+      list.push(req);
+      reqsByCorr.set(req.correlationId, list);
+    }
+    const byScenario = (name) =>
+      summarize(
+        parsed.samples.filter((s) => s.scenario === name),
+        reqsByCorr,
+      );
+    results[r.candidate] = {
+      recreated_context: byScenario('recreated_context'),
+      warm: byScenario('warm'),
+      concurrent_4: byScenario('concurrent_4'),
+      sampleCount: parsed.samples.length,
+    };
+    server.requests.length = 0;
+  }
+
+  const report = {
+    baselineSha: BASELINE_SHA,
+    headSha,
+    note: 'Controlled local HTTP fixture benchmark (not Azure certification). p99 with n=10..20 has low statistical resolution. Persistence is fixture (does not measure real PgPool).',
+    results,
   };
   writeFileSync(
-    resolve('scripts/h6/recommendations/benchmark-results.json'),
-    JSON.stringify(out, null, 2),
+    resolve(headRoot, 'scripts/h6/recommendations/benchmark-results.json'),
+    JSON.stringify(report, null, 2),
   );
-  console.log(
-    JSON.stringify({
-      B_cold_p50: b.cold.p50Ms,
-      B_cold_err: b.cold.errors,
-      C_cold_p50: c.cold.p50Ms,
-      C_cold_err: c.cold.errors,
-      C_warm_p95: c.warm.p95Ms,
-      C_conc_p95: c.concurrent4.p95Ms,
-      C_totalCalls: cCalls,
-    }),
-  );
-  void cancelSvc;
+  console.log(JSON.stringify(results));
 } finally {
   await server.close();
+  for (const f of tempFiles) {
+    try {
+      rmSync(f, { force: true });
+    } catch {
+      // ignore
+    }
+  }
+  if (baselineCreated) {
+    try {
+      execFileSync('git', ['worktree', 'remove', '--force', baselineDir], {
+        stdio: 'pipe',
+      });
+    } catch {
+      // ignore
+    }
+  }
 }

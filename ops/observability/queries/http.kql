@@ -1,7 +1,0 @@
-AppRequests
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
-| where '{Service}' == '*' or AppRoleName == '{Service}'
-| extend ServerError = toint(ResultCode) between (500 .. 599)
-| where '{Result}' == '*' or ('{Result}' == '5xx' and ServerError) or ('{Result}' == 'other' and not(ServerError))
-| summarize Requests=sum(ItemCount), Errors5xx=sumif(ItemCount, ServerError), P50Ms=percentile(DurationMs, 50), P95Ms=percentile(DurationMs, 95) by AppRoleName, bin(TimeGenerated, 5m)
-| order by TimeGenerated asc

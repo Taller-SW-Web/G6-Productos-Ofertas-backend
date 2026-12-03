@@ -1,5 +1,0 @@
-AppDependencies
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
-| where '{Service}' == '*' or AppRoleName == '{Service}'
-| where DependencyType has 'ServiceBus' or tostring(Properties['messaging.system']) == 'azure_service_bus' or tostring(Properties['az.namespace']) == 'Microsoft.ServiceBus'
-| summarize Calls=sum(ItemCount), Failures=sumif(ItemCount, Success == false), P95Ms=percentile(DurationMs,95) by AppRoleName, Name, Queue=tostring(Properties['messaging.destination.name'])
