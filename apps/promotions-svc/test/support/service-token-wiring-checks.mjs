@@ -68,11 +68,13 @@ export async function verifyServiceTokenWiring(
   const nativeFetch = globalThis.fetch;
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://fixture');
-    const scope = req.url.startsWith('/api/v1/precios/')
-      ? 'precios:leer'
-      : req.url.includes('/inventario/')
-        ? 'inventario:disponibilidad:leer'
-        : 'catalogo:leer';
+    const scope =
+      url.pathname === '/api/v1/precios' ||
+      url.pathname.startsWith('/api/v1/precios/')
+        ? 'precios:leer'
+        : req.url.includes('/inventario/')
+          ? 'inventario:disponibilidad:leer'
+          : 'catalogo:leer';
     received.push({
       path: req.url,
       authorization: req.headers.authorization,
@@ -95,10 +97,32 @@ export async function verifyServiceTokenWiring(
     const sku = url.pathname.split('/').at(-1);
     const recommended = productId !== 'WIRING-P';
     if (fault === 'missing-price' && scope === 'precios:leer') {
+      if (url.pathname === '/api/v1/precios') {
+        res.end(JSON.stringify({ items: [] }));
+        return;
+      }
       res.statusCode = 404;
       res.end(JSON.stringify({ status: 404, code: 'PRECIO_NO_ENCONTRADO' }));
       return;
     }
+    const priceDto = (targetSku) => ({
+      sku: targetSku,
+      precio_regular:
+        targetSku === 'WIRING-SKU' ? 100 : targetSku.endsWith('-2') ? 20 : 30,
+      precio_oferta:
+        targetSku === 'WIRING-SKU'
+          ? 80
+          : targetSku.endsWith('-2')
+            ? null
+            : 24,
+      currency: 'PEN',
+      channel_id: null,
+      valid_from: '2026-01-01T00:00:00Z',
+      valid_until: fault === 'expired-price' ? '2026-10-22T12:00:00Z' : null,
+      price_version: 1,
+      vigencia_id: 'WIRING-V',
+      origen: 'PRODUCTO',
+    });
     const body = req.url.includes('/contexto')
       ? {
           sku: 'WIRING-SKU',
@@ -122,22 +146,16 @@ export async function verifyServiceTokenWiring(
                       : 'DISPONIBLE',
               })),
           }
-        : req.url.includes('/precios/')
+        : url.pathname === '/api/v1/precios'
           ? {
-              sku,
-              precio_regular:
-                sku === 'WIRING-SKU' ? 100 : sku.endsWith('-2') ? 20 : 30,
-              precio_oferta:
-                sku === 'WIRING-SKU' ? 80 : sku.endsWith('-2') ? null : 24,
-              currency: 'PEN',
-              channel_id: null,
-              valid_from: '2026-01-01T00:00:00Z',
-              valid_until:
-                fault === 'expired-price' ? '2026-10-22T12:00:00Z' : null,
-              price_version: 1,
-              vigencia_id: 'WIRING-V',
-              origen: 'PRODUCTO',
+              items: url.searchParams
+                .get('skus')
+                .split(',')
+                .filter(Boolean)
+                .map(priceDto),
             }
+          : req.url.includes('/precios/')
+            ? priceDto(sku)
           : {
               product_id: productId,
               name: 'Fixture',

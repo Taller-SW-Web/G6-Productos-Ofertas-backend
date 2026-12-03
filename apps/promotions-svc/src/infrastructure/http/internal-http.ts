@@ -5,6 +5,7 @@ import { PromotionsDependencyTimeout } from '../resilience/deadline.js';
 export type InternalOperation =
   | 'obtenerProducto'
   | 'obtenerContextoSku'
+  | 'consultarPrecios'
   | 'obtenerPrecioSku'
   | 'consultarDisponibilidadComercial'
   | 'obtenerEvidenciaReservaCuponInterno'
@@ -34,6 +35,11 @@ export const internalOperations: Readonly<
     service: 'catalog',
     scope: 'catalogo:leer',
     missing: 'SKU_NO_ENCONTRADO',
+  },
+  consultarPrecios: {
+    service: 'pricing',
+    scope: 'precios:leer',
+    missing: '',
   },
   obtenerPrecioSku: {
     service: 'pricing',

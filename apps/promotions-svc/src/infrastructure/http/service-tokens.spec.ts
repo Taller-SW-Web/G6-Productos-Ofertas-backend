@@ -148,6 +148,10 @@ describe('Promotions own G7 client_credentials (explicit contract fixture)', () 
       { ...request, operationId: 'obtenerPrecioSku', scope: 'precios:leer' },
       signal(),
     );
+    await tokens(
+      { ...request, operationId: 'consultarPrecios', scope: 'precios:leer' },
+      signal(),
+    );
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 

@@ -86,17 +86,24 @@ async function fixture(
                 url.pathname.slice('/api/v1/productos/'.length),
               ),
             )
-          : url.pathname.startsWith('/api/v1/precios/')
-            ? price(
-                decodeURIComponent(
-                  url.pathname.slice('/api/v1/precios/skus/'.length),
-                ),
-              )
-            : {
+          : url.pathname === '/api/v1/precios'
+            ? {
                 items: (url.searchParams.get('skus') ?? '')
                   .split(',')
-                  .map((sku) => ({ sku, status: 'STOCK_BAJO' })),
-              };
+                  .filter(Boolean)
+                  .map((sku) => price(sku)),
+              }
+            : url.pathname.startsWith('/api/v1/precios/')
+              ? price(
+                  decodeURIComponent(
+                    url.pathname.slice('/api/v1/precios/skus/'.length),
+                  ),
+                )
+              : {
+                  items: (url.searchParams.get('skus') ?? '')
+                    .split(',')
+                    .map((sku) => ({ sku, status: 'STOCK_BAJO' })),
+                };
     const result = change(url, raw);
     const send = () => {
       response.writeHead(result.status ?? 200, {
@@ -250,9 +257,13 @@ describe('Candidate commercial HTTP client #72/#73', () => {
       expect(new Set(traces)).toEqual(new Set([context.correlationId]));
       expect(
         calls
-          .filter((u) => u.pathname.includes('/precios/'))
-          .map((u) => u.searchParams.get('at')),
-      ).toEqual([at, at]);
+          .filter((u) => u.pathname === '/api/v1/precios')
+          .map((u) => ({
+            skus: u.searchParams.get('skus'),
+            canal: u.searchParams.get('canal'),
+            at: u.searchParams.get('at'),
+          })),
+      ).toEqual([{ skus: 'S-P,S-Q', canal: 'MARKETPLACE', at }]);
     });
   });
   it('keeps concurrent basket correlations isolated without shared request state', async () => {
@@ -398,12 +409,19 @@ describe('Candidate commercial HTTP client #72/#73', () => {
           availability: 'DISPONIBLE',
           currentPrice: 50,
         });
-        const instants = calls
-          .filter((u) => u.pathname.includes('/precios/'))
-          .map((u) => u.searchParams.get('at'));
-        expect(new Set(instants).size).toBe(1);
+        const pricingCalls = calls.filter(
+          (u) => u.pathname === '/api/v1/precios',
+        );
+        expect(pricingCalls).toHaveLength(1);
+        expect(pricingCalls[0].searchParams.get('skus')).toBe('SKU-A,SKU-B');
+        expect(pricingCalls[0].searchParams.get('canal')).toBe('MARKETPLACE');
+        expect(pricingCalls[0].searchParams.get('at')).toBeTruthy();
         expect(
-          calls.some((u) => u.searchParams.get('skus') === 'SKU-A,SKU-B'),
+          calls.some(
+            (u) =>
+              u.pathname === '/api/v1/inventario/disponibilidad/comercial' &&
+              u.searchParams.get('skus') === 'SKU-A,SKU-B',
+          ),
         ).toBe(true);
       },
       (url, body) => ({
@@ -424,9 +442,14 @@ describe('Candidate commercial HTTP client #72/#73', () => {
                   { sku: 'SKU-B', status: 'STOCK_BAJO' },
                 ],
               }
-            : url.pathname.endsWith('SKU-A')
-              ? { ...price('SKU-A'), precio_oferta: 70 }
-              : { ...price('SKU-B'), precio_oferta: 50 },
+            : url.pathname === '/api/v1/precios'
+              ? {
+                  items: [
+                    { ...price('SKU-A'), precio_oferta: 70 },
+                    { ...price('SKU-B'), precio_oferta: 50 },
+                  ],
+                }
+              : body,
       }),
     );
   });
@@ -478,9 +501,9 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         ).toMatchObject({ availability: 'STOCK_BAJO', currentPrice: 80 });
         expect(
           calls
-            .filter((u) => u.pathname.includes('/precios/'))
-            .map((u) => u.pathname),
-        ).toEqual(['/api/v1/precios/skus/A']);
+            .filter((u) => u.pathname.startsWith('/api/v1/precios'))
+            .map((u) => `${u.pathname}?skus=${u.searchParams.get('skus')}`),
+        ).toEqual(['/api/v1/precios?skus=A']);
       },
       (url, body) => ({
         body: url.pathname.includes('/productos/')
@@ -504,25 +527,169 @@ describe('Candidate commercial HTTP client #72/#73', () => {
       }),
     );
   });
-  it('excludes a legitimate missing price but propagates a technical pricing failure', async () => {
-    for (const status of [404, 503])
+  it('excludes a legitimate missing price in batch response but propagates technical pricing failures', async () => {
+    for (const scenario of [
+      { status: 200, body: { items: [] }, missing: true },
+      {
+        status: 404,
+        body: { status: 404, code: 'PRECIO_NO_ENCONTRADO' },
+        missing: false,
+      },
+      {
+        status: 503,
+        body: { status: 503, code: 'SERVICIO_NO_DISPONIBLE' },
+        missing: false,
+      },
+    ])
       await fixture(
         async (client) => {
           const response = client.recommendationProducts(['P'], 'MARKETPLACE');
-          if (status === 404) expect((await response).get('P')).toBeNull();
+          if (scenario.missing) expect((await response).get('P')).toBeNull();
           else
             await expect(response).rejects.toBeInstanceOf(
               CommercialDependencyError,
             );
         },
         (url, body) => ({
-          status: url.pathname.includes('/precios/') ? status : 200,
-          body:
-            url.pathname.includes('/precios/') && status === 404
-              ? { status: 404, code: 'PRECIO_NO_ENCONTRADO' }
-              : body,
+          status: url.pathname === '/api/v1/precios' ? scenario.status : 200,
+          body: url.pathname === '/api/v1/precios' ? scenario.body : body,
         }),
       );
+  });
+  it('ignores a missing variant price when another positive variant is priced in batch', async () => {
+    await fixture(
+      async (client) => {
+        const result = await client.recommendationProducts(
+          ['P', 'Q'],
+          'MARKETPLACE',
+        );
+        expect(result.get('P')).toEqual({
+          active: true,
+          channelEligible: true,
+          availability: 'DISPONIBLE',
+          currentPrice: 90,
+        });
+        expect(result.get('Q')).toBeNull();
+      },
+      (url, body) => ({
+        body:
+          url.pathname === '/api/v1/productos/P'
+            ? {
+                ...simple('P'),
+                tiene_variantes: true,
+                sku_base: null,
+                variants: [
+                  { variant_id: 'A', sku: 'SKU-A' },
+                  { variant_id: 'B', sku: 'SKU-B' },
+                ],
+              }
+            : url.pathname.includes('/inventario/')
+              ? {
+                  items: [
+                    { sku: 'SKU-A', status: 'DISPONIBLE' },
+                    { sku: 'SKU-B', status: 'STOCK_BAJO' },
+                    { sku: 'S-Q', status: 'DISPONIBLE' },
+                  ],
+                }
+              : url.pathname === '/api/v1/precios'
+                ? {
+                    items: [
+                      {
+                        ...price('SKU-B'),
+                        precio_regular: 90,
+                        precio_oferta: null,
+                      },
+                    ],
+                  }
+                : body,
+      }),
+    );
+  });
+  it.each([
+    { label: 'non-array items', body: { items: 'invalid' } },
+    { label: 'unexpected sku', body: { items: [price('OTHER-SKU')] } },
+    {
+      label: 'duplicate sku',
+      body: { items: [price('S-P'), price('S-P')] },
+    },
+    {
+      label: 'incoherent channel',
+      body: { items: [{ ...price('S-P'), channel_id: 'RETAIL' }] },
+    },
+    {
+      label: 'expired validity',
+      body: { items: [{ ...price('S-P'), valid_until: at }] },
+    },
+    {
+      label: 'offer above regular',
+      body: { items: [{ ...price('S-P'), precio_oferta: 101 }] },
+    },
+  ])(
+    'rejects invalid batch price response ($label)',
+    async ({ body: batchBody }) => {
+      await fixture(
+        async (client) => {
+          await expect(
+            client.recommendationProducts(['P'], 'MARKETPLACE', undefined, {
+              at,
+            }),
+          ).rejects.toBeInstanceOf(CommercialDependencyError);
+        },
+        (url, body) => ({
+          body: url.pathname === '/api/v1/precios' ? batchBody : body,
+        }),
+      );
+    },
+  );
+  it('chunks more than 100 positive SKUs into batches of 100 with the same instant and channel', async () => {
+    const skus = Array.from(
+      { length: 105 },
+      (_, i) => `SKU-${String(i).padStart(3, '0')}`,
+    );
+    await fixture(
+      async (client, calls) => {
+        const result = await client.recommendationProducts(
+          ['P'],
+          'MARKETPLACE',
+          undefined,
+          { at },
+        );
+        expect(result.get('P')).toEqual({
+          active: true,
+          channelEligible: true,
+          availability: 'STOCK_BAJO',
+          currentPrice: 80,
+        });
+        const pricingCalls = calls.filter(
+          (u) => u.pathname === '/api/v1/precios',
+        );
+        expect(pricingCalls).toHaveLength(2);
+        expect(
+          pricingCalls[0].searchParams.get('skus')!.split(','),
+        ).toHaveLength(100);
+        expect(
+          pricingCalls[1].searchParams.get('skus')!.split(','),
+        ).toHaveLength(5);
+        expect(
+          new Set(pricingCalls.map((u) => u.searchParams.get('at'))),
+        ).toEqual(new Set([at]));
+        expect(
+          pricingCalls.every(
+            (u) => u.searchParams.get('canal') === 'MARKETPLACE',
+          ),
+        ).toBe(true);
+      },
+      (url, body) => ({
+        body: url.pathname.includes('/productos/')
+          ? {
+              ...simple('P'),
+              tiene_variantes: true,
+              sku_base: null,
+              variants: skus.map((sku) => ({ variant_id: 'V-' + sku, sku })),
+            }
+          : body,
+      }),
+    );
   });
   it('rejects mixed currencies across positive candidates', async () => {
     await fixture(
@@ -532,9 +699,12 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         ).rejects.toBeInstanceOf(CommercialDependencyError);
       },
       (url, body) => ({
-        body: url.pathname.endsWith('S-Q')
-          ? { ...price('S-Q'), currency: 'USD' }
-          : body,
+        body:
+          url.pathname === '/api/v1/precios'
+            ? {
+                items: [price('S-P'), { ...price('S-Q'), currency: 'USD' }],
+              }
+            : body,
       }),
     );
   });
