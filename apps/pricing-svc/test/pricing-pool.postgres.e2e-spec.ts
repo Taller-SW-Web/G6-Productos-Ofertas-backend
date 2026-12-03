@@ -2,6 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { sql } from 'drizzle-orm';
 import { performance } from 'node:perf_hooks';
 import { PricingDatabase } from '../src/persistence/pricing.database.js';
+import { PricingRepository } from '../src/persistence/pricing.repository.js';
+import { PricingPersistenceError } from '../src/persistence/persistence.error.js';
 import { validateEnvironment } from '../src/config/environment.js';
 import { IsolatedPostgres } from './isolated-postgres.js';
 
@@ -88,5 +90,45 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         await postgres.stop();
       }
     }, 105_000);
+
+    it('applies local idle_in_transaction_session_timeout and recovers after backend termination', async () => {
+      const postgres = new IsolatedPostgres();
+      let database: PricingDatabase | undefined;
+      try {
+        await postgres.start();
+        database = new PricingDatabase(
+          validateEnvironment({
+            NODE_ENV: 'test',
+            PORT: '3002',
+            DATABASE_URL: postgres.runtimeUrl,
+          }),
+        );
+        const repository = new PricingRepository(database);
+        await expect(
+          repository.transaction(async (tx) => {
+            const setting = await tx.execute<{ current_setting: string }>(
+              sql`SELECT current_setting('idle_in_transaction_session_timeout')`,
+            );
+            expect(setting.rows[0]?.current_setting).toBe('10s');
+            const pidRow = await tx.execute<{ pid: number }>(
+              sql`SELECT pg_backend_pid() AS pid`,
+            );
+            const pid = pidRow.rows[0]!.pid;
+            await postgres.admin!.query('SELECT pg_terminate_backend($1)', [
+              pid,
+            ]);
+            await tx.execute(sql`SELECT 1`);
+          }),
+        ).rejects.toBeInstanceOf(PricingPersistenceError);
+
+        await expect(database.check()).resolves.toBe(true);
+        const state = database.poolState();
+        expect(state.waiting).toBe(0);
+        expect(state.total).toBeLessThanOrEqual(state.limit);
+      } finally {
+        await database?.onApplicationShutdown();
+        await postgres.stop();
+      }
+    });
   },
 );

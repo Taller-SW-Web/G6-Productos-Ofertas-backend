@@ -9,7 +9,7 @@ import {
 export const PRICING_CONFIG = Symbol('PRICING_CONFIG');
 
 export const pricingPoolDefaults = {
-  max: 5,
+  max: 2,
   connectionTimeoutMillis: 2000,
   statementTimeoutMillis: 2000,
   idleTransactionTimeoutMillis: 10_000,
