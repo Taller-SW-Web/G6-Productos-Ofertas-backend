@@ -227,11 +227,24 @@ try {
     );
     const payload = JSON.parse(readFileSync(outFile, 'utf8'));
     allSamples24[run.candidate] = payload.samples;
-    results24[run.candidate] = summarizeCandidate(
-      payload.samples,
-      payload.wallMsByScenario,
-      server.requests,
-    );
+    const reqsByCorr24 = new Map();
+    for (const req of server.requests) {
+      const list = reqsByCorr24.get(req.correlationId) ?? [];
+      list.push(req);
+      reqsByCorr24.set(req.correlationId, list);
+    }
+    const byScenario24 = (name) =>
+      summarize(
+        payload.samples.filter((s) => s.scenario === name),
+        payload.wallMsByScenario[name] ?? 0,
+        reqsByCorr24,
+      );
+    results24[run.candidate] = {
+      recreated_context: byScenario24('recreated_context'),
+      warm: byScenario24('warm'),
+      concurrent_4: byScenario24('concurrent_4'),
+      sampleCount: payload.samples.length,
+    };
     server.requests.length = 0;
   }
 
