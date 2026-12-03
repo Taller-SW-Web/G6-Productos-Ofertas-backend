@@ -472,6 +472,7 @@ export class PromotionsQueryService {
         const timeout =
           error instanceof PromotionsDependencyTimeout ||
           (error instanceof CommercialDependencyError &&
+            'isTimeout' in error &&
             error.isTimeout === true);
         const cancelled =
           !timeout &&
