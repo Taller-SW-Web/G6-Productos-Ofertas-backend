@@ -211,7 +211,6 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async processNext() {
-    const leaseMs = 60_000;
     const claimed = await this.repository.transaction(async (tx) => {
       // La migración de importación puede aplicarse después de desplegar lecturas.
       if (!this.importSchemaReady) {
@@ -224,7 +223,6 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
         if (!rows[0]?.compatible) return null;
         this.importSchemaReady = true;
       }
-      const leaseCutoff = new Date(Date.now() - leaseMs);
       const [job] = await tx
         .select()
         .from(bulkPriceJobs)
@@ -235,7 +233,7 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
               eq(bulkPriceJobs.status, 'QUEUED'),
               and(
                 eq(bulkPriceJobs.status, 'PROCESSING'),
-                lt(bulkPriceJobs.updatedAt, leaseCutoff),
+                lt(bulkPriceJobs.updatedAt, sql`now() - interval '60 seconds'`),
               ),
             ),
           ),
