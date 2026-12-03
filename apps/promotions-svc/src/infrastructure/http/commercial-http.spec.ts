@@ -86,7 +86,14 @@ async function fixture(
                 url.pathname.slice('/api/v1/productos/'.length),
               ),
             )
-          : url.pathname.startsWith('/api/v1/precios/')
+          : url.pathname === '/api/v1/precios'
+            ? {
+                items: (url.searchParams.get('skus') ?? '')
+                  .split(',')
+                  .filter(Boolean)
+                  .map((sku) => price(sku)),
+              }
+            : url.pathname.startsWith('/api/v1/precios/')
             ? price(
                 decodeURIComponent(
                   url.pathname.slice('/api/v1/precios/skus/'.length),
@@ -221,7 +228,19 @@ describe('Candidate commercial HTTP client #72/#73', () => {
           ).rejects.toBeInstanceOf(CommercialInputError);
         },
         (url, body) =>
-          url.pathname.startsWith('/api/v1/precios/')
+          url.pathname === '/api/v1/precios'
+            ? {
+                body: {
+                  items: (url.searchParams.get('skus') ?? '')
+                    .split(',')
+                    .filter(Boolean)
+                    .map((sku) => ({
+                      ...price(sku),
+                      valid_from: '2026-10-20T00:00:00Z',
+                    })),
+                },
+              }
+            : url.pathname.startsWith('/api/v1/precios/')
             ? pricingResponse
             : { body },
       );
@@ -250,9 +269,9 @@ describe('Candidate commercial HTTP client #72/#73', () => {
       expect(new Set(traces)).toEqual(new Set([context.correlationId]));
       expect(
         calls
-          .filter((u) => u.pathname.includes('/precios/'))
+          .filter((u) => u.pathname.includes('/precios'))
           .map((u) => u.searchParams.get('at')),
-      ).toEqual([at, at]);
+      ).toEqual([at]);
     });
   });
   it('keeps concurrent basket correlations isolated without shared request state', async () => {
@@ -399,7 +418,7 @@ describe('Candidate commercial HTTP client #72/#73', () => {
           currentPrice: 50,
         });
         const instants = calls
-          .filter((u) => u.pathname.includes('/precios/'))
+          .filter((u) => u.pathname.includes('/precios'))
           .map((u) => u.searchParams.get('at'));
         expect(new Set(instants).size).toBe(1);
         expect(
@@ -424,9 +443,12 @@ describe('Candidate commercial HTTP client #72/#73', () => {
                   { sku: 'SKU-B', status: 'STOCK_BAJO' },
                 ],
               }
-            : url.pathname.endsWith('SKU-A')
-              ? { ...price('SKU-A'), precio_oferta: 70 }
-              : { ...price('SKU-B'), precio_oferta: 50 },
+            : {
+                items: [
+                  { ...price('SKU-A'), precio_oferta: 70 },
+                  { ...price('SKU-B'), precio_oferta: 50 },
+                ],
+              },
       }),
     );
   });
@@ -478,9 +500,9 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         ).toMatchObject({ availability: 'STOCK_BAJO', currentPrice: 80 });
         expect(
           calls
-            .filter((u) => u.pathname.includes('/precios/'))
-            .map((u) => u.pathname),
-        ).toEqual(['/api/v1/precios/skus/A']);
+            .filter((u) => u.pathname === '/api/v1/precios')
+            .map((u) => u.searchParams.get('skus')),
+        ).toEqual(['A']);
       },
       (url, body) => ({
         body: url.pathname.includes('/productos/')
@@ -516,10 +538,11 @@ describe('Candidate commercial HTTP client #72/#73', () => {
             );
         },
         (url, body) => ({
-          status: url.pathname.includes('/precios/') ? status : 200,
+          status:
+            url.pathname === '/api/v1/precios' && status !== 404 ? status : 200,
           body:
-            url.pathname.includes('/precios/') && status === 404
-              ? { status: 404, code: 'PRECIO_NO_ENCONTRADO' }
+            url.pathname === '/api/v1/precios' && status === 404
+              ? { items: [] }
               : body,
         }),
       );
@@ -532,8 +555,16 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         ).rejects.toBeInstanceOf(CommercialDependencyError);
       },
       (url, body) => ({
-        body: url.pathname.endsWith('S-Q')
-          ? { ...price('S-Q'), currency: 'USD' }
+        body: url.pathname === '/api/v1/precios'
+          ? {
+              items: (url.searchParams.get('skus') ?? '')
+                .split(',')
+                .filter(Boolean)
+                .map((sku) => ({
+                  ...price(sku),
+                  currency: sku === 'S-Q' ? 'USD' : 'PEN',
+                })),
+            }
           : body,
       }),
     );

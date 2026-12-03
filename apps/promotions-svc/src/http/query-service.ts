@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { Request } from 'express';
 import { PromotionsPersistence } from '../infrastructure/persistence/promotions-persistence.js';
 import type {
@@ -24,6 +24,11 @@ import { PROMOTIONS_CLOCK, type PromotionsClock } from '../domain/clock.js';
 import { BoundedCommercialContext } from '../infrastructure/resilience/commercial-deadline.js';
 import { httpContracts } from './http-contract.generated.js';
 import { withHttpClientSignal } from './client-cancellation.js';
+import { PromotionsConfigService } from '../infrastructure/config/promotions-config.js';
+import {
+  PromotionsDependencyTimeout,
+  withDeadline,
+} from '../infrastructure/resilience/deadline.js';
 import {
   PROMOTIONS_OPERATION_LOGGER,
   PromotionsOperationLogger,
@@ -124,6 +129,10 @@ function paginated<T>(rows: T[], total: number, q: PageFilter) {
 @Injectable()
 export class PromotionsQueryService {
   private readonly facts: CommercialContext;
+  private readonly recommendationsTimeouts: Readonly<{
+    contextTimeoutMs: number;
+    requestTimeoutMs: number;
+  }>;
   constructor(
     @Inject(PromotionsPersistence)
     private readonly persistence: PromotionsPersistence,
@@ -131,8 +140,15 @@ export class PromotionsQueryService {
     @Inject(PROMOTIONS_CLOCK) private readonly clock: PromotionsClock,
     @Inject(PROMOTIONS_OPERATION_LOGGER)
     private readonly logger: PromotionsOperationLogger,
+    @Optional()
+    @Inject(PromotionsConfigService)
+    config?: PromotionsConfigService,
   ) {
     this.facts = new BoundedCommercialContext(facts);
+    this.recommendationsTimeouts = config?.settings.recommendationsTimeouts ?? {
+      contextTimeoutMs: 5500,
+      requestTimeoutMs: 6500,
+    };
   }
   execute(id: string, request: Request): Promise<unknown> {
     return withHttpClientSignal(request, (signal) =>
@@ -400,38 +416,92 @@ export class PromotionsQueryService {
         break;
       }
       case 'obtenerRecomendaciones': {
-        if (
-          !(await this.persistence.read((r) => r.queries.hasActiveRules(now)))
-        ) {
-          result = { recommendations: [] };
-          break;
-        }
-        const product = String(q.productoId),
-          channel = String(q.canal);
-        const commercialTrace = this.commercialReadContext(
-          context.correlationId,
+        result = await this.executeRecommendations(
+          String(q.productoId),
+          String(q.canal),
           now,
+          signal,
+          context.correlationId,
         );
+        break;
+      }
+      default:
+        throw new PromotionsHttpError(503, 'SERVICIO_NO_DISPONIBLE');
+    }
+    if (!valid(result, contract.response))
+      throw new PromotionsHttpError(500, 'ERROR_INTERNO');
+    return result;
+  }
+
+  private async executeRecommendations(
+    product: string,
+    channel: string,
+    now: string,
+    clientSignal: AbortSignal,
+    correlationId: string,
+  ) {
+    const requestTimeoutMs = this.recommendationsTimeouts.requestTimeoutMs;
+    const contextTimeoutMs = this.recommendationsTimeouts.contextTimeoutMs;
+    const requestDeadlineAt = performance.now() + requestTimeoutMs;
+    return withDeadline(
+      async (deadlineSignal) => {
+        const signal = AbortSignal.any([clientSignal, deadlineSignal]);
+        const ensureBudget = () => {
+          signal.throwIfAborted();
+          if (requestDeadlineAt - performance.now() <= 0)
+            throw new PromotionsDependencyTimeout();
+        };
+        ensureBudget();
+        if (
+          !(await this.persistence.read(
+            (r) => r.queries.hasActiveRules(now),
+            { deadlineAt: requestDeadlineAt, signal },
+          ))
+        ) {
+          return { recommendations: [] };
+        }
+        ensureBudget();
+        const commercialDeadlineAt = Math.min(
+          performance.now() + contextTimeoutMs,
+          requestDeadlineAt,
+        );
+        const commercialRemainingMs = Math.floor(
+          commercialDeadlineAt - performance.now(),
+        );
+        if (commercialRemainingMs <= 0)
+          throw new PromotionsDependencyTimeout();
+        const commercialTrace: CommercialReadContext = {
+          correlationId,
+          at: now,
+          deadlineAt: commercialDeadlineAt,
+          deadlineMs: commercialRemainingMs,
+          observe: (event) =>
+            this.logger.commercialStage({ correlationId, ...event }),
+        };
         const origin = await this.facts.recommendationOrigin(
           product,
           channel,
           signal,
           commercialTrace,
         );
-        signal.throwIfAborted();
+        ensureBudget();
         if (!origin.active || !origin.channelEligible) {
-          result = { recommendations: [] };
-          break;
+          return { recommendations: [] };
         }
-        const rules = await this.persistence.read((r) =>
-          r.queries.matchingRules(product, origin.categoryId, now),
+        const rules = await this.persistence.read(
+          (r) => r.queries.matchingRules(product, origin.categoryId, now),
+          { deadlineAt: requestDeadlineAt, signal },
         );
+        ensureBudget();
+        if (commercialDeadlineAt - performance.now() <= 0)
+          throw new PromotionsDependencyTimeout();
         const facts = await this.facts.recommendationProducts(
           [...new Set(rules.flatMap((r) => r.items.map((i) => i.productId)))],
           channel,
           signal,
           commercialTrace,
         );
+        ensureBudget();
         if (rules.some((r) => r.items.some((i) => !facts.has(i.productId))))
           throw new CommercialDependencyError(
             'recomendaciones',
@@ -455,7 +525,7 @@ export class PromotionsQueryService {
               : [];
           }),
         );
-        result = {
+        return {
           recommendations: rankRecommendations(candidates, product).map(
             (c) => ({
               product_id: c.productId,
@@ -467,13 +537,8 @@ export class PromotionsQueryService {
             }),
           ),
         };
-        break;
-      }
-      default:
-        throw new PromotionsHttpError(503, 'SERVICIO_NO_DISPONIBLE');
-    }
-    if (!valid(result, contract.response))
-      throw new PromotionsHttpError(500, 'ERROR_INTERNO');
-    return result;
+      },
+      requestTimeoutMs,
+    );
   }
 }

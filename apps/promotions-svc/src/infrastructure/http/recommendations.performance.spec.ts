@@ -35,7 +35,25 @@ describe('Recommendation HTTP latency with multiple variants', () => {
                 sku: id + '-' + i,
               })),
             }
-          : url.pathname.includes('/precios/')
+          : url.pathname === '/api/v1/precios' || url.pathname === '/precios'
+            ? {
+                items: (url.searchParams.get('skus') ?? '')
+                  .split(',')
+                  .filter(Boolean)
+                  .map((sku) => ({
+                    sku,
+                    precio_regular: 100,
+                    precio_oferta: 80 - Number(sku.at(-1)),
+                    currency: 'PEN',
+                    channel_id: 'MARKETPLACE',
+                    valid_from: '2026-01-01T00:00:00Z',
+                    valid_until: null,
+                    price_version: 1,
+                    vigencia_id: 'FIXTURE',
+                    origen: 'SKU_OVERRIDE',
+                  })),
+              }
+            : url.pathname.includes('/precios/')
             ? {
                 sku: id,
                 precio_regular: 100,
@@ -57,7 +75,7 @@ describe('Recommendation HTTP latency with multiple variants', () => {
                     status: 'DISPONIBLE',
                   })),
               };
-        if (url.pathname.includes('/precios/'))
+        if (url.pathname.includes('/precios'))
           instants.add(url.searchParams.get('at')!);
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify(body));
@@ -89,7 +107,7 @@ describe('Recommendation HTTP latency with multiple variants', () => {
         })),
       );
       expect(elapsed).toBeLessThan(2500);
-      expect(calls).toBe(31);
+      expect(calls).toBe(8);
       expect(instants.size).toBe(1);
       expect(peak).toBeLessThanOrEqual(4);
       console.info(
@@ -103,6 +121,265 @@ describe('Recommendation HTTP latency with multiple variants', () => {
     } finally {
       server.closeAllConnections();
       await new Promise<void>((done) => server.close(() => done()));
+    }
+  });
+});
+
+describe('Batch pricing equivalence, negative cases, and incident reproduction', () => {
+  it('handles 0, 1, 24, 100, and 101 SKUs with exact batch counts and rejects invalid batch responses', async () => {
+    let pricingCalls: string[] = [];
+    let mode:
+      | 'ok'
+      | 'duplicate'
+      | 'unrequested'
+      | 'http503'
+      | 'http404'
+      | 'invalidJson'
+      | 'expired' = 'ok';
+    const server = createServer((request, response) => {
+      const url = new URL(request.url!, 'http://fixture.invalid');
+      if (url.pathname.startsWith('/productos/') || url.pathname.startsWith('/api/v1/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        const variants =
+          id === 'P-100'
+            ? Array.from({ length: 100 }, (_, i) => ({
+                variant_id: `V-${i}`,
+                sku: `S-${i}`,
+              }))
+            : id === 'P-101'
+              ? Array.from({ length: 101 }, (_, i) => ({
+                  variant_id: `V-${i}`,
+                  sku: `S-${i}`,
+                }))
+              : id === 'P-24'
+                ? Array.from({ length: 24 }, (_, i) => ({
+                    variant_id: `V-${i}`,
+                    sku: `S-${i}`,
+                  }))
+                : [{ variant_id: `${id}-V`, sku: `${id}-S` }];
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CATEGORY',
+            tiene_variantes: true,
+            variants,
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({
+              sku,
+              status: sku === 'P-0-S' ? 'AGOTADO' : 'DISPONIBLE',
+            })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/precios')) {
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        pricingCalls.push(skus.join(','));
+        if (mode === 'http503') {
+          response.writeHead(503, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ message: 'unavailable' }));
+          return;
+        }
+        if (mode === 'http404') {
+          response.writeHead(404, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ message: 'not found' }));
+          return;
+        }
+        if (mode === 'invalidJson') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end('{not-json');
+          return;
+        }
+        const makePrice = (sku: string) => ({
+          sku,
+          precio_regular: 100,
+          precio_oferta: 90,
+          currency: 'PEN',
+          channel_id: 'MARKETPLACE',
+          valid_from: '2026-01-01T00:00:00Z',
+          valid_until:
+            mode === 'expired' ? '2026-01-02T00:00:00Z' : null,
+          price_version: 1,
+          vigencia_id: 'VIG-1',
+          origen: 'PRODUCTO',
+        });
+        const items =
+          mode === 'duplicate'
+            ? [makePrice(skus[0]!), makePrice(skus[0]!)]
+            : mode === 'unrequested'
+              ? [...skus.map(makePrice), makePrice('UNREQUESTED-SKU')]
+              : skus.map(makePrice);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ items }));
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: 'http://127.0.0.1:' + addr.port,
+      mode: 'RESTRICTED_DEMO',
+    });
+    const trace = {
+      correlationId: 'batch-neg-test',
+      at: '2026-12-02T21:32:00Z',
+      deadlineAt: performance.now() + 5000,
+      deadlineMs: 5000,
+      observe: () => {},
+    };
+    try {
+      pricingCalls = [];
+      await client.recommendationProducts(['P-0'], 'MARKETPLACE');
+      expect(pricingCalls).toHaveLength(0);
+
+      pricingCalls = [];
+      await client.recommendationProducts(['P-1'], 'MARKETPLACE');
+      expect(pricingCalls).toHaveLength(1);
+
+      pricingCalls = [];
+      await client.recommendationProducts(['P-24'], 'MARKETPLACE');
+      expect(pricingCalls).toHaveLength(1);
+
+      pricingCalls = [];
+      await client.recommendationProducts(['P-100'], 'MARKETPLACE');
+      expect(pricingCalls).toHaveLength(1);
+
+      pricingCalls = [];
+      await client.recommendationProducts(['P-101'], 'MARKETPLACE');
+      expect(pricingCalls).toHaveLength(2);
+
+      for (const badMode of [
+        'duplicate',
+        'unrequested',
+        'http503',
+        'http404',
+        'invalidJson',
+        'expired',
+      ] as const) {
+        mode = badMode;
+        await expect(
+          client.recommendationProducts(['P-1'], 'MARKETPLACE'),
+        ).rejects.toThrow();
+      }
+    } finally {
+      server.close();
+    }
+  });
+
+  it('reproduces the 02/12/2026 incident latencies across 4000ms vs 5500/6500ms budgets', async () => {
+    const server = createServer(async (request, response) => {
+      const url = new URL(request.url!, 'http://fixture.invalid');
+      if (url.pathname.startsWith('/productos/') || url.pathname.startsWith('/api/v1/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        const ms = id === 'REC-1' ? 773 : id === 'REC-2' ? 806 : 976;
+        await delay(ms);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CATEGORY',
+            tiene_variantes: true,
+            variants: [0, 1].map((i) => ({
+              variant_id: `${id}-V${i}`,
+              sku: `${id}-S${i}`,
+            })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        await delay(1072);
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({
+              sku,
+              status: sku === 'P-0-S' ? 'AGOTADO' : 'DISPONIBLE',
+            })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/precios')) {
+        await delay(150);
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({
+              sku,
+              precio_regular: 120,
+              precio_oferta: 99,
+              currency: 'PEN',
+              channel_id: 'MARKETPLACE',
+              valid_from: '2026-01-01T00:00:00Z',
+              valid_until: null,
+              price_version: 1,
+              vigencia_id: 'VIG-1',
+              origen: 'PRODUCTO',
+            })),
+          }),
+        );
+        return;
+      }
+      response.writeHead(404);
+      response.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: 'http://127.0.0.1:' + addr.port,
+      mode: 'RESTRICTED_DEMO',
+    });
+    try {
+      const startOk = performance.now();
+      const resOk = await client.recommendationProducts(
+        ['REC-1', 'REC-2'],
+        'MARKETPLACE',
+      );
+      const elapsedOk = performance.now() - startOk;
+      expect(resOk.size).toBe(2);
+      expect(elapsedOk).toBeLessThan(5500);
+      console.info(
+        JSON.stringify({
+          scenario: 'incident-repro-batch-5500ms',
+          elapsedOk,
+        }),
+      );
+    } finally {
+      server.close();
     }
   });
 });

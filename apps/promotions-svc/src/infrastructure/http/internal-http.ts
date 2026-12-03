@@ -6,6 +6,7 @@ export type InternalOperation =
   | 'obtenerProducto'
   | 'obtenerContextoSku'
   | 'obtenerPrecioSku'
+  | 'consultarPrecios'
   | 'consultarDisponibilidadComercial'
   | 'obtenerEvidenciaReservaCuponInterno'
   | 'obtenerSnapshotCuponG5'
@@ -39,6 +40,11 @@ export const internalOperations: Readonly<
     service: 'pricing',
     scope: 'precios:leer',
     missing: 'PRECIO_NO_ENCONTRADO',
+  },
+  consultarPrecios: {
+    service: 'pricing',
+    scope: 'precios:leer',
+    missing: '',
   },
   consultarDisponibilidadComercial: {
     service: 'inventory',
