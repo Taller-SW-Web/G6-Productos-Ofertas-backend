@@ -10,6 +10,18 @@ if (Test-IngestionThresholdBytes -ObservedBytes 0.5 -ExpectedBytes 500000000) {
 if (Test-IngestionThresholdBytes -ObservedBytes 500000000 -ExpectedBytes 500000001) {
   throw 'A mismatched expected byte threshold must fail.'
 }
+$startupQuery = New-StartupEvidenceQuery -Sha ('a' * 40) -Services @('api-gateway','pricing-svc') -LookbackDays 30
+if ($startupQuery -notmatch 'TimeGenerated > ago\(30d\)' -or
+    $startupQuery -notmatch "Properties\.version.*$([regex]::Escape('a' * 40))" -or
+    $startupQuery -notmatch 'Properties\.revision' -or
+    $startupQuery -notmatch 'by AppRoleName, Revision') {
+  throw 'Startup evidence must use the independent historical lookback and match SHA plus exact revision.'
+}
+$certifier = Get-Content (Join-Path $PSScriptRoot '..\certify-azure.ps1') -Raw
+if ($certifier -notmatch '\$deadline = \$startedAt\.AddMinutes\(\$IngestionWaitMinutes\)' -or
+    $certifier -notmatch 'TimeGenerated > ago\(\$\{IngestionWaitMinutes\}m\)') {
+  throw 'The ingestion wait and recent-telemetry window must remain separately bounded.'
+}
 
 $service = 'api-gateway'
 $sha = 'a' * 40
@@ -40,4 +52,4 @@ $revision.properties.template.containers[0].env[3].value = 'c' * 40
 if (Test-RevisionOtelConfiguration -Revision $revision -App $app -Service $service -Sha $sha -SamplingRatio '0.1') {
   throw 'A revision with a different G6_SERVICE_VERSION must fail.'
 }
-Write-Output 'PASS threshold byte units and revision OTel/SHA policy'
+Write-Output 'PASS threshold units, historical revision startup, independent recent wait, and OTel/SHA policy'

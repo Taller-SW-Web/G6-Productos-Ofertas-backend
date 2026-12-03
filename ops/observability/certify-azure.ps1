@@ -115,7 +115,7 @@ try {
   $queryErrors = @()
   do {
     try {
-      $startupQuery = "AppTraces | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where Message == 'G6_OTEL_STARTED' | where tostring(Properties.version) == '$Sha' | where AppRoleName in ('" + ($expected -join "','") + "') | extend Revision=tostring(Properties.revision) | summarize Starts=count(), LastSeen=max(TimeGenerated) by AppRoleName, Revision"
+      $startupQuery = New-StartupEvidenceQuery -Sha $Sha -Services $expected -LookbackDays $StartupEvidenceLookbackDays
       $startupResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$startupQuery)
       $startup = @($startupResult.tables[0].rows | ForEach-Object { @{service=$_[0];revision=$_[1];starts=$_[2];lastSeen=$_[3]} })
     } catch { $queryErrors += $_.Exception.GetType().Name }

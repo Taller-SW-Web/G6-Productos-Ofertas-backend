@@ -6,6 +6,16 @@ function Test-IngestionThresholdBytes {
   return $ObservedBytes -eq $ExpectedBytes
 }
 
+function New-StartupEvidenceQuery {
+  param(
+    [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$Sha,
+    [Parameter(Mandatory=$true)][string[]]$Services,
+    [Parameter(Mandatory=$true)][ValidateRange(1,30)][int]$LookbackDays
+  )
+  $serviceList = ($Services | ForEach-Object { "'$_'" }) -join ','
+  return "AppTraces | where TimeGenerated > ago(${LookbackDays}d) | where Message == 'G6_OTEL_STARTED' | where tostring(Properties.version) == '$Sha' | where AppRoleName in ($serviceList) | extend Revision=tostring(Properties.revision) | summarize Starts=count(), LastSeen=max(TimeGenerated) by AppRoleName, Revision"
+}
+
 function Get-RevisionContainer {
   param([Parameter(Mandatory=$true)]$Revision, [Parameter(Mandatory=$true)][string]$Service)
   $containers = @($Revision.properties.template.containers | Where-Object { $_.name -eq $Service })
