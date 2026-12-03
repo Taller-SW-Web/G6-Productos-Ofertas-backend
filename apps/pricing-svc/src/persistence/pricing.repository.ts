@@ -220,6 +220,9 @@ export class PricingRepository {
     try {
       return await this.database.db.transaction(async (tx) => {
         try {
+          await tx.execute(
+            sql`SELECT set_config('idle_in_transaction_session_timeout', ${`${this.database.idleTransactionTimeoutMillis}ms`}, true)`,
+          );
           return await operation(tx);
         } catch (error) {
           callbackFailure = { error };

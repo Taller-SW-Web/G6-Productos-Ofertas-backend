@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import { PRICING_CONFIG, type PricingConfig } from '../config/environment.js';
 import { changePrice, PriceRuleError, requireRule } from '../domain/price.js';
 import { importDecision } from '../domain/import-policy.js';
@@ -211,7 +211,7 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async processNext() {
-    return this.repository.transaction(async (tx) => {
+    const claimed = await this.repository.transaction(async (tx) => {
       // La migración de importación puede aplicarse después de desplegar lecturas.
       if (!this.importSchemaReady) {
         const { rows } = await tx.execute<{ compatible: boolean }>(sql`
@@ -220,7 +220,7 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
           WHERE table_schema = 'pricing' AND table_name = 'bulk_price_jobs'
             AND column_name IN ('idempotency_key', 'request_hash')
         `);
-        if (!rows[0]?.compatible) return false;
+        if (!rows[0]?.compatible) return null;
         this.importSchemaReady = true;
       }
       const [job] = await tx
@@ -229,32 +229,73 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
         .where(
           and(
             isNotNull(bulkPriceJobs.idempotencyKey),
-            eq(bulkPriceJobs.status, 'QUEUED'),
+            or(
+              eq(bulkPriceJobs.status, 'QUEUED'),
+              and(
+                eq(bulkPriceJobs.status, 'PROCESSING'),
+                lt(bulkPriceJobs.updatedAt, sql`now() - interval '60 seconds'`),
+              ),
+            ),
           ),
         )
         .orderBy(asc(bulkPriceJobs.createdAt), asc(bulkPriceJobs.id))
         .limit(1)
         .for('update', { skipLocked: true });
-      if (!job) return false;
+      if (!job) return null;
+      const leaseAt = new Date(
+        Math.max(Date.now(), job.updatedAt.getTime() + 1),
+      );
+      const [locked] = await tx
+        .update(bulkPriceJobs)
+        .set({ status: 'PROCESSING', updatedAt: leaseAt })
+        .where(
+          and(
+            eq(bulkPriceJobs.id, job.id),
+            eq(bulkPriceJobs.status, job.status),
+          ),
+        )
+        .returning();
+      if (!locked) return null;
       const rows = await tx
         .select()
         .from(bulkPriceRows)
-        .where(eq(bulkPriceRows.batchId, job.id))
+        .where(eq(bulkPriceRows.batchId, locked.id))
         .orderBy(asc(bulkPriceRows.sku), asc(bulkPriceRows.rowId));
-      const knownRejection = !job.allowPartial && rows.some((row) => row.code);
+      return { job: locked, rows, leaseAt: locked.updatedAt };
+    });
+    if (!claimed) return false;
+
+    const { job, rows, leaseAt } = claimed;
+    const knownRejection = !job.allowPartial && rows.some((row) => row.code);
+    const contexts: Map<string, string> = knownRejection
+      ? new Map<string, string>()
+      : await this.contexts(rows, job.correlationId);
+
+    return this.repository.transaction(async (tx) => {
+      const [current] = await tx
+        .select()
+        .from(bulkPriceJobs)
+        .where(eq(bulkPriceJobs.id, job.id))
+        .for('update');
+      if (
+        !current ||
+        current.status !== 'PROCESSING' ||
+        current.updatedAt.getTime() !== leaseAt.getTime()
+      ) {
+        return false;
+      }
       const codes = rows.map((row) => row.code);
       try {
         if (!knownRejection) {
-          const contexts = await this.contexts(rows, job.correlationId);
           await tx.transaction(async (work) => {
             for (const [index, row] of rows.entries()) {
               const apply = (target: PricingTransaction) =>
-                this.apply(target, row, job, contexts);
+                this.apply(target, row, current, contexts);
               if (!codes[index])
                 codes[index] = await rowError(() =>
-                  job.allowPartial ? work.transaction(apply) : apply(work),
+                  current.allowPartial ? work.transaction(apply) : apply(work),
                 );
-              if (codes[index] && !job.allowPartial) throw rejectedBatch;
+              if (codes[index] && !current.allowPartial) throw rejectedBatch;
             }
           });
         }
@@ -262,7 +303,7 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
         if (error !== rejectedBatch) throw error;
       }
       const result = importDecision(
-        job.allowPartial,
+        current.allowPartial,
         codes.map((code) => code === null),
       );
       const now = new Date();
@@ -293,7 +334,7 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
           failedRows: result.failedRows,
           updatedAt: now,
         })
-        .where(eq(bulkPriceJobs.id, job.id));
+        .where(eq(bulkPriceJobs.id, current.id));
       return true;
     });
   }

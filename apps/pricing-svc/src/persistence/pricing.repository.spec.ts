@@ -69,6 +69,7 @@ describe('PricingRepository: transacciones Drizzle', () => {
       ),
     ).toEqual([
       'begin',
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
       expect.stringContaining('insert into "pricing"."prices"'),
       'commit',
     ]);
@@ -100,21 +101,39 @@ describe('PricingRepository: transacciones Drizzle', () => {
 
   it('readImport limita filas y solo selecciona campos de respuesta, nunca row_input', async () => {
     const { client, repository } = setup();
-    client.query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({
-        rows: [
-          ['4d96e3ac-cd5b-4ce7-9b8d-e8dc3f93313b', 'QUEUED', false, 0, 0, 0],
-        ],
-      })
-      .mockResolvedValueOnce({ rows: [] });
+    client.query.mockImplementation(
+      async (query: string | { text: string }) => {
+        const text = typeof query === 'string' ? query : query.text;
+        if (text.includes('from "pricing"."bulk_price_jobs"')) {
+          return {
+            rows: [
+              [
+                '4d96e3ac-cd5b-4ce7-9b8d-e8dc3f93313b',
+                'QUEUED',
+                false,
+                0,
+                0,
+                0,
+              ],
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+    );
     await repository.readImport(
       '4d96e3ac-cd5b-4ce7-9b8d-e8dc3f93313b',
       'fixture-actor',
     );
-    const selects = client.query.mock.calls
-      .map(([query]) => (typeof query === 'string' ? query : query.text))
-      .filter((query) => query.startsWith('select'));
+    const statements = client.query.mock.calls.map(([query]) =>
+      typeof query === 'string' ? query : query.text,
+    );
+    expect(statements[0]).toMatch(/^begin\b/);
+    expect(statements[1]).toBe(
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
+    );
+    expect(statements.at(-1)).toBe('commit');
+    const selects = statements.filter((query) => query.startsWith('select'));
     expect(selects).toHaveLength(2);
     expect(selects[1]).toMatch(/^select "row_id", "sku", "status", "code"/);
     expect(selects[1]).toContain('limit');
@@ -138,7 +157,11 @@ describe('PricingRepository: transacciones Drizzle', () => {
       client.query.mock.calls.map(([query]) =>
         typeof query === 'string' ? query : query.text,
       ),
-    ).toEqual(['begin', 'rollback']);
+    ).toEqual([
+      'begin',
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
+      'rollback',
+    ]);
     expect(client.release).toHaveBeenCalledOnce();
   });
 
@@ -146,9 +169,13 @@ describe('PricingRepository: transacciones Drizzle', () => {
     const { client, repository } = setup();
     const failure = new DatabaseError('fixture-sensitive-value', 0, 'error');
     failure.code = '23514';
-    client.query
-      .mockResolvedValueOnce({ rows: [] })
-      .mockRejectedValueOnce(failure);
+    client.query.mockImplementation(
+      async (query: string | { text: string }) => {
+        const text = typeof query === 'string' ? query : query.text;
+        if (text === 'commit') throw failure;
+        return { rows: [] };
+      },
+    );
     const error = await repository
       .transaction(async () => 'resultado')
       .catch((e: unknown) => e);
@@ -159,7 +186,12 @@ describe('PricingRepository: transacciones Drizzle', () => {
       client.query.mock.calls.map(([query]) =>
         typeof query === 'string' ? query : query.text,
       ),
-    ).toEqual(['begin', 'commit', 'rollback']);
+    ).toEqual([
+      'begin',
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
+      'commit',
+      'rollback',
+    ]);
     expect(client.release).toHaveBeenCalledOnce();
   });
 });
