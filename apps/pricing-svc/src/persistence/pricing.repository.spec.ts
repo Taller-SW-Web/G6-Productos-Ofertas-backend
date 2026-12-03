@@ -69,6 +69,7 @@ describe('PricingRepository: transacciones Drizzle', () => {
       ),
     ).toEqual([
       'begin',
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
       expect.stringContaining('insert into "pricing"."prices"'),
       'commit',
     ]);
@@ -138,7 +139,11 @@ describe('PricingRepository: transacciones Drizzle', () => {
       client.query.mock.calls.map(([query]) =>
         typeof query === 'string' ? query : query.text,
       ),
-    ).toEqual(['begin', 'rollback']);
+    ).toEqual([
+      'begin',
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
+      'rollback',
+    ]);
     expect(client.release).toHaveBeenCalledOnce();
   });
 
@@ -159,7 +164,11 @@ describe('PricingRepository: transacciones Drizzle', () => {
       client.query.mock.calls.map(([query]) =>
         typeof query === 'string' ? query : query.text,
       ),
-    ).toEqual(['begin', 'commit', 'rollback']);
+    ).toEqual([
+      'begin',
+      "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
+      'rollback',
+    ]);
     expect(client.release).toHaveBeenCalledOnce();
   });
 });

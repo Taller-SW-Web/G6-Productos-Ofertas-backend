@@ -21,6 +21,7 @@ export type PricingTransaction = Parameters<
 @Injectable()
 export class PricingDatabase implements OnApplicationShutdown {
   readonly db: PricingDb;
+  readonly idleTransactionTimeoutMillis: number;
   private readonly pool: Pool;
   private readonly connectionLimit: number;
   private readonly logger = new Logger(PricingDatabase.name);
@@ -28,6 +29,7 @@ export class PricingDatabase implements OnApplicationShutdown {
   constructor(@Inject(PRICING_CONFIG) config: PricingConfig) {
     const settings = config.pool ?? pricingPoolDefaults;
     this.connectionLimit = settings.max;
+    this.idleTransactionTimeoutMillis = settings.idleTransactionTimeoutMillis;
     this.pool = new Pool({
       connectionString: config.databaseUrl,
       ssl: config.databaseSsl,
@@ -52,7 +54,10 @@ export class PricingDatabase implements OnApplicationShutdown {
       });
     });
     this.pool.on('error', () =>
-      this.logger.warn('Conexión PostgreSQL inactiva no disponible.'),
+      this.logger.warn({
+        event: 'pricing_pg_pool_error',
+        ...this.poolState(),
+      }),
     );
     this.db = drizzle(this.pool, { schema: pricingSchema, logger: false });
   }

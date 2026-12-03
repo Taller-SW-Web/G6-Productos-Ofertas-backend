@@ -9,7 +9,7 @@ import {
 export const PRICING_CONFIG = Symbol('PRICING_CONFIG');
 
 export const pricingPoolDefaults = {
-  max: 2,
+  max: 5,
   connectionTimeoutMillis: 2000,
   statementTimeoutMillis: 2000,
   idleTransactionTimeoutMillis: 10_000,
@@ -44,7 +44,7 @@ function pricingPoolFromEnvironment(env: NodeJS.ProcessEnv): PricingPoolConfig {
     return value;
   };
   return {
-    max: integer('PRICING_PG_POOL_MAX', pricingPoolDefaults.max, 1, 2),
+    max: integer('PRICING_PG_POOL_MAX', pricingPoolDefaults.max, 1, 10),
     connectionTimeoutMillis: integer(
       'PRICING_PG_POOL_CONNECT_MS',
       pricingPoolDefaults.connectionTimeoutMillis,

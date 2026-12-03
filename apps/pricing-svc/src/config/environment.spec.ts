@@ -131,7 +131,7 @@ describe('Pricing configuration', () => {
       idleTransactionTimeoutMillis: 6000,
     });
     expect(() =>
-      validateEnvironment({ ...valid, PRICING_PG_POOL_MAX: '3' }),
+      validateEnvironment({ ...valid, PRICING_PG_POOL_MAX: '11' }),
     ).toThrow(InvalidPricingConfig);
     expect(() =>
       validateEnvironment({ ...valid, PRICING_PG_IDLE_TRANSACTION_MS: '1000' }),
