@@ -166,6 +166,6 @@ benchmarkDescribe('H6 differential candidate runner', () => {
       outFile,
       JSON.stringify({ candidate, wallMsByScenario, samples }, null, 2),
     );
-    expect(samples).toHaveLength(50);
+    expect(samples).toHaveLength(is24Sku ? 27 : 50);
   }, 180000);
 });
