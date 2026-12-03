@@ -54,6 +54,13 @@ run_apply >/dev/null
 [[ "$(grep -c 'deployment group create' "$tmp/calls")" == 1 ]]
 [[ "$(grep -c 'containerapp env update' "$tmp/calls")" == 1 ]]
 echo 'PASS repeated apply detects no drift and skips ARM writes'
+reset_state none '[{"name":"g6-h6-centralized-logs","properties":{"workspaceId":"/subscriptions/test/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law","logs":[{"category":"ContainerAppConsoleLogs","enabled":true},{"category":"ContainerAppSystemLogs","enabled":true}]}}]'
+printf true > "$tmp/applied"
+run_apply >/dev/null
+[[ "$(cat "$tmp/destination")" == azure-monitor ]]
+[[ "$(grep -c 'deployment group create' "$tmp/calls" || true)" == 0 ]]
+[[ "$(grep -c 'containerapp env update' "$tmp/calls")" == 1 ]]
+echo 'PASS ACA destination is updated without an unchanged ARM deployment'
 reset_state azure-monitor '[{"name":"g6-h6-centralized-logs","properties":{"workspaceId":"/subscriptions/test/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law","logs":[{"category":"ContainerAppConsoleLogs","enabled":true},{"category":"ContainerAppSystemLogs","enabled":true}]}}]'
 MOCK_DRIFT=true run_apply >/dev/null
 [[ "$(grep -c 'deployment group create' "$tmp/calls")" == 1 ]]

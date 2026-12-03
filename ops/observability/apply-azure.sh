@@ -111,9 +111,13 @@ if [[ "$original_destination" != azure-monitor ]]; then
   az containerapp env update -g "$rg" -n "$env_name" --logs-destination azure-monitor --only-show-errors -o none
   changed_destination=true
 fi
-az deployment group create -g "$rg" -f "$root/ops/observability/main.bicep" \
-  -p "@$params" "alertsEnabled=$alerts_enabled" \
-  --only-show-errors -o none
+if [[ "$drift_count" -gt 0 ]]; then
+  az deployment group create -g "$rg" -f "$root/ops/observability/main.bicep" \
+    -p "@$params" "alertsEnabled=$alerts_enabled" \
+    --only-show-errors -o none
+else
+  echo 'PASS ARM sin drift; se conserva únicamente la actualización necesaria del destino ACA.'
+fi
 
 updated="$(az monitor diagnostic-settings list --resource "$env_id" --only-show-errors -o json)"
 jq -e --arg name "$setting_name" --arg workspace "$workspace_id" '
