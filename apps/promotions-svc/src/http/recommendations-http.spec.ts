@@ -416,4 +416,71 @@ describe('Recommendations HTTP controller + PromotionsProblemFilter (P0-01 & P0-
       await app.close();
     }
   });
+
+  it('closes real HttpCommercialContext HTTP transport on consumer disconnect after fixture barrier without starting new batches', async () => {
+    const { createServer } = await import('node:http');
+    const { once } = await import('node:events');
+    const { HttpCommercialContext } =
+      await import('../infrastructure/http/commercial-http.js');
+    let earlyCloseObserved = false;
+    let invCalls = 0;
+    let resolveArrived!: () => void;
+    const arrived = new Promise<void>((r) => {
+      resolveArrived = r;
+    });
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.includes('/productos/')) {
+        resolveArrived();
+        res.on('close', () => {
+          if (!res.writableFinished) earlyCloseObserved = true;
+        });
+        await delay(500);
+        if (!res.writableEnded) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({}));
+        }
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        invCalls++;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const realFacts = new HttpCommercialContext({
+      origin: `http://127.0.0.1:${addr.port}`,
+      mode: 'RESTRICTED_DEMO',
+    });
+    const persistence = {
+      async read(fn: (r: unknown) => Promise<unknown>) {
+        return fn({
+          queries: {
+            hasActiveRules: async () => true,
+            matchingRules: async () => [],
+          },
+        });
+      },
+    } as unknown as PromotionsPersistence;
+    const { app, baseUrl } = await createApp(persistence, realFacts);
+    try {
+      const ac = new AbortController();
+      const p = fetch(
+        `${baseUrl}/api/v1/recomendaciones?productoId=${ORIGIN_ID}&canal=MARKETPLACE`,
+        { headers: { 'X-Correlation-Id': CORR_ID }, signal: ac.signal },
+      );
+      await arrived;
+      ac.abort();
+      await expect(p).rejects.toThrow();
+      await delay(30);
+      expect(earlyCloseObserved).toBe(true);
+      expect(invCalls).toBe(0);
+    } finally {
+      await app.close();
+      server.close();
+    }
+  });
 });
