@@ -231,11 +231,18 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
       } finally {
         catalogDown = false;
       }
-      const queued = await get(`${base}/${id}`).expect(200);
-      expect(queued.body.status).toBe('QUEUED');
+      const processing = await get(`${base}/${id}`).expect(200);
+      expect(processing.body.status).toBe('PROCESSING');
       expect(await version('recover')).toBe('1');
       const second = await createApp();
       try {
+        expect(await second.imports.processNext()).toBe(false);
+        await postgres.admin!.query(
+          `UPDATE pricing.bulk_price_jobs
+           SET updated_at = now() - interval '70 seconds'
+           WHERE id = $1 AND status = 'PROCESSING'`,
+          [id],
+        );
         const processed = await Promise.all([
           imports.processNext(),
           second.imports.processNext(),
@@ -244,6 +251,8 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
       } finally {
         await second.app.close();
       }
+      const completed = await get(`${base}/${id}`).expect(200);
+      expect(completed.body.status).toBe('COMPLETED');
       expect(await imports.processNext()).toBe(false);
       expect(await version('recover')).toBe('2');
       const facts = await postgres.admin!.query(
@@ -379,7 +388,7 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
           expect((await facts()).rows).toEqual([]);
           expect(await version('pilot-update')).toBe('1');
           expect((await get(`${base}/${id}`).expect(200)).body.status).toBe(
-            'QUEUED',
+            'PROCESSING',
           );
         } finally {
           await admin.query(
@@ -388,6 +397,13 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         }
         expect((await post(base, file, false, key).expect(202)).body).toEqual(
           body,
+        );
+        expect(await pilot.imports.processNext()).toBe(false);
+        await admin.query(
+          `UPDATE pricing.bulk_price_jobs
+           SET updated_at = now() - interval '70 seconds'
+           WHERE id = $1 AND status = 'PROCESSING'`,
+          [id],
         );
         expect(await pilot.imports.processNext()).toBe(true);
         expect(await pilot.imports.processNext()).toBe(false);

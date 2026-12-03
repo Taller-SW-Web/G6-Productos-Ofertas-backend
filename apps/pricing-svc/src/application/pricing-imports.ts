@@ -244,7 +244,9 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
         .limit(1)
         .for('update', { skipLocked: true });
       if (!job) return null;
-      const leaseAt = new Date(Math.max(Date.now(), job.updatedAt.getTime() + 1));
+      const leaseAt = new Date(
+        Math.max(Date.now(), job.updatedAt.getTime() + 1),
+      );
       const [locked] = await tx
         .update(bulkPriceJobs)
         .set({ status: 'PROCESSING', updatedAt: leaseAt })
