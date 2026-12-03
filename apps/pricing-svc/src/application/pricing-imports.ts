@@ -262,7 +262,7 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
         .from(bulkPriceRows)
         .where(eq(bulkPriceRows.batchId, locked.id))
         .orderBy(asc(bulkPriceRows.sku), asc(bulkPriceRows.rowId));
-      return { job: locked, rows, leaseAt };
+      return { job: locked, rows, leaseAt: locked.updatedAt };
     });
     if (!claimed) return false;
 

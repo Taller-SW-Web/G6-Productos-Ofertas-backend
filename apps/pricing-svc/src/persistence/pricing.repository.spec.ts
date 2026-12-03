@@ -101,17 +101,26 @@ describe('PricingRepository: transacciones Drizzle', () => {
 
   it('readImport limita filas y solo selecciona campos de respuesta, nunca row_input', async () => {
     const { client, repository } = setup();
-    client.query.mockImplementation(async (query: string | { text: string }) => {
-      const text = typeof query === 'string' ? query : query.text;
-      if (text.includes('from "pricing"."bulk_price_jobs"')) {
-        return {
-          rows: [
-            ['4d96e3ac-cd5b-4ce7-9b8d-e8dc3f93313b', 'QUEUED', false, 0, 0, 0],
-          ],
-        };
-      }
-      return { rows: [] };
-    });
+    client.query.mockImplementation(
+      async (query: string | { text: string }) => {
+        const text = typeof query === 'string' ? query : query.text;
+        if (text.includes('from "pricing"."bulk_price_jobs"')) {
+          return {
+            rows: [
+              [
+                '4d96e3ac-cd5b-4ce7-9b8d-e8dc3f93313b',
+                'QUEUED',
+                false,
+                0,
+                0,
+                0,
+              ],
+            ],
+          };
+        }
+        return { rows: [] };
+      },
+    );
     await repository.readImport(
       '4d96e3ac-cd5b-4ce7-9b8d-e8dc3f93313b',
       'fixture-actor',
@@ -160,11 +169,13 @@ describe('PricingRepository: transacciones Drizzle', () => {
     const { client, repository } = setup();
     const failure = new DatabaseError('fixture-sensitive-value', 0, 'error');
     failure.code = '23514';
-    client.query.mockImplementation(async (query: string | { text: string }) => {
-      const text = typeof query === 'string' ? query : query.text;
-      if (text === 'commit') throw failure;
-      return { rows: [] };
-    });
+    client.query.mockImplementation(
+      async (query: string | { text: string }) => {
+        const text = typeof query === 'string' ? query : query.text;
+        if (text === 'commit') throw failure;
+        return { rows: [] };
+      },
+    );
     const error = await repository
       .transaction(async () => 'resultado')
       .catch((e: unknown) => e);
