@@ -579,23 +579,62 @@ export class HttpCommercialContext implements CommercialContext {
           batchCount: invBatchCount,
         });
         const priceStarted = performance.now();
-        const prices = await this.pricesBatch(
-          positiveSkus,
-          channelId,
-          at,
-          bounded,
-          context?.correlationId,
-          context,
-        );
-        context?.observe?.({
-          operation: 'obtenerRecomendaciones',
-          upstream: 'pricing',
-          stage: 'recommendations_pricing_batch',
-          durationMs: performance.now() - priceStarted,
-          outcome: 'success',
-          skuCount: positiveSkus.length,
-          batchCount: Math.ceil(positiveSkus.length / 100),
-        });
+        let priceBatchCount = 0;
+        let priceOutcome:
+          | 'success'
+          | 'timeout'
+          | 'cancelled'
+          | 'http_error'
+          | 'internal_error' = 'success';
+        let priceErrorCode: string | undefined;
+        let prices: Awaited<ReturnType<HttpCommercialContext['pricesBatch']>>;
+        try {
+          prices = await this.pricesBatch(
+            positiveSkus,
+            channelId,
+            at,
+            bounded,
+            context?.correlationId,
+            context,
+            () => {
+              priceBatchCount++;
+            },
+          );
+        } catch (error) {
+          priceOutcome =
+            error instanceof PromotionsDependencyTimeout
+              ? 'timeout'
+              : bounded.aborted
+                ? 'cancelled'
+                : 'http_error';
+          priceErrorCode =
+            priceOutcome === 'timeout'
+              ? 'SERVICIO_NO_DISPONIBLE'
+              : priceOutcome === 'cancelled'
+                ? 'CLIENT_CANCELLED'
+                : 'PRICING_BATCH_FAILED';
+          throw error;
+        } finally {
+          try {
+            context?.observe?.({
+              operation: 'obtenerRecomendaciones',
+              upstream: 'pricing',
+              stage: 'recommendations_pricing_batch',
+              durationMs: performance.now() - priceStarted,
+              outcome: priceOutcome,
+              ...(priceErrorCode ? { errorCode: priceErrorCode } : {}),
+              skuCount: positiveSkus.length,
+              batchCount: priceBatchCount,
+              deadlineMs: context?.deadlineMs,
+              budgetRemainingMs:
+                context?.deadlineAt !== undefined
+                  ? Math.max(0, context.deadlineAt - performance.now())
+                  : undefined,
+            });
+          } catch {
+            // Telemetry must never alter commercial results.
+          }
+        }
         let currency: string | undefined;
         for (const [id, skus] of products) {
           const positive = skus.filter((sku) =>

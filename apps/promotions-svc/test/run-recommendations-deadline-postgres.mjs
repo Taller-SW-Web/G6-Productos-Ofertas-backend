@@ -83,6 +83,7 @@ try {
   process.exitCode = result.status ?? 1;
 } finally {
   if (created) {
+    let ownershipMismatch = false;
     try {
       const label = docker([
         'inspect',
@@ -93,23 +94,26 @@ try {
       if (label === id) {
         docker(['rm', '-f', name]);
       } else {
+        ownershipMismatch = true;
         process.exitCode = 1;
         console.error('DISPOSABLE_POSTGRES_OWNERSHIP_MISMATCH');
       }
     } catch {
       // Container may already be removed by --rm.
     }
-    const remaining = docker([
-      'ps',
-      '-aq',
-      '--filter',
-      'label=g6.promotions.rec.fixture=' + id,
-    ]);
-    if (remaining !== '') {
-      process.exitCode = 1;
-      console.error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
-    } else {
-      console.info('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
+    if (!ownershipMismatch) {
+      const remaining = docker([
+        'ps',
+        '-aq',
+        '--filter',
+        'label=g6.promotions.rec.fixture=' + id,
+      ]);
+      if (remaining !== '') {
+        process.exitCode = 1;
+        console.error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
+      } else {
+        console.info('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
+      }
     }
   }
 }

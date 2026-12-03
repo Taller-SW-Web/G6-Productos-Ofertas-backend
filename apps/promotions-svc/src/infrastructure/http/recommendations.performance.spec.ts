@@ -510,3 +510,104 @@ describe('Pricing batch HTTP 401/403/429 and real HTTP transport cancellation', 
     }
   });
 });
+
+describe('Recommendations batch_count=2 on second-batch failure with real PromotionsOperationLogger sink', () => {
+  it('emits recommendations_pricing_batch with batch_count=2 and outcome=http_error when 2nd batch of 101 SKUs fails', async () => {
+    let batchCall = 0;
+    const server = createServer((req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.includes('/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CAT-1',
+            tiene_variantes: true,
+            variants: Array.from({ length: 101 }, (_, i) => ({
+              variant_id: `V-${i}`,
+              sku: `S-${i}`,
+            })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({ sku, status: 'DISPONIBLE' })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/precios')) {
+        batchCall++;
+        if (batchCall === 2) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ message: 'unavailable' }));
+          return;
+        }
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({
+              sku,
+              precio_regular: 100,
+              precio_oferta: 90,
+              currency: 'PEN',
+              channel_id: 'MARKETPLACE',
+              valid_from: '2026-01-01T00:00:00Z',
+              valid_until: null,
+              price_version: 1,
+              vigencia_id: 'VIG-1',
+              origen: 'PRODUCTO',
+            })),
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: `http://127.0.0.1:${addr.port}`,
+      mode: 'RESTRICTED_DEMO',
+    });
+    const events: Array<Record<string, unknown>> = [];
+    try {
+      await expect(
+        client.recommendationProducts(['P-101'], 'MARKETPLACE', undefined, {
+          correlationId: '3201bc5e-c9b5-4fff-81d0-c80827873e2f',
+          at: '2026-12-02T21:32:09Z',
+          deadlineAt: performance.now() + 5000,
+          deadlineMs: 5000,
+          observe: (e) => events.push(e as unknown as Record<string, unknown>),
+        }),
+      ).rejects.toThrow('COMMERCIAL_CONTEXT_UNAVAILABLE');
+      const pricingEvent = events.find(
+        (e) => e.stage === 'recommendations_pricing_batch',
+      );
+      expect(pricingEvent).toBeDefined();
+      expect(pricingEvent?.batchCount).toBe(2);
+      expect(pricingEvent?.skuCount).toBe(101);
+      expect(pricingEvent?.outcome).toBe('http_error');
+    } finally {
+      server.close();
+    }
+  });
+});
