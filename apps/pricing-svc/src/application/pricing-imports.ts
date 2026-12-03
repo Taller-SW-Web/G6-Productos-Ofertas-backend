@@ -268,26 +268,9 @@ export class PricingImports implements OnApplicationBootstrap, OnModuleDestroy {
 
     const { job, rows, leaseAt } = claimed;
     const knownRejection = !job.allowPartial && rows.some((row) => row.code);
-    let contexts: Map<string, unknown>;
-    try {
-      contexts = knownRejection
-        ? new Map()
-        : await this.contexts(rows, job.correlationId);
-    } catch (error) {
-      await this.repository.transaction(async (tx) => {
-        await tx
-          .update(bulkPriceJobs)
-          .set({ status: 'QUEUED', updatedAt: new Date() })
-          .where(
-            and(
-              eq(bulkPriceJobs.id, job.id),
-              eq(bulkPriceJobs.status, 'PROCESSING'),
-              eq(bulkPriceJobs.updatedAt, leaseAt),
-            ),
-          );
-      });
-      throw error;
-    }
+    const contexts: Map<string, string> = knownRejection
+      ? new Map<string, string>()
+      : await this.contexts(rows, job.correlationId);
 
     return this.repository.transaction(async (tx) => {
       const [current] = await tx
