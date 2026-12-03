@@ -24,14 +24,14 @@ export async function withDeadline<T>(
         .then(() => work(controller.signal))
         .then((value) => {
           if (performance.now() - started >= milliseconds) {
-            controller.abort();
+            controller.abort(new PromotionsDependencyTimeout());
             throw new PromotionsDependencyTimeout();
           }
           return value;
         }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
-          controller.abort();
+          controller.abort(new PromotionsDependencyTimeout());
           reject(new PromotionsDependencyTimeout());
         }, milliseconds);
       }),

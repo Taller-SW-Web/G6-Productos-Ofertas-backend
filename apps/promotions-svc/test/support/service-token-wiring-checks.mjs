@@ -68,11 +68,13 @@ export async function verifyServiceTokenWiring(
   const nativeFetch = globalThis.fetch;
   const server = createServer((req, res) => {
     const url = new URL(req.url, 'http://fixture');
-    const scope = req.url.startsWith('/api/v1/precios/')
-      ? 'precios:leer'
-      : req.url.includes('/inventario/')
-        ? 'inventario:disponibilidad:leer'
-        : 'catalogo:leer';
+    const scope =
+      url.pathname === '/api/v1/precios' ||
+      url.pathname.startsWith('/api/v1/precios/skus/')
+        ? 'precios:leer'
+        : url.pathname.includes('/inventario/')
+          ? 'inventario:disponibilidad:leer'
+          : 'catalogo:leer';
     received.push({
       path: req.url,
       authorization: req.headers.authorization,
@@ -122,7 +124,37 @@ export async function verifyServiceTokenWiring(
                       : 'DISPONIBLE',
               })),
           }
-        : req.url.includes('/precios/')
+        : url.pathname === '/api/v1/precios'
+          ? {
+              items:
+                fault === 'missing-price'
+                  ? []
+                  : (url.searchParams.get('skus') ?? '')
+                      .split(',')
+                      .filter(Boolean)
+                      .map((s) => ({
+                        sku: s,
+                        precio_regular:
+                          s === 'WIRING-SKU' ? 100 : s.endsWith('-2') ? 20 : 30,
+                        precio_oferta:
+                          s === 'WIRING-SKU'
+                            ? 80
+                            : s.endsWith('-2')
+                              ? null
+                              : 24,
+                        currency: 'PEN',
+                        channel_id: url.searchParams.get('canal') ?? 'MARKETPLACE',
+                        valid_from: '2026-01-01T00:00:00Z',
+                        valid_until:
+                          fault === 'expired-price'
+                            ? '2026-10-22T12:00:00Z'
+                            : null,
+                        price_version: 1,
+                        vigencia_id: 'WIRING-V',
+                        origen: 'PRODUCTO',
+                      })),
+            }
+          : url.pathname.includes('/precios/')
           ? {
               sku,
               precio_regular:

@@ -578,11 +578,7 @@ export class HttpCommercialContext implements CommercialContext {
           }
         } catch (error) {
           ({ outcome: invOutcome, errorCode: invErrorCode } =
-            classifyBatchError(
-              error,
-              bounded.aborted,
-              'INVENTORY_BATCH_FAILED',
-            ));
+            classifyBatchError(error, bounded, 'INVENTORY_BATCH_FAILED'));
           throw error;
         } finally {
           try {
@@ -632,7 +628,7 @@ export class HttpCommercialContext implements CommercialContext {
           );
         } catch (error) {
           ({ outcome: priceOutcome, errorCode: priceErrorCode } =
-            classifyBatchError(error, bounded.aborted, 'PRICING_BATCH_FAILED'));
+            classifyBatchError(error, bounded, 'PRICING_BATCH_FAILED'));
           throw error;
         } finally {
           try {
@@ -757,7 +753,7 @@ function instant(value: string) {
 }
 function classifyBatchError(
   error: unknown,
-  aborted: boolean,
+  signal: AbortSignal,
   dependencyErrorCode: string,
 ): {
   outcome: 'timeout' | 'cancelled' | 'http_error' | 'internal_error';
@@ -765,11 +761,12 @@ function classifyBatchError(
 } {
   if (
     error instanceof PromotionsDependencyTimeout ||
-    error instanceof CommercialTimeoutError
+    error instanceof CommercialTimeoutError ||
+    signal.reason instanceof PromotionsDependencyTimeout
   ) {
     return { outcome: 'timeout', errorCode: 'SERVICIO_NO_DISPONIBLE' };
   }
-  if (aborted) {
+  if (signal.aborted) {
     return { outcome: 'cancelled', errorCode: 'CLIENT_CANCELLED' };
   }
   if (
