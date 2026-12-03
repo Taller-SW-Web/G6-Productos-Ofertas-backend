@@ -3,7 +3,63 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
+function isDockerNotFoundError(err) {
+  const msg = String(err?.stderr ?? err?.message ?? err ?? '');
+  return /No such (object|container)/i.test(msg);
+}
+
+export function cleanupDisposablePostgres({
+  docker,
+  name,
+  id,
+  log = (msg) => console.info(msg),
+  error = (msg) => console.error(msg),
+}) {
+  try {
+    const label = docker([
+      'inspect',
+      '--format',
+      '{{index .Config.Labels "g6.promotions.rec.fixture"}}',
+      name,
+    ]);
+    if (label !== id) {
+      error('DISPOSABLE_POSTGRES_OWNERSHIP_MISMATCH');
+      return { status: 'ownership_mismatch', exitCode: 1 };
+    }
+    try {
+      docker(['rm', '-f', name]);
+    } catch {
+      error('DISPOSABLE_POSTGRES_REMOVE_FAILED');
+      return { status: 'remove_failed', exitCode: 1 };
+    }
+  } catch (err) {
+    if (!isDockerNotFoundError(err)) {
+      error('DISPOSABLE_POSTGRES_INSPECT_FAILED');
+      return { status: 'inspect_failed', exitCode: 1 };
+    }
+  }
+  try {
+    const remaining = docker([
+      'ps',
+      '-aq',
+      '--filter',
+      'label=g6.promotions.rec.fixture=' + id,
+    ]);
+    if (remaining !== '') {
+      error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
+      return { status: 'cleanup_failed', exitCode: 1 };
+    }
+    log('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
+    return { status: 'confirmed', exitCode: 0 };
+  } catch {
+    error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
+    return { status: 'cleanup_failed', exitCode: 1 };
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 const id = randomUUID().replaceAll('-', '').slice(0, 12);
 const name = 'g6-promotions-rec-' + id;
 const database = 'g6_promotions_rec_test_' + id;
@@ -83,37 +139,8 @@ try {
   process.exitCode = result.status ?? 1;
 } finally {
   if (created) {
-    let ownershipMismatch = false;
-    try {
-      const label = docker([
-        'inspect',
-        '--format',
-        '{{index .Config.Labels "g6.promotions.rec.fixture"}}',
-        name,
-      ]);
-      if (label === id) {
-        docker(['rm', '-f', name]);
-      } else {
-        ownershipMismatch = true;
-        process.exitCode = 1;
-        console.error('DISPOSABLE_POSTGRES_OWNERSHIP_MISMATCH');
-      }
-    } catch {
-      // Container may already be removed by --rm.
-    }
-    if (!ownershipMismatch) {
-      const remaining = docker([
-        'ps',
-        '-aq',
-        '--filter',
-        'label=g6.promotions.rec.fixture=' + id,
-      ]);
-      if (remaining !== '') {
-        process.exitCode = 1;
-        console.error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
-      } else {
-        console.info('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
-      }
-    }
+    const cleanup = cleanupDisposablePostgres({ docker, name, id });
+    if (cleanup.exitCode !== 0) process.exitCode = cleanup.exitCode;
   }
+}
 }

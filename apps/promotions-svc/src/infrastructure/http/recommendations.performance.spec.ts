@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HttpCommercialContext } from './commercial-http.js';
+import { PromotionsOperationLogger } from '../logging/operation-logger.js';
 
 // Latency fixture, not a substitute for provider integration evidence.
 describe('Recommendation HTTP latency with multiple variants', () => {
@@ -606,6 +607,253 @@ describe('Recommendations batch_count=2 on second-batch failure with real Promot
       expect(pricingEvent?.batchCount).toBe(2);
       expect(pricingEvent?.skuCount).toBe(101);
       expect(pricingEvent?.outcome).toBe('http_error');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('emits recommendations_inventory_batch with batch_count=2, sku_count=101, outcome=http_error via real PromotionsOperationLogger sink', async () => {
+    let invCall = 0;
+    const server = createServer((req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.includes('/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CAT-1',
+            tiene_variantes: true,
+            variants: Array.from({ length: 101 }, (_, i) => ({
+              variant_id: `V-${i}`,
+              sku: `S-${i}`,
+            })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        invCall++;
+        if (invCall === 2) {
+          res.writeHead(503, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ message: 'unavailable' }));
+          return;
+        }
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({ sku, status: 'DISPONIBLE' })),
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: `http://127.0.0.1:${addr.port}`,
+      mode: 'RESTRICTED_DEMO',
+    });
+    const lines: string[] = [];
+    const logger = new PromotionsOperationLogger((line) => lines.push(line));
+    const correlationId = '4201bc5e-c9b5-4fff-81d0-c80827873e2f';
+    try {
+      await expect(
+        client.recommendationProducts(['P-101'], 'MARKETPLACE', undefined, {
+          correlationId,
+          at: '2026-12-02T21:32:09Z',
+          deadlineAt: performance.now() + 5000,
+          deadlineMs: 5000,
+          observe: (event) =>
+            logger.commercialStage({
+              ...event,
+              correlationId,
+              contextMode: 'RESTRICTED_DEMO',
+            }),
+        }),
+      ).rejects.toThrow('COMMERCIAL_CONTEXT_UNAVAILABLE');
+      const parsed = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+      const invEvents = parsed.filter(
+        (e) => e.stage === 'recommendations_inventory_batch',
+      );
+      expect(invEvents).toHaveLength(1);
+      expect(invEvents[0]?.batch_count).toBe(2);
+      expect(invEvents[0]?.sku_count).toBe(101);
+      expect(invEvents[0]?.outcome).toBe('http_error');
+      expect(invEvents[0]?.correlation_id).toBe(correlationId);
+      const raw = lines.join('\n').toLowerCase();
+      expect(raw).not.toContain('authorization');
+      expect(raw).not.toContain('bearer');
+      expect(raw).not.toContain('secret');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('does not count an unstarted inventory batch when deadline expires before batch 2', async () => {
+    let invCall = 0;
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.includes('/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CAT-1',
+            tiene_variantes: true,
+            variants: Array.from({ length: 101 }, (_, i) => ({
+              variant_id: `V-${i}`,
+              sku: `S-${i}`,
+            })),
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        invCall++;
+        if (invCall === 1) await delay(80);
+        const skus = (url.searchParams.get('skus') ?? '')
+          .split(',')
+          .filter(Boolean);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: skus.map((sku) => ({ sku, status: 'DISPONIBLE' })),
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: `http://127.0.0.1:${addr.port}`,
+      mode: 'RESTRICTED_DEMO',
+    });
+    const lines: string[] = [];
+    const logger = new PromotionsOperationLogger((line) => lines.push(line));
+    const correlationId = '5201bc5e-c9b5-4fff-81d0-c80827873e2f';
+    try {
+      await expect(
+        client.recommendationProducts(['P-101'], 'MARKETPLACE', undefined, {
+          correlationId,
+          at: '2026-12-02T21:32:09Z',
+          deadlineAt: performance.now() + 60,
+          deadlineMs: 60,
+          observe: (event) =>
+            logger.commercialStage({
+              ...event,
+              correlationId,
+              contextMode: 'RESTRICTED_DEMO',
+            }),
+        }),
+      ).rejects.toThrow('PROMOTIONS_DEPENDENCY_TIMEOUT');
+      const parsed = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+      const invEvents = parsed.filter(
+        (e) => e.stage === 'recommendations_inventory_batch',
+      );
+      expect(invEvents).toHaveLength(1);
+      expect(invEvents[0]?.batch_count).toBe(1);
+      expect(invEvents[0]?.outcome).toBe('timeout');
+    } finally {
+      server.close();
+    }
+  });
+
+  it('classifies invalid Pricing DTO as outcome=internal_error via real PromotionsOperationLogger sink', async () => {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.includes('/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CAT-1',
+            tiene_variantes: true,
+            variants: [{ variant_id: 'V-1', sku: 'S-1' }],
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: [{ sku: 'S-1', status: 'DISPONIBLE' }],
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/precios')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            items: [{ sku: 'S-1', precio_regular: 'INVALID_NOT_A_NUMBER' }],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: `http://127.0.0.1:${addr.port}`,
+      mode: 'RESTRICTED_DEMO',
+    });
+    const lines: string[] = [];
+    const logger = new PromotionsOperationLogger((line) => lines.push(line));
+    const correlationId = '6201bc5e-c9b5-4fff-81d0-c80827873e2f';
+    try {
+      await expect(
+        client.recommendationProducts(['P-101'], 'MARKETPLACE', undefined, {
+          correlationId,
+          at: '2026-12-02T21:32:09Z',
+          deadlineAt: performance.now() + 5000,
+          deadlineMs: 5000,
+          observe: (event) =>
+            logger.commercialStage({
+              ...event,
+              correlationId,
+              contextMode: 'RESTRICTED_DEMO',
+            }),
+        }),
+      ).rejects.toThrow();
+      const parsed = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+      const pricingEvents = parsed.filter(
+        (e) => e.stage === 'recommendations_pricing_batch',
+      );
+      expect(pricingEvents).toHaveLength(1);
+      expect(pricingEvents[0]?.outcome).toBe('internal_error');
+      expect(pricingEvents[0]?.error_code).toBe('INTERNAL_ERROR');
     } finally {
       server.close();
     }

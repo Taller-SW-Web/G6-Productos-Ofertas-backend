@@ -196,11 +196,94 @@ try {
     resolve(headRoot, 'scripts/h6/recommendations/benchmark-samples.json'),
     JSON.stringify({ ...meta, samples: allSamples }, null, 2),
   );
+
+  const results24 = {};
+  const allSamples24 = {};
+  for (const run of runs) {
+    const outFile = join(
+      tmpdir(),
+      `h6-rec-${run.candidate}-24sku-${Date.now()}.json`,
+    );
+    tempFiles.push(outFile);
+    await spawnAsync(
+      process.execPath,
+      [
+        resolve(run.cwd, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        '--config',
+        'vitest.config.ts',
+        'scripts/h6/recommendations/candidate-runner.spec.ts',
+      ],
+      run.cwd,
+      {
+        H6_RECOMMENDATIONS_BENCHMARK: '1',
+        H6_CANDIDATE: run.candidate,
+        H6_FIXTURE_URL: server.url,
+        H6_OUT_FILE: outFile,
+        H6_CONTEXT_TIMEOUT_MS: String(run.ctxMs),
+        H6_REQUEST_TIMEOUT_MS: String(run.reqMs),
+        H6_SCENARIO: '24sku',
+      },
+    );
+    const payload = JSON.parse(readFileSync(outFile, 'utf8'));
+    allSamples24[run.candidate] = payload.samples;
+    results24[run.candidate] = summarizeCandidate(
+      payload.samples,
+      payload.wallMsByScenario,
+      server.requests,
+    );
+    server.requests.length = 0;
+  }
+
+  let equivalence24Sku = 'NOT_VERIFIED';
+  const okA24 = (allSamples24.A ?? []).filter((s) => s.outcome === 'success');
+  const okB24 = (allSamples24.B ?? []).filter((s) => s.outcome === 'success');
+  const okC24 = (allSamples24.C ?? []).filter((s) => s.outcome === 'success');
+  if (okA24.length > 0 && okB24.length > 0 && okC24.length > 0) {
+    const expected24 = okA24[0].recommendations;
+    for (const s of [...okA24, ...okB24, ...okC24]) {
+      assert.deepStrictEqual(s.recommendations, expected24);
+    }
+    equivalence24Sku = 'VERIFIED_ABC';
+  } else if (okA24.length === 0 && okB24.length > 0 && okC24.length > 0) {
+    const expectedBC = okB24[0].recommendations;
+    for (const s of [...okB24, ...okC24]) {
+      assert.deepStrictEqual(s.recommendations, expectedBC);
+    }
+    equivalence24Sku = 'A_DEADLINE_FAILED_BC_EQUIVALENT';
+  }
+
+  const meta24 = {
+    ...meta,
+    scenario: '24sku (6 products x 4 SKUs)',
+    equivalence24Sku,
+  };
+  writeFileSync(
+    resolve(
+      headRoot,
+      'scripts/h6/recommendations/benchmark-results-24sku.json',
+    ),
+    JSON.stringify({ ...meta24, results: results24 }, null, 2),
+  );
+  writeFileSync(
+    resolve(
+      headRoot,
+      'scripts/h6/recommendations/benchmark-samples-24sku.json',
+    ),
+    JSON.stringify({ ...meta24, samples: allSamples24 }, null, 2),
+  );
   writeFileSync(
     resolve(headRoot, 'scripts/h6/recommendations/benchmark-report.md'),
-    `# Benchmark Diferencial H6 (${meta.executedAtUtc})\n\n- **Baseline:** \`${BASELINE_SHA}\`\n- **HEAD:** \`${headSha}\`\n- **Equivalencia comercial (deepStrictEqual A === B === C):** ${equivalenceVerified}\n- **Limitación:** Fixture HTTP local; \`p99\` con n=10..20 tiene baja resolución estadística.\n`,
+    `# Benchmark Diferencial H6 (${meta.executedAtUtc})\n\n- **Baseline:** \`${BASELINE_SHA}\`\n- **HEAD:** \`${headSha}\`\n- **Equivalencia 4 SKU (deepStrictEqual A === B === C):** ${equivalenceVerified}\n- **Equivalencia 24 SKU (6 productos x 4 SKU):** ${equivalence24Sku}\n- **Limitación:** Fixture HTTP local sintético; \`p99\` con n=5..20 tiene baja resolución estadística y no sustituye evidencia en Azure ni PgPool real.\n`,
   );
-  console.log(JSON.stringify({ equivalenceVerified, results }));
+  console.log(
+    JSON.stringify({
+      equivalenceVerified,
+      equivalence24Sku,
+      results,
+      results24,
+    }),
+  );
 } finally {
   await server.close();
   for (const f of tempFiles) {

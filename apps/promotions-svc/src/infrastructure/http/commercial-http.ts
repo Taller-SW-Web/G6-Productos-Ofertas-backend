@@ -1,4 +1,5 @@
 import {
+  InternalHttpDependencyError,
   InternalHttpReader,
   type InternalHttpOptions,
   type InternalOperation,
@@ -6,6 +7,7 @@ import {
 import {
   CommercialDependencyError,
   CommercialInputError,
+  CommercialTimeoutError,
   type BasketRequest,
   type CommercialContext,
   type CommercialReadContext,
@@ -522,62 +524,90 @@ export class HttpCommercialContext implements CommercialContext {
         >();
         const invStarted = performance.now();
         let invBatchCount = 0;
-        for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
-          invBatchCount++;
-          bounded.throwIfAborted();
-          if (
-            context?.deadlineAt !== undefined &&
-            context.deadlineAt - performance.now() <= 0
-          ) {
-            throw new PromotionsDependencyTimeout();
-          }
-          const batch = uniqueSkus.slice(offset, offset + 100);
-          const row = object(
-            await this.read(
-              'consultarDisponibilidadComercial',
-              '/inventario/disponibilidad/comercial?skus=' +
-                encodeURIComponent(batch.join(',')) +
-                '&canal=' +
-                encodeURIComponent(channelId),
-              bounded,
-              false,
-              context?.correlationId,
-              context,
-            ),
-          );
-          for (const value of array(row.items)) {
-            const item = object(value),
-              sku = text(item.sku);
+        let invOutcome:
+          | 'success'
+          | 'timeout'
+          | 'cancelled'
+          | 'http_error'
+          | 'internal_error' = 'success';
+        let invErrorCode: string | undefined;
+        try {
+          for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
+            bounded.throwIfAborted();
             if (
-              !batch.includes(sku) ||
-              availability.has(sku) ||
-              ![
-                'DISPONIBLE',
-                'STOCK_BAJO',
-                'AGOTADO',
-                'INDETERMINADO',
-              ].includes(String(item.status))
-            )
-              throw new Error('UNDETERMINED_OR_INVALID_AVAILABILITY');
-            availability.set(
-              sku,
-              item.status as
-                RecommendationCandidate['availability'] | 'INDETERMINADO',
+              context?.deadlineAt !== undefined &&
+              context.deadlineAt - performance.now() <= 0
+            ) {
+              throw new PromotionsDependencyTimeout();
+            }
+            invBatchCount++;
+            const batch = uniqueSkus.slice(offset, offset + 100);
+            const row = object(
+              await this.read(
+                'consultarDisponibilidadComercial',
+                '/inventario/disponibilidad/comercial?skus=' +
+                  encodeURIComponent(batch.join(',')) +
+                  '&canal=' +
+                  encodeURIComponent(channelId),
+                bounded,
+                false,
+                context?.correlationId,
+                context,
+              ),
             );
+            for (const value of array(row.items)) {
+              const item = object(value),
+                sku = text(item.sku);
+              if (
+                !batch.includes(sku) ||
+                availability.has(sku) ||
+                ![
+                  'DISPONIBLE',
+                  'STOCK_BAJO',
+                  'AGOTADO',
+                  'INDETERMINADO',
+                ].includes(String(item.status))
+              )
+                throw new Error('UNDETERMINED_OR_INVALID_AVAILABILITY');
+              availability.set(
+                sku,
+                item.status as
+                  RecommendationCandidate['availability'] | 'INDETERMINADO',
+              );
+            }
+          }
+        } catch (error) {
+          ({ outcome: invOutcome, errorCode: invErrorCode } =
+            classifyBatchError(
+              error,
+              bounded.aborted,
+              'INVENTORY_BATCH_FAILED',
+            ));
+          throw error;
+        } finally {
+          try {
+            context?.observe?.({
+              operation: 'obtenerRecomendaciones',
+              upstream: 'inventory',
+              stage: 'recommendations_inventory_batch',
+              durationMs: performance.now() - invStarted,
+              outcome: invOutcome,
+              ...(invErrorCode ? { errorCode: invErrorCode } : {}),
+              skuCount: uniqueSkus.length,
+              batchCount: invBatchCount,
+              deadlineMs: context?.deadlineMs,
+              budgetRemainingMs:
+                context?.deadlineAt !== undefined
+                  ? Math.max(0, context.deadlineAt - performance.now())
+                  : undefined,
+            });
+          } catch {
+            // Telemetry must never alter commercial results.
           }
         }
         const positiveSkus = uniqueSkus.filter((sku) =>
           ['DISPONIBLE', 'STOCK_BAJO'].includes(availability.get(sku) ?? ''),
         );
-        context?.observe?.({
-          operation: 'obtenerRecomendaciones',
-          upstream: 'inventory',
-          stage: 'recommendations_inventory_batch',
-          durationMs: performance.now() - invStarted,
-          outcome: 'success',
-          skuCount: uniqueSkus.length,
-          batchCount: invBatchCount,
-        });
         const priceStarted = performance.now();
         let priceBatchCount = 0;
         let priceOutcome:
@@ -601,18 +631,8 @@ export class HttpCommercialContext implements CommercialContext {
             },
           );
         } catch (error) {
-          priceOutcome =
-            error instanceof PromotionsDependencyTimeout
-              ? 'timeout'
-              : bounded.aborted
-                ? 'cancelled'
-                : 'http_error';
-          priceErrorCode =
-            priceOutcome === 'timeout'
-              ? 'SERVICIO_NO_DISPONIBLE'
-              : priceOutcome === 'cancelled'
-                ? 'CLIENT_CANCELLED'
-                : 'PRICING_BATCH_FAILED';
+          ({ outcome: priceOutcome, errorCode: priceErrorCode } =
+            classifyBatchError(error, bounded.aborted, 'PRICING_BATCH_FAILED'));
           throw error;
         } finally {
           try {
@@ -734,4 +754,29 @@ function commercialChannel(value: string) {
 }
 function instant(value: string) {
   if (!validInstant(value)) throw new Error('INVALID_COMMERCIAL_INSTANT');
+}
+function classifyBatchError(
+  error: unknown,
+  aborted: boolean,
+  dependencyErrorCode: string,
+): {
+  outcome: 'timeout' | 'cancelled' | 'http_error' | 'internal_error';
+  errorCode: string;
+} {
+  if (
+    error instanceof PromotionsDependencyTimeout ||
+    error instanceof CommercialTimeoutError
+  ) {
+    return { outcome: 'timeout', errorCode: 'SERVICIO_NO_DISPONIBLE' };
+  }
+  if (aborted) {
+    return { outcome: 'cancelled', errorCode: 'CLIENT_CANCELLED' };
+  }
+  if (
+    error instanceof CommercialDependencyError ||
+    error instanceof InternalHttpDependencyError
+  ) {
+    return { outcome: 'http_error', errorCode: dependencyErrorCode };
+  }
+  return { outcome: 'internal_error', errorCode: 'INTERNAL_ERROR' };
 }

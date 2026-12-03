@@ -5,6 +5,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 export const ORIGIN_ID = 'abab3400-46eb-58f7-78d5-8204418b60d9';
 export const REC_1 = '11111111-1111-4111-8111-111111111111';
 export const REC_2 = '22222222-2222-4222-8222-222222222222';
+export const REC_24_IDS = [
+  '33333333-3333-4333-8333-333333333331',
+  '33333333-3333-4333-8333-333333333332',
+  '33333333-3333-4333-8333-333333333333',
+  '33333333-3333-4333-8333-333333333334',
+  '33333333-3333-4333-8333-333333333335',
+  '33333333-3333-4333-8333-333333333336',
+];
 
 export const priceBySku = new Map([
   [
@@ -68,6 +76,24 @@ export const priceBySku = new Map([
     },
   ],
 ]);
+for (let p = 0; p < 6; p++) {
+  for (let v = 0; v < 4; v++) {
+    const sku = `REC24-${p}-S${v}`;
+    const regular = 100 + p * 20 + v * 5;
+    priceBySku.set(sku, {
+      sku,
+      precio_regular: regular,
+      precio_oferta: v % 2 === 0 ? regular - 10 : null,
+      currency: 'PEN',
+      channel_id: 'MARKETPLACE',
+      valid_from: '2026-01-01T00:00:00Z',
+      valid_until: null,
+      price_version: 1,
+      vigencia_id: `VIG-24-${p}`,
+      origen: v % 2 === 0 ? 'SKU_OVERRIDE' : 'PRODUCTO',
+    });
+  }
+}
 
 export async function startFixtureServer(
   latencies = {
@@ -136,6 +162,7 @@ export async function startFixtureServer(
               ? latencies.rec2Ms
               : latencies.originMs;
         await delay(ms, undefined, { signal: ac.signal });
+        const rec24Index = REC_24_IDS.indexOf(id);
         const variants =
           id === REC_1
             ? [
@@ -147,7 +174,12 @@ export async function startFixtureServer(
                   { variant_id: 'V-20', sku: 'REC-2-S0' },
                   { variant_id: 'V-21', sku: 'REC-2-S1' },
                 ]
-              : [{ variant_id: 'V-0', sku: 'ORIGIN-S0' }];
+              : rec24Index >= 0
+                ? [0, 1, 2, 3].map((v) => ({
+                    variant_id: `V-24-${rec24Index}-${v}`,
+                    sku: `REC24-${rec24Index}-S${v}`,
+                  }))
+                : [{ variant_id: 'V-0', sku: 'ORIGIN-S0' }];
         entry.skuCount = variants.length;
         finish(200, {
           product_id: id,

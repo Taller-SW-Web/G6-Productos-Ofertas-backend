@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { CommercialReadContext } from '../../domain/commercial-context.js';
 import { PromotionsDependencyTimeout } from '../resilience/deadline.js';
 
+export class InternalHttpDependencyError extends Error {}
+
 export type InternalOperation =
   | 'obtenerProducto'
   | 'obtenerContextoSku'
@@ -336,7 +338,7 @@ export class InternalHttpReader {
           response.status,
           'UPSTREAM_HTTP_REJECTED',
         );
-        throw new Error('COMMERCIAL_HTTP_UNAVAILABLE');
+        throw new InternalHttpDependencyError('COMMERCIAL_HTTP_UNAVAILABLE');
       }
       emit('upstream_request', requestStarted, 'success', response.status);
       return data;

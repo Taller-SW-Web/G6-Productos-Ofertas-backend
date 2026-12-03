@@ -9,6 +9,14 @@ import { PromotionsOperationLogger } from '../../../apps/promotions-svc/src/infr
 const ORIGIN_ID = 'abab3400-46eb-58f7-78d5-8204418b60d9';
 const REC_1 = '11111111-1111-4111-8111-111111111111';
 const REC_2 = '22222222-2222-4222-8222-222222222222';
+const REC_24_IDS = [
+  '33333333-3333-4333-8333-333333333331',
+  '33333333-3333-4333-8333-333333333332',
+  '33333333-3333-4333-8333-333333333333',
+  '33333333-3333-4333-8333-333333333334',
+  '33333333-3333-4333-8333-333333333335',
+  '33333333-3333-4333-8333-333333333336',
+];
 
 const benchmarkEnabled = process.env.H6_RECOMMENDATIONS_BENCHMARK === '1';
 const benchmarkDescribe = benchmarkEnabled ? describe : describe.skip;
@@ -19,6 +27,7 @@ benchmarkDescribe('H6 differential candidate runner', () => {
   const outFile = process.env.H6_OUT_FILE ?? '';
   const contextTimeoutMs = Number(process.env.H6_CONTEXT_TIMEOUT_MS ?? '5500');
   const requestTimeoutMs = Number(process.env.H6_REQUEST_TIMEOUT_MS ?? '6500');
+  const is24Sku = process.env.H6_SCENARIO === '24sku';
 
   it(`runs candidate ${candidate} across recreated, warm, and concurrent scenarios`, async () => {
     expect(['A', 'B', 'C']).toContain(candidate);
@@ -38,10 +47,15 @@ benchmarkDescribe('H6 differential candidate runner', () => {
                 id: 'RULE-1',
                 recommendationType: 'CROSS_SELL',
                 priority: 1,
-                items: [
-                  { productId: REC_1, itemOrder: 1 },
-                  { productId: REC_2, itemOrder: 2 },
-                ],
+                items: is24Sku
+                  ? REC_24_IDS.map((productId, idx) => ({
+                      productId,
+                      itemOrder: idx + 1,
+                    }))
+                  : [
+                      { productId: REC_1, itemOrder: 1 },
+                      { productId: REC_2, itemOrder: 2 },
+                    ],
               },
             ],
           },
@@ -122,21 +136,25 @@ benchmarkDescribe('H6 differential candidate runner', () => {
     const samples = [];
     const wallMsByScenario: Record<string, number> = {};
 
+    const recCount = is24Sku ? 5 : 10;
+    const warmCount = is24Sku ? 10 : 20;
+    const concBatches = is24Sku ? 3 : 5;
+
     const recStart = performance.now();
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < recCount; i++) {
       samples.push(await runOne(createSvc(), 'recreated_context'));
     }
     wallMsByScenario.recreated_context = performance.now() - recStart;
 
     const warmSvc = createSvc();
     const warmStart = performance.now();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < warmCount; i++) {
       samples.push(await runOne(warmSvc, 'warm'));
     }
     wallMsByScenario.warm = performance.now() - warmStart;
 
     const concStart = performance.now();
-    for (let b = 0; b < 5; b++) {
+    for (let b = 0; b < concBatches; b++) {
       const batch = await Promise.all(
         Array.from({ length: 4 }, () => runOne(warmSvc, 'concurrent_4')),
       );
