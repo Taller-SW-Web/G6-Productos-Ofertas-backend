@@ -96,7 +96,11 @@ export async function verifyServiceTokenWiring(
     const productId = url.pathname.split('/').at(-1);
     const sku = url.pathname.split('/').at(-1);
     const recommended = productId !== 'WIRING-P';
-    if (fault === 'missing-price' && scope === 'precios:leer') {
+    if (
+      fault === 'missing-price' &&
+      scope === 'precios:leer' &&
+      url.pathname !== '/api/v1/precios'
+    ) {
       res.statusCode = 404;
       res.end(JSON.stringify({ status: 404, code: 'PRECIO_NO_ENCONTRADO' }));
       return;
