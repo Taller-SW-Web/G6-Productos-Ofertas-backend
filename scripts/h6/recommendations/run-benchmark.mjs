@@ -218,7 +218,7 @@ try {
       {
         H6_RECOMMENDATIONS_BENCHMARK: '1',
         H6_CANDIDATE: run.candidate,
-        H6_FIXTURE_URL: server.url,
+        H6_FIXTURE_URL: server.origin,
         H6_OUT_FILE: outFile,
         H6_CONTEXT_TIMEOUT_MS: String(run.ctxMs),
         H6_REQUEST_TIMEOUT_MS: String(run.reqMs),
