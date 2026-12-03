@@ -95,12 +95,9 @@ describe('inPromotionsTransaction deadline & connection state machine (P0-03/P0-
   it('1. acquires normally within budget and releases exactly once', async () => {
     const mock = makeClient();
     const pool = { connect: async () => mock.client };
-    const res = await inPromotionsTransaction(
-      pool,
-      async () => 'ok',
-      true,
-      { deadlineAt: performance.now() + 2000 },
-    );
+    const res = await inPromotionsTransaction(pool, async () => 'ok', true, {
+      deadlineAt: performance.now() + 2000,
+    });
     expect(res).toBe('ok');
     expect(mock.releaseCount).toBe(1);
     expect(mock.destroyFlag).toBe(false);

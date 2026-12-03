@@ -54,27 +54,27 @@ describe('Recommendation HTTP latency with multiple variants', () => {
                   })),
               }
             : url.pathname.includes('/precios/')
-            ? {
-                sku: id,
-                precio_regular: 100,
-                precio_oferta: 80 - Number(id.at(-1)),
-                currency: 'PEN',
-                channel_id: 'MARKETPLACE',
-                valid_from: '2026-01-01T00:00:00Z',
-                valid_until: null,
-                price_version: 1,
-                vigencia_id: 'FIXTURE',
-                origen: 'SKU_OVERRIDE',
-              }
-            : {
-                items: url.searchParams
-                  .get('skus')!
-                  .split(',')
-                  .map((sku) => ({
-                    sku,
-                    status: 'DISPONIBLE',
-                  })),
-              };
+              ? {
+                  sku: id,
+                  precio_regular: 100,
+                  precio_oferta: 80 - Number(id.at(-1)),
+                  currency: 'PEN',
+                  channel_id: 'MARKETPLACE',
+                  valid_from: '2026-01-01T00:00:00Z',
+                  valid_until: null,
+                  price_version: 1,
+                  vigencia_id: 'FIXTURE',
+                  origen: 'SKU_OVERRIDE',
+                }
+              : {
+                  items: url.searchParams
+                    .get('skus')!
+                    .split(',')
+                    .map((sku) => ({
+                      sku,
+                      status: 'DISPONIBLE',
+                    })),
+                };
         if (url.pathname.includes('/precios'))
           instants.add(url.searchParams.get('at')!);
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -138,7 +138,10 @@ describe('Batch pricing equivalence, negative cases, and incident reproduction',
       | 'expired' = 'ok';
     const server = createServer((request, response) => {
       const url = new URL(request.url!, 'http://fixture.invalid');
-      if (url.pathname.startsWith('/productos/') || url.pathname.startsWith('/api/v1/productos/')) {
+      if (
+        url.pathname.startsWith('/productos/') ||
+        url.pathname.startsWith('/api/v1/productos/')
+      ) {
         const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
         const variants =
           id === 'P-100'
@@ -215,8 +218,7 @@ describe('Batch pricing equivalence, negative cases, and incident reproduction',
           currency: 'PEN',
           channel_id: 'MARKETPLACE',
           valid_from: '2026-01-01T00:00:00Z',
-          valid_until:
-            mode === 'expired' ? '2026-01-02T00:00:00Z' : null,
+          valid_until: mode === 'expired' ? '2026-01-02T00:00:00Z' : null,
           price_version: 1,
           vigencia_id: 'VIG-1',
           origen: 'PRODUCTO',
@@ -290,7 +292,10 @@ describe('Batch pricing equivalence, negative cases, and incident reproduction',
   it('reproduces the 02/12/2026 incident latencies across 4000ms vs 5500/6500ms budgets', async () => {
     const server = createServer(async (request, response) => {
       const url = new URL(request.url!, 'http://fixture.invalid');
-      if (url.pathname.startsWith('/productos/') || url.pathname.startsWith('/api/v1/productos/')) {
+      if (
+        url.pathname.startsWith('/productos/') ||
+        url.pathname.startsWith('/api/v1/productos/')
+      ) {
         const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
         const ms = id === 'REC-1' ? 773 : id === 'REC-2' ? 806 : 976;
         await delay(ms);

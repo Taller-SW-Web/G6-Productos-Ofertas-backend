@@ -94,16 +94,16 @@ async function fixture(
                   .map((sku) => price(sku)),
               }
             : url.pathname.startsWith('/api/v1/precios/')
-            ? price(
-                decodeURIComponent(
-                  url.pathname.slice('/api/v1/precios/skus/'.length),
-                ),
-              )
-            : {
-                items: (url.searchParams.get('skus') ?? '')
-                  .split(',')
-                  .map((sku) => ({ sku, status: 'STOCK_BAJO' })),
-              };
+              ? price(
+                  decodeURIComponent(
+                    url.pathname.slice('/api/v1/precios/skus/'.length),
+                  ),
+                )
+              : {
+                  items: (url.searchParams.get('skus') ?? '')
+                    .split(',')
+                    .map((sku) => ({ sku, status: 'STOCK_BAJO' })),
+                };
     const result = change(url, raw);
     const send = () => {
       response.writeHead(result.status ?? 200, {
@@ -241,8 +241,8 @@ describe('Candidate commercial HTTP client #72/#73', () => {
                 },
               }
             : url.pathname.startsWith('/api/v1/precios/')
-            ? pricingResponse
-            : { body },
+              ? pricingResponse
+              : { body },
       );
     }
   });
@@ -555,17 +555,18 @@ describe('Candidate commercial HTTP client #72/#73', () => {
         ).rejects.toBeInstanceOf(CommercialDependencyError);
       },
       (url, body) => ({
-        body: url.pathname === '/api/v1/precios'
-          ? {
-              items: (url.searchParams.get('skus') ?? '')
-                .split(',')
-                .filter(Boolean)
-                .map((sku) => ({
-                  ...price(sku),
-                  currency: sku === 'S-Q' ? 'USD' : 'PEN',
-                })),
-            }
-          : body,
+        body:
+          url.pathname === '/api/v1/precios'
+            ? {
+                items: (url.searchParams.get('skus') ?? '')
+                  .split(',')
+                  .filter(Boolean)
+                  .map((sku) => ({
+                    ...price(sku),
+                    currency: sku === 'S-Q' ? 'USD' : 'PEN',
+                  })),
+              }
+            : body,
       }),
     );
   });

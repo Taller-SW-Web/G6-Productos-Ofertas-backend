@@ -366,3 +366,54 @@ describe('Promotions configuration', () => {
     expect(processEnvironment).toEqual({ PGHOST: 'process' });
   });
 });
+
+describe('Recommendations timeout configuration (H-05)', () => {
+  const fixture = createEnvironmentFixture();
+  const baseEnv = (): NodeJS.ProcessEnv => ({
+    ...fixture.environment,
+  });
+
+  it('uses defaults 5500/6500 when absent', () => {
+    const cfg = validatePromotionsConfiguration(baseEnv());
+    expect(cfg.recommendationsTimeouts).toEqual({
+      contextTimeoutMs: 5500,
+      requestTimeoutMs: 6500,
+    });
+  });
+
+  it.each([
+    ['4000', '4500', 4000, 4500],
+    ['6000', '7000', 6000, 7000],
+    ['5000', '5500', 5000, 5500],
+  ])('accepts valid bounds (%s, %s)', (ctx, req, expectedCtx, expectedReq) => {
+    const cfg = validatePromotionsConfiguration({
+      ...baseEnv(),
+      PROMOTIONS_RECOMMENDATIONS_CONTEXT_TIMEOUT_MS: ctx,
+      PROMOTIONS_RECOMMENDATIONS_REQUEST_TIMEOUT_MS: req,
+    });
+    expect(cfg.recommendationsTimeouts).toEqual({
+      contextTimeoutMs: expectedCtx,
+      requestTimeoutMs: expectedReq,
+    });
+  });
+
+  it.each([
+    ['3999', '6500'],
+    ['6001', '7000'],
+    ['5500', '4499'],
+    ['5500', '7001'],
+    ['5500.5', '6500'],
+    ['-100', '6500'],
+    ['abc', '6500'],
+    ['5500', 'xyz'],
+    ['5500', '5999'],
+  ])('rejects invalid timeouts (%s, %s)', (ctx, req) => {
+    expect(() =>
+      validatePromotionsConfiguration({
+        ...baseEnv(),
+        PROMOTIONS_RECOMMENDATIONS_CONTEXT_TIMEOUT_MS: ctx,
+        PROMOTIONS_RECOMMENDATIONS_REQUEST_TIMEOUT_MS: req,
+      }),
+    ).toThrow(PromotionsConfigurationError);
+  });
+});

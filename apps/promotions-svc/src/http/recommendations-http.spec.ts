@@ -33,7 +33,7 @@ describe('Recommendations HTTP controller + PromotionsProblemFilter (P0-01 & P0-
     facts: CommercialContext,
     timeouts = { contextTimeoutMs: 5500, requestTimeoutMs: 6500 },
   ): Promise<{ app: INestApplication; baseUrl: string }> {
-    const logger = new PromotionsOperationLogger(false);
+    const logger = new PromotionsOperationLogger(() => {});
     const moduleRef = await Test.createTestingModule({
       controllers: [PromotionsQueryController],
       providers: [
@@ -165,7 +165,7 @@ describe('Recommendations HTTP controller + PromotionsProblemFilter (P0-01 & P0-
     }
   });
 
-  it('executes full PromotionsQueryService flow for Candidates A (4000ms), B (4000ms), and C (5500/6500ms)', async () => {
+  it('executes orchestration flow with simulated commercial dependencies (5500/6500ms)', async () => {
     const persistence = {
       async read(fn: (r: unknown) => Promise<unknown>) {
         await delay(60);
@@ -195,7 +195,10 @@ describe('Recommendations HTTP controller + PromotionsProblemFilter (P0-01 & P0-
         return { active: true, channelEligible: true, categoryId: 'CAT-1' };
       },
       async recommendationProducts(ids, _ch, signal) {
-        await Promise.all([delay(773, undefined, { signal }), delay(806, undefined, { signal })]);
+        await Promise.all([
+          delay(773, undefined, { signal }),
+          delay(806, undefined, { signal }),
+        ]);
         await delay(1072, undefined, { signal });
         await delay(pricingMs, undefined, { signal });
         return new Map(
@@ -224,21 +227,90 @@ describe('Recommendations HTTP controller + PromotionsProblemFilter (P0-01 & P0-
     } as unknown as Request;
 
     // Candidate C: batch (150ms) + 5500/6500ms
-    const logger = new PromotionsOperationLogger(false);
+    const logger = new PromotionsOperationLogger(() => {});
     const svcC = new PromotionsQueryService(
       persistence,
       makeFacts(150),
       { now: () => new Date('2026-12-02T21:32:09Z') },
       logger,
-      { settings: { recommendationsTimeouts: { contextTimeoutMs: 5500, requestTimeoutMs: 6500 } } } as PromotionsConfigService,
+      {
+        settings: {
+          recommendationsTimeouts: {
+            contextTimeoutMs: 5500,
+            requestTimeoutMs: 6500,
+          },
+        },
+      } as PromotionsConfigService,
     );
     const t0 = performance.now();
     const resC = (await svcC.execute('obtenerRecomendaciones', req)) as {
       recommendations: Array<{ product_id: string }>;
     };
     const elapsedC = performance.now() - t0;
-    expect(resC.recommendations.map((r) => r.product_id)).toEqual([REC_1, REC_2]);
+    expect(resC.recommendations.map((r) => r.product_id)).toEqual([
+      REC_1,
+      REC_2,
+    ]);
     expect(elapsedC).toBeLessThan(5500);
-    console.info(JSON.stringify({ candidate: 'C', elapsedMs: elapsedC, count: resC.recommendations.length }));
+    console.info(
+      JSON.stringify({
+        candidate: 'C',
+        elapsedMs: elapsedC,
+        count: resC.recommendations.length,
+      }),
+    );
+  });
+
+  it('triggers real withDeadline() outer timeout via NestJS HTTP, aborts signal, and prevents post-expiry work', async () => {
+    let signalAborted = false;
+    let postExpiryCalled = false;
+    const persistence = {
+      async read(fn: (r: unknown) => Promise<unknown>) {
+        return fn({
+          queries: {
+            hasActiveRules: async () => true,
+            matchingRules: async () => {
+              postExpiryCalled = true;
+              return [];
+            },
+          },
+        });
+      },
+    } as unknown as PromotionsPersistence;
+
+    const facts: CommercialContext = {
+      ...baseFacts,
+      async recommendationOrigin(_id, _ch, signal) {
+        signal?.addEventListener('abort', () => {
+          signalAborted = true;
+        });
+        await delay(500);
+        return { active: true, channelEligible: true, categoryId: 'CAT-1' };
+      },
+    };
+
+    const { app, baseUrl } = await createApp(persistence, facts, {
+      contextTimeoutMs: 80,
+      requestTimeoutMs: 120,
+    });
+    try {
+      const started = performance.now();
+      const res = await fetch(
+        `${baseUrl}/api/v1/recomendaciones?productoId=${ORIGIN_ID}&canal=MARKETPLACE`,
+        { headers: { 'X-Correlation-Id': CORR_ID } },
+      );
+      const elapsed = performance.now() - started;
+      expect(res.status).toBe(503);
+      expect(res.headers.get('x-correlation-id')).toBe(CORR_ID);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.code).toBe('SERVICIO_NO_DISPONIBLE');
+      expect(body.correlationId).toBe(CORR_ID);
+      expect(elapsed).toBeGreaterThanOrEqual(70);
+      expect(elapsed).toBeLessThan(400);
+      expect(signalAborted).toBe(true);
+      expect(postExpiryCalled).toBe(false);
+    } finally {
+      await app.close();
+    }
   });
 });

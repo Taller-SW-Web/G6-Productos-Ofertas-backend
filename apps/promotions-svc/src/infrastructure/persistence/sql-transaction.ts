@@ -17,7 +17,9 @@ export interface TransactionDeadlineOptions {
   readonly signal?: AbortSignal;
 }
 
-function remainingBudgetMs(options?: TransactionDeadlineOptions): number | undefined {
+function remainingBudgetMs(
+  options?: TransactionDeadlineOptions,
+): number | undefined {
   options?.signal?.throwIfAborted();
   if (options?.deadlineAt === undefined) return undefined;
   const remaining = Math.floor(options.deadlineAt - performance.now());
@@ -35,12 +37,11 @@ export async function configureStatementBudget(
   if (remaining !== undefined) {
     const statementMs = Math.min(5000, remaining);
     const lockMs = Math.min(3000, remaining);
-    await client.query("SELECT set_config('statement_timeout', $1, true)", [
-      `${statementMs}ms`,
-    ]);
-    await client.query("SELECT set_config('lock_timeout', $1, true)", [
-      `${lockMs}ms`,
-    ]);
+    await client.query(
+      "SELECT set_config('statement_timeout', $1, true), set_config('lock_timeout', $2, true)",
+      [`${statementMs}ms`, `${lockMs}ms`],
+    );
+    remainingBudgetMs(options);
   } else {
     await client.query("SET LOCAL statement_timeout = '5s'");
     await client.query("SET LOCAL lock_timeout = '3s'");
@@ -114,7 +115,7 @@ async function connectWithBudget<C extends SqlClient>(
           client.release(false);
           reject(
             options?.signal?.aborted
-              ? options.signal.reason ?? new PromotionsDependencyTimeout()
+              ? (options.signal.reason ?? new PromotionsDependencyTimeout())
               : new PromotionsDependencyTimeout(),
           );
           return;

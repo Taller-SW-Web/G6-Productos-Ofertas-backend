@@ -31,24 +31,24 @@ export class BoundedCommercialContext implements CommercialContext {
     }
     let deadlineSnapshot: CommercialPendingStage[] | undefined;
     try {
-      const result = await withDeadline(
-        (signal) => {
-          // This listener is installed before the adapter starts. Abort handlers
-          // registered by concurrent reads therefore cannot mutate the snapshot.
-          signal.addEventListener(
-            'abort',
-            () => {
-              deadlineSnapshot = [...(context?.pendingStages?.values() ?? [])];
-            },
-            { once: true },
-          );
-          return work(signal);
-        },
-        Math.max(
-          1,
-          Math.floor(Math.min(milliseconds, deadlineAt - performance.now())),
-        ),
+      const remaining = Math.floor(
+        Math.min(milliseconds, deadlineAt - performance.now()),
       );
+      if (remaining <= 0) {
+        throw new PromotionsDependencyTimeout();
+      }
+      const result = await withDeadline((signal) => {
+        // This listener is installed before the adapter starts. Abort handlers
+        // registered by concurrent reads therefore cannot mutate the snapshot.
+        signal.addEventListener(
+          'abort',
+          () => {
+            deadlineSnapshot = [...(context?.pendingStages?.values() ?? [])];
+          },
+          { once: true },
+        );
+        return work(signal);
+      }, remaining);
       context?.observe?.({
         operation,
         stage: 'commercial_context',

@@ -220,6 +220,12 @@ export class HttpCommercialContext implements CommercialContext {
     if (uniqueSkus.length === 0) return result;
     for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
       signal.throwIfAborted();
+      if (
+        trace?.deadlineAt !== undefined &&
+        trace.deadlineAt - performance.now() <= 0
+      ) {
+        throw new PromotionsDependencyTimeout();
+      }
       const batch = uniqueSkus.slice(offset, offset + 100);
       const batchSet = new Set(batch);
       const batchSeen = new Set<string>();
@@ -513,6 +519,13 @@ export class HttpCommercialContext implements CommercialContext {
           RecommendationCandidate['availability'] | 'INDETERMINADO'
         >();
         for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
+          bounded.throwIfAborted();
+          if (
+            context?.deadlineAt !== undefined &&
+            context.deadlineAt - performance.now() <= 0
+          ) {
+            throw new PromotionsDependencyTimeout();
+          }
           const batch = uniqueSkus.slice(offset, offset + 100);
           const row = object(
             await this.read(
