@@ -11,7 +11,9 @@ describe('cleanupDisposablePostgres', () => {
     const docker = (args: string[]) => {
       calls.push(args);
       if (args[0] === 'inspect') {
-        throw new Error(`Error response from daemon: No such container: ${name}`);
+        throw new Error(
+          `Error response from daemon: No such container: ${name}`,
+        );
       }
       if (args[0] === 'ps') return '';
       throw new Error(`Unexpected docker call: ${args.join(' ')}`);
