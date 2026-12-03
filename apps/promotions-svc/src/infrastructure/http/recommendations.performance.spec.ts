@@ -381,3 +381,132 @@ describe('Batch pricing equivalence, negative cases, and incident reproduction',
     }
   });
 });
+
+describe('Pricing batch HTTP 401/403/429 and real HTTP transport cancellation', () => {
+  it.each([401, 403, 429])(
+    'propagates HTTP %i from batch Pricing as technical CommercialDependencyError',
+    async (statusCode) => {
+      const server = createServer((req, res) => {
+        const url = new URL(req.url!, 'http://127.0.0.1');
+        if (url.pathname.includes('/productos/')) {
+          const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              product_id: id,
+              name: id,
+              slug: id,
+              tipo_producto_id: 'TYPE',
+              marca_id: 'BRAND',
+              marca: { marca_id: 'BRAND', name: 'Fixture' },
+              categoria_id: 'CAT-1',
+              tiene_variantes: true,
+              variants: [{ variant_id: 'V-1', sku: 'S-1' }],
+            }),
+          );
+          return;
+        }
+        if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({ items: [{ sku: 'S-1', status: 'DISPONIBLE' }] }),
+          );
+          return;
+        }
+        if (url.pathname.endsWith('/precios')) {
+          res.writeHead(statusCode, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ message: 'rejected' }));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const addr = server.address() as { port: number };
+      const client = new HttpCommercialContext({
+        origin: `http://127.0.0.1:${addr.port}`,
+        mode: 'RESTRICTED_DEMO',
+      });
+      try {
+        await expect(
+          client.recommendationProducts(['P-1'], 'MARKETPLACE'),
+        ).rejects.toThrow('COMMERCIAL_CONTEXT_UNAVAILABLE');
+      } finally {
+        server.close();
+      }
+    },
+  );
+
+  it('aborts HTTP transport on deadline expiry and observes response.close before writableFinished without queuing new batches', async () => {
+    let earlyCloseObserved = false;
+    let pricingCalls = 0;
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url!, 'http://127.0.0.1');
+      if (url.pathname.includes('/productos/')) {
+        const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            product_id: id,
+            name: id,
+            slug: id,
+            tipo_producto_id: 'TYPE',
+            marca_id: 'BRAND',
+            marca: { marca_id: 'BRAND', name: 'Fixture' },
+            categoria_id: 'CAT-1',
+            tiene_variantes: true,
+            variants: [{ variant_id: 'V-1', sku: 'S-1' }],
+          }),
+        );
+        return;
+      }
+      if (url.pathname.endsWith('/inventario/disponibilidad/comercial')) {
+        res.on('close', () => {
+          if (!res.writableFinished) {
+            earlyCloseObserved = true;
+          }
+        });
+        await delay(400);
+        if (!res.writableEnded) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({ items: [{ sku: 'S-1', status: 'DISPONIBLE' }] }),
+          );
+        }
+        return;
+      }
+      if (url.pathname.endsWith('/precios')) {
+        pricingCalls++;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ items: [] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const addr = server.address() as { port: number };
+    const client = new HttpCommercialContext({
+      origin: `http://127.0.0.1:${addr.port}`,
+      mode: 'RESTRICTED_DEMO',
+    });
+    try {
+      await expect(
+        client.recommendationProducts(['P-1'], 'MARKETPLACE', undefined, {
+          correlationId: '3201bc5e-c9b5-4fff-81d0-c80827873e2f',
+          at: '2026-12-02T21:32:09Z',
+          deadlineAt: performance.now() + 80,
+          deadlineMs: 80,
+          observe: () => {},
+        }),
+      ).rejects.toThrow();
+      await delay(30);
+      expect(earlyCloseObserved).toBe(true);
+      expect(pricingCalls).toBe(0);
+    } finally {
+      server.close();
+    }
+  });
+});

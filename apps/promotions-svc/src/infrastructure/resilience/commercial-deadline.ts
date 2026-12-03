@@ -1,6 +1,7 @@
 import {
   CommercialDependencyError,
   CommercialInputError,
+  CommercialTimeoutError,
   type CommercialContext,
   type BasketRequest,
   type CommercialReadContext,
@@ -120,7 +121,7 @@ export class BoundedCommercialContext implements CommercialContext {
           : snapshotKnown
             ? `deadline de ${milliseconds} ms agotado; ${pending.length} lecturas pendientes`
             : `deadline de ${milliseconds} ms agotado; etapa no atribuible (snapshot de lecturas desconocido)`;
-        throw new CommercialDependencyError(
+        throw new CommercialTimeoutError(
           operation,
           'Catálogo/Pricing + integración G6',
           timeoutDetail,

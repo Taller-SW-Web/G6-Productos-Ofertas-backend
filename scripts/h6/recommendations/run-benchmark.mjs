@@ -162,13 +162,20 @@ try {
 
   let equivalenceVerified = false;
   if (
-    firstSuccessByCandidate.A &&
-    firstSuccessByCandidate.B &&
-    firstSuccessByCandidate.C
+    allSamples.A?.length &&
+    allSamples.B?.length &&
+    allSamples.C?.length
   ) {
-    assert.deepStrictEqual(firstSuccessByCandidate.A, firstSuccessByCandidate.B);
-    assert.deepStrictEqual(firstSuccessByCandidate.B, firstSuccessByCandidate.C);
-    equivalenceVerified = true;
+    const okA = allSamples.A.filter((s) => s.outcome === 'success');
+    const okB = allSamples.B.filter((s) => s.outcome === 'success');
+    const okC = allSamples.C.filter((s) => s.outcome === 'success');
+    if (okA.length > 0 && okB.length > 0 && okC.length > 0) {
+      const expected = okA[0].recommendations;
+      for (const s of [...okA, ...okB, ...okC]) {
+        assert.deepStrictEqual(s.recommendations, expected);
+      }
+      equivalenceVerified = true;
+    }
   }
 
   const meta = {

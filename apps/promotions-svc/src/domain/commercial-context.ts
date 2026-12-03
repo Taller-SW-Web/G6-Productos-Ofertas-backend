@@ -102,6 +102,8 @@ export class CommercialDependencyError extends Error {
     super('COMMERCIAL_CONTEXT_UNAVAILABLE');
   }
 }
+
+export class CommercialTimeoutError extends CommercialDependencyError {}
 // Explicit integration gate, never substituted with production arrays or invented snapshot fields.
 // HTTP DTOs exist and a candidate client is implemented in infrastructure/http,
 // but current service allowlists do not authorize Promotions. Async event payloads

@@ -104,8 +104,9 @@ try {
     ]);
     if (remaining !== '') {
       process.exitCode = 1;
-      throw new Error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
+      console.error('DISPOSABLE_POSTGRES_CLEANUP_FAILED');
+    } else {
+      console.info('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
     }
-    console.info('DISPOSABLE_POSTGRES_CLEANUP_CONFIRMED');
   }
 }

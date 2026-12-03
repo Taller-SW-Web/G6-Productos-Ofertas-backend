@@ -14,6 +14,7 @@ import {
 import {
   COMMERCIAL_CONTEXT,
   CommercialDependencyError,
+  CommercialTimeoutError,
   type CommercialContext,
   type BasketRequest,
   type CommercialReadContext,
@@ -471,9 +472,7 @@ export class PromotionsQueryService {
       } catch (error) {
         const timeout =
           error instanceof PromotionsDependencyTimeout ||
-          (error instanceof CommercialDependencyError &&
-            'isTimeout' in error &&
-            error.isTimeout === true);
+          error instanceof CommercialTimeoutError;
         const cancelled =
           !timeout &&
           (clientSignal.aborted ||
