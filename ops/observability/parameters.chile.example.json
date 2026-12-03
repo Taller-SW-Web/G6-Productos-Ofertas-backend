@@ -8,31 +8,17 @@
     "workspaceResourceId": {
       "value": "/subscriptions/fef42188-accd-4470-ae88-78f583eb4906/resourceGroups/rg-g6-aca-chile/providers/Microsoft.OperationalInsights/workspaces/law-g6-apim-chile"
     },
-    "serviceBusResourceId": {
-      "value": "/subscriptions/fef42188-accd-4470-ae88-78f583eb4906/resourceGroups/rg-g6-aca-chile/providers/Microsoft.ServiceBus/namespaces/g6-sb-h5-chile-261127"
+    "containerAppEnvironmentResourceId": {
+      "value": "/subscriptions/fef42188-accd-4470-ae88-78f583eb4906/resourceGroups/rg-g6-aca-chile/providers/Microsoft.App/managedEnvironments/env-g6-phase1-chile"
     },
-    "notificationConfig": {
-      "value": {
-        "emailReceivers": [
-          {
-            "name": "<REEMPLAZAR_NOMBRE_AUTORIZADO>",
-            "emailAddress": "<REEMPLAZAR_CORREO_AUTORIZADO>",
-            "useCommonAlertSchema": true
-          }
-        ]
-      }
-    },
-    "httpErrorPercent": {
-      "value": "<REEMPLAZAR_PORCENTAJE_BASELINE_REAL>"
-    },
-    "httpMinimumRequests": {
-      "value": "<REEMPLAZAR_VOLUMEN_MINIMO_BASELINE_REAL>"
-    },
-    "baselineEvidence": {
-      "value": "<REEMPLAZAR_REFERENCIA_EVIDENCIA_BASELINE_REAL>"
+    "httpErrorCountThreshold": {
+      "value": 0
     },
     "alertsEnabled": {
       "value": false
+    },
+    "dailyIngestionAlertThresholdBytes": {
+      "value": 500000000
     }
   }
 }

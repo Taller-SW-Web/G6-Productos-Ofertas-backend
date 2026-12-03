@@ -48,7 +48,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
   it('verifies real RS256 signatures and contractual service claims', async () => {
     await expect(
       signed.identity.authorize(product, `Bearer ${signed.token()}`),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ sub: expect.any(String) });
   });
   it('switches the exact trust issuer by configuration and rejects phase-crossed JWTs', async () => {
     const jwks = vi.fn(
@@ -94,7 +94,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
           aud: undefined,
         })}`,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ sub: expect.any(String) });
     await expect(
       simulated.authorize(
         product,
@@ -194,7 +194,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
         reservation,
         `Bearer ${signed.token({ sub: 'modulo-ventas', scope: 'inventario:reservar' })}`,
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ sub: expect.any(String) });
   });
   it('allows the human actor without inventing a service audience', async () => {
     const human = {
@@ -206,7 +206,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
     };
     await expect(
       signed.identity.authorize(product, `Bearer ${signed.token(human)}`),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ sub: expect.any(String) });
     await expect(
       signed.identity.authorize(
         product,
@@ -313,7 +313,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
     try {
       await expect(
         identity.authorize(pricing, `Bearer ${userToken}`),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({ sub: expect.any(String) });
       expect(calls.map((call) => call.path)).toEqual([
         '/jwks',
         '/api/v1/auth/token',
@@ -463,7 +463,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
     vi.setSystemTime(Date.now() + 61000);
     await expect(
       verifier.authorize(product, 'Bearer ' + signed.token()),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ sub: expect.any(String) });
     await expect(
       verifier.authorize(
         product,
@@ -484,7 +484,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
         product,
         'Bearer ' + signed.token({}, { kid: 'rotated' }),
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({ sub: expect.any(String) });
     remote.mockRejectedValue(new Error('offline'));
     vi.setSystemTime(Date.now() + 3601000);
     await expect(
@@ -517,7 +517,9 @@ describe('Gateway identity from G6/G7 contracts', () => {
       code: 'TOKEN_INVALIDO',
     });
     const service = `Bearer ${signed.token({ sub: 'modulo-marketplace', scope: 'catalogo:leer' })}`;
-    await expect(g7.authorize(route, service)).resolves.toBeUndefined();
+    await expect(g7.authorize(route, service)).resolves.toMatchObject({
+      sub: expect.any(String),
+    });
   });
   it('requires G3 service JWT for evaluation and G7 JWT for listing promotions', async () => {
     const evaluation = CONTRACT_ROUTES.find(
@@ -540,7 +542,9 @@ describe('Gateway identity from G6/G7 contracts', () => {
       code: 'TOKEN_INVALIDO',
     });
     const g3 = `Bearer ${signed.token({ sub: 'modulo-chatbot', scope: 'promociones:evaluar' })}`;
-    await expect(g7.authorize(evaluation, g3)).resolves.toBeUndefined();
+    await expect(g7.authorize(evaluation, g3)).resolves.toMatchObject({
+      sub: expect.any(String),
+    });
     await expect(
       g7.authorize(
         evaluation,
@@ -604,7 +608,7 @@ describe('Gateway identity from G6/G7 contracts', () => {
       if (allowed) {
         await expect(
           readOnly.authorize(route, undefined),
-        ).resolves.toBeUndefined();
+        ).resolves.toMatchObject({ sub: expect.any(String) });
       } else {
         await expect(
           readOnly.authorize(route, undefined),

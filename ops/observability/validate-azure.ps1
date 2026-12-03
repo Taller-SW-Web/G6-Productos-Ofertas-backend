@@ -30,13 +30,16 @@ foreach ($table in @('AppRequests','AppDependencies','AppTraces','AppExceptions'
 }
 $end = [DateTime]::UtcNow.ToString('o')
 $start = [DateTime]::UtcNow.AddHours(-24).ToString('o')
-foreach ($name in @('signals','http','dependencies','messaging','traces','logs')) {
-  $kql = (Get-Content "$root/queries/$name.kql" -Raw).Replace('{TimeRange:start}',$start).Replace('{TimeRange:end}',$end).Replace('{Service}','*').Replace('{Result}','*').Replace('{TraceId}','').Replace('{CorrelationId}','')
+foreach ($name in @('signals','http','dependencies','messaging','traces','logs','incidents','ingestion')) {
+  $kql = (Get-Content "$root/queries/$name.kql" -Raw).Replace('{TimeRange:start}',$start).Replace('{TimeRange:end}',$end).Replace('{Service}','*').Replace('{Result}','*').Replace('{TraceId}','').Replace('{CorrelationId}','').Replace('{ClientId}','').Replace('{Operation}','').Replace('{Revision}','').Replace('{HttpStatus}','').Replace('{FailureCategory}','')
   $null = Query "workbook/$name" $kql
 }
-$fixture = "let AppRequests=datatable(AppRoleName:string,ResultCode:string,ItemCount:int)['fixture','200',2,'fixture','400',2,'fixture','401',2,'fixture','403',2,'fixture','429',2,'fixture','500',2,'fixture','503',2];`n" + (Get-Content "$root/queries/alert-http.kql" -Raw).Replace('__MIN_REQUESTS__','1')
+$fixture = @"
+let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pack('event_name','http.server.request.failed','status',503);
+"@ + (Get-Content "$root/queries/alert-http.kql" -Raw).Replace('__ERROR_COUNT_THRESHOLD__','0')
 $alertRows = @(Query 'alert/5xx-query-fixture-Azure-engine' $fixture)
-if ($alertRows.Count -ne 1 -or [Math]::Abs([double]$alertRows[0].ErrorRate - (400.0 / 14)) -gt 0.001) { throw '5xx query fixture mismatch' }
+if ($alertRows.Count -ne 1 -or [int]$alertRows[0].Errors5xx -ne 1) { throw '5xx query fixture mismatch' }
+$null = Query 'alert/ingestion-query-current-24h' (Get-Content "$root/queries/alert-ingestion.kql" -Raw)
 $baseline = @(Query 'baseline/24h-read-only' 'AppRequests | where TimeGenerated > ago(24h) | summarize Requests=sum(ItemCount), Errors5xx=sumif(ItemCount,toint(ResultCode) between (500 .. 599)) by AppRoleName')
 $report = @{provenance=$provenance;timestamp=[DateTime]::UtcNow.ToString('o');environment='Azure-read-only';workspace=$workspaceInfo;namespace=$namespace;containerApps=$apps;deadletterMetric=$definitions;schemas=$schemas;queries=$records;baseline=$baseline;deployment='NOT_EXECUTED';ingestion='NOT_ENABLED_BY_THIS_TASK';notifications='NOT_EXECUTED';recovery='NOT_EXECUTED'}
 New-Item -ItemType Directory -Force "$root/evidence/generated" | Out-Null

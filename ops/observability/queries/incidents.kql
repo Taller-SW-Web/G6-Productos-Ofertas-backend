@@ -1,0 +1,32 @@
+let OperationalEvents = AppTraces
+| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| where tostring(Properties.event_name) in ('http.server.request.failed', 'pricing.http.failure', 'gateway.request.completed')
+| project TimeGenerated, Signal='operational_event', AppRoleName, Properties, OperationId, SeverityLevel, Message, ResultCode='';
+let OtherSignals = union AppExceptions, AppTraces
+| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| project TimeGenerated, Signal='exception_or_trace', AppRoleName, Properties, OperationId, SeverityLevel, Message, ResultCode='';
+union OperationalEvents, OtherSignals
+| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| extend Props = todynamic(Properties)
+| extend
+    EventName = tostring(Props.event_name),
+    Operation = coalesce(tostring(Props.operation_id), tostring(Props.operation)),
+    ClientId = coalesce(tostring(Props.client_id), tostring(Props.clientId)),
+    Revision = tostring(Props.revision),
+    Status = toint(coalesce(tostring(Props.status), ResultCode)),
+    FailureCategory = coalesce(tostring(Props.failure_category), tostring(Props['exception.type'])),
+    CorrelationId = coalesce(tostring(Props.correlation_id), tostring(Props.correlationId))
+| where '{Service}' == '*' or AppRoleName == '{Service}'
+| where '{ClientId}' == '' or ClientId == '{ClientId}'
+| where '{Operation}' == '' or Operation == '{Operation}'
+| where '{Revision}' == '' or Revision == '{Revision}'
+| where '{HttpStatus}' == '' or tostring(Status) == '{HttpStatus}'
+| where '{FailureCategory}' == '' or FailureCategory == '{FailureCategory}'
+| where '{Result}' == '*' or ('{Result}' == '5xx' and Status between (500 .. 599)) or ('{Result}' == 'failed' and SeverityLevel >= 3)
+| where '{CorrelationId}' == '' or CorrelationId == '{CorrelationId}'
+| where '{TraceId}' == '' or OperationId == '{TraceId}'
+| project TimeGenerated, Signal, AppRoleName, Revision, EventName, Operation, ClientId,
+          Status, FailureCategory, CorrelationId, TraceId=OperationId,
+          SeverityLevel, Message
+| order by TimeGenerated desc
+| take 500

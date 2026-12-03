@@ -179,7 +179,7 @@ export class GatewayIdentity {
   async authorize(
     route: ContractRoute,
     authorization: string | undefined,
-  ): Promise<void> {
+  ): Promise<JwtClaims> {
     if (this.settings.demoNoAuthEnabled || this.settings.readOnlyDemoEnabled)
       throw new GatewayFailure(403, 'SCOPE_INSUFICIENTE');
     if (!route.security.length)
@@ -234,6 +234,7 @@ export class GatewayIdentity {
         String(claims.sub),
         route.role ?? 'GESTOR_COMERCIAL',
       );
+    return claims;
   }
 
   private async introspectionCredential(): Promise<string> {

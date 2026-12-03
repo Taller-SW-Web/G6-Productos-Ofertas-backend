@@ -1,6 +1,10 @@
-AppTraces
+union withsource=Signal AppTraces, ContainerAppConsoleLogs, ContainerAppSystemLogs
 | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
-| where '{Service}' == '*' or AppRoleName == '{Service}'
-| where ('{TraceId}' != '' and OperationId == '{TraceId}') or ('{CorrelationId}' != '' and (tostring(Properties.correlation_id) == '{CorrelationId}' or tostring(Properties.correlationId) == '{CorrelationId}'))
-| project TimeGenerated, AppRoleName, OperationId, SeverityLevel, Message, CorrelationId=coalesce(tostring(Properties.correlation_id), tostring(Properties.correlationId))
+| extend RawMessage=tostring(column_ifexists('Log', column_ifexists('Message', '')))
+| extend ParsedLog=parse_json(RawMessage)
+| extend Props=coalesce(todynamic(column_ifexists('Properties', dynamic({}))), ParsedLog, dynamic({})), Service=coalesce(AppRoleName, tostring(column_ifexists('ContainerAppName','')))
+| extend CorrelationId=coalesce(tostring(Props.correlation_id), tostring(Props.correlationId)), TraceId=coalesce(OperationId, tostring(Props.trace_id)), Revision=coalesce(tostring(Props.revision), tostring(column_ifexists('RevisionName','')))
+| where '{Service}' == '*' or Service == '{Service}'
+| where ('{TraceId}' != '' and (TraceId == '{TraceId}' or tostring(Props.trace_id) == '{TraceId}')) or ('{CorrelationId}' != '' and CorrelationId == '{CorrelationId}') or ('{TraceId}' == '' and '{CorrelationId}' == '')
+| project TimeGenerated, Signal, Service, Revision, TraceId, CorrelationId, SeverityLevel=toint(column_ifexists('SeverityLevel',0)), Message=RawMessage, Category=tostring(Props.failure_category)
 | order by TimeGenerated asc

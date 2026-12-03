@@ -12,3 +12,4 @@ export const telemetryLifecycle: {
   provide: string;
   useValue: { onApplicationShutdown(): Promise<void> };
 };
+export function setCorrelationId(correlationId: string): void;
