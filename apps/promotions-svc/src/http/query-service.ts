@@ -469,7 +469,10 @@ export class PromotionsQueryService {
         }
         return result;
       } catch (error) {
-        const timeout = error instanceof PromotionsDependencyTimeout;
+        const timeout =
+          error instanceof PromotionsDependencyTimeout ||
+          (error instanceof CommercialDependencyError &&
+            error.isTimeout === true);
         const cancelled =
           !timeout &&
           (clientSignal.aborted ||
@@ -599,7 +602,7 @@ export class PromotionsQueryService {
             throw new PromotionsDependencyTimeout();
           const facts = await observeStage(
             'recommendations_products',
-            'catalog',
+            undefined,
             commercialDeadlineAt,
             commercialRemainingMs,
             () =>

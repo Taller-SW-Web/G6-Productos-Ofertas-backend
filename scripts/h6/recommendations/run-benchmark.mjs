@@ -1,11 +1,11 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import {
   copyFileSync,
-  existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,7 @@ const headRoot = process.cwd();
 const headSha = execFileSync('git', ['rev-parse', 'HEAD'], {
   encoding: 'utf8',
 }).trim();
-const baselineDir = join(tmpdir(), 'g6-h6-baseline-' + Date.now());
+const baselineDir = mkdtempSync(join(tmpdir(), 'g6-h6-baseline-'));
 
 function percentile(sorted, p) {
   if (sorted.length === 0) return 0;
@@ -25,7 +25,7 @@ function percentile(sorted, p) {
   return sorted[Math.max(0, Math.min(sorted.length - 1, idx))];
 }
 
-function summarize(samples, reqsByCorr) {
+function summarize(samples, wallMs, reqsByCorr) {
   const durations = samples.map((s) => s.durationMs).sort((a, b) => a - b);
   const errors = samples.filter((s) => s.outcome !== 'success').length;
   const calls = {
@@ -41,32 +41,33 @@ function summarize(samples, reqsByCorr) {
       if (r.aborted) calls.aborted++;
     }
   }
-  const totalMs = durations.reduce((a, b) => a + b, 0);
   return {
     samples: samples.length,
+    wallMs: Number(wallMs.toFixed(2)),
     p50Ms: Number(percentile(durations, 50).toFixed(2)),
     p95Ms: Number(percentile(durations, 95).toFixed(2)),
     p99Ms: Number(percentile(durations, 99).toFixed(2)),
     maxMs: Number((durations.at(-1) ?? 0).toFixed(2)),
     throughputRps:
-      totalMs > 0 ? Number(((samples.length / totalMs) * 1000).toFixed(2)) : 0,
+      wallMs > 0 ? Number(((samples.length / wallMs) * 1000).toFixed(2)) : 0,
+    successfulThroughputRps:
+      wallMs > 0
+        ? Number((((samples.length - errors) / wallMs) * 1000).toFixed(2))
+        : 0,
     errors,
     errorRate: Number((errors / Math.max(1, samples.length)).toFixed(4)),
     httpCalls: calls,
   };
 }
 
-function runVitestAsync(cwd, env) {
+function spawnAsync(cmd, args, cwd, env = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
-    const child = spawn(
-      process.execPath,
-      [
-        resolve(cwd, 'node_modules/vitest/vitest.mjs'),
-        'run',
-        'scripts/h6/recommendations/candidate-runner.spec.ts',
-      ],
-      { cwd, env: { ...process.env, ...env }, stdio: 'pipe' },
-    );
+    const child = spawn(cmd, args, {
+      cwd,
+      env: { ...process.env, ...env },
+      stdio: 'pipe',
+      shell: process.platform === 'win32' && cmd.endsWith('.cmd'),
+    });
     let out = '';
     let err = '';
     child.stdout.on('data', (d) => (out += d.toString()));
@@ -74,9 +75,7 @@ function runVitestAsync(cwd, env) {
     child.on('error', rejectPromise);
     child.on('close', (code) => {
       if (code !== 0) {
-        rejectPromise(
-          new Error(`Vitest failed (code=${code}): ${err || out}`),
-        );
+        rejectPromise(new Error(`${cmd} failed (code=${code}): ${err || out}`));
         return;
       }
       resolvePromise({ out, err });
@@ -93,13 +92,10 @@ try {
     stdio: 'pipe',
   });
   baselineCreated = true;
-  if (!existsSync(join(baselineDir, 'node_modules'))) {
-    symlinkSync(
-      join(headRoot, 'node_modules'),
-      join(baselineDir, 'node_modules'),
-      'junction',
-    );
-  }
+
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  await spawnAsync(npmCmd, ['ci'], baselineDir);
+
   mkdirSync(join(baselineDir, 'scripts/h6/recommendations'), {
     recursive: true,
   });
@@ -109,38 +105,40 @@ try {
   );
 
   const runs = [
-    {
-      candidate: 'A',
-      cwd: baselineDir,
-      ctxMs: 4000,
-      reqMs: 4000,
-    },
-    {
-      candidate: 'B',
-      cwd: headRoot,
-      ctxMs: 4000,
-      reqMs: 6500,
-    },
-    {
-      candidate: 'C',
-      cwd: headRoot,
-      ctxMs: 5500,
-      reqMs: 6500,
-    },
+    { candidate: 'A', cwd: baselineDir, ctxMs: 4000, reqMs: 4000 },
+    { candidate: 'B', cwd: headRoot, ctxMs: 4000, reqMs: 6500 },
+    { candidate: 'C', cwd: headRoot, ctxMs: 5500, reqMs: 6500 },
   ];
 
   const results = {};
+  const allSamples = {};
+  const firstSuccessByCandidate = {};
+
   for (const r of runs) {
     const outFile = join(tmpdir(), `h6-cand-${r.candidate}-${Date.now()}.json`);
     tempFiles.push(outFile);
-    await runVitestAsync(r.cwd, {
-      H6_CANDIDATE: r.candidate,
-      H6_FIXTURE_URL: server.origin,
-      H6_OUT_FILE: outFile,
-      H6_CONTEXT_TIMEOUT_MS: String(r.ctxMs),
-      H6_REQUEST_TIMEOUT_MS: String(r.reqMs),
-    });
+    await spawnAsync(
+      process.execPath,
+      [
+        resolve(r.cwd, 'node_modules/vitest/vitest.mjs'),
+        'run',
+        'scripts/h6/recommendations/candidate-runner.spec.ts',
+      ],
+      r.cwd,
+      {
+        H6_RECOMMENDATIONS_BENCHMARK: '1',
+        H6_CANDIDATE: r.candidate,
+        H6_FIXTURE_URL: server.origin,
+        H6_OUT_FILE: outFile,
+        H6_CONTEXT_TIMEOUT_MS: String(r.ctxMs),
+        H6_REQUEST_TIMEOUT_MS: String(r.reqMs),
+      },
+    );
     const parsed = JSON.parse(readFileSync(outFile, 'utf8'));
+    allSamples[r.candidate] = parsed.samples;
+    const firstOk = parsed.samples.find((s) => s.outcome === 'success');
+    if (firstOk) firstSuccessByCandidate[r.candidate] = firstOk.recommendations;
+
     const reqsByCorr = new Map();
     for (const req of server.requests) {
       const list = reqsByCorr.get(req.correlationId) ?? [];
@@ -150,6 +148,7 @@ try {
     const byScenario = (name) =>
       summarize(
         parsed.samples.filter((s) => s.scenario === name),
+        parsed.wallMsByScenario[name] ?? 0,
         reqsByCorr,
       );
     results[r.candidate] = {
@@ -161,33 +160,48 @@ try {
     server.requests.length = 0;
   }
 
-  const report = {
+  let equivalenceVerified = false;
+  if (
+    firstSuccessByCandidate.A &&
+    firstSuccessByCandidate.B &&
+    firstSuccessByCandidate.C
+  ) {
+    assert.deepStrictEqual(firstSuccessByCandidate.A, firstSuccessByCandidate.B);
+    assert.deepStrictEqual(firstSuccessByCandidate.B, firstSuccessByCandidate.C);
+    equivalenceVerified = true;
+  }
+
+  const meta = {
+    executedAtUtc: new Date().toISOString(),
+    nodeVersion: process.version,
+    platform: process.platform,
     baselineSha: BASELINE_SHA,
     headSha,
+    equivalenceVerified,
     note: 'Controlled local HTTP fixture benchmark (not Azure certification). p99 with n=10..20 has low statistical resolution. Persistence is fixture (does not measure real PgPool).',
-    results,
   };
+
   writeFileSync(
     resolve(headRoot, 'scripts/h6/recommendations/benchmark-results.json'),
-    JSON.stringify(report, null, 2),
+    JSON.stringify({ ...meta, results }, null, 2),
   );
-  console.log(JSON.stringify(results));
+  writeFileSync(
+    resolve(headRoot, 'scripts/h6/recommendations/benchmark-samples.json'),
+    JSON.stringify({ ...meta, samples: allSamples }, null, 2),
+  );
+  writeFileSync(
+    resolve(headRoot, 'scripts/h6/recommendations/benchmark-report.md'),
+    `# Benchmark Diferencial H6 (${meta.executedAtUtc})\n\n- **Baseline:** \`${BASELINE_SHA}\`\n- **HEAD:** \`${headSha}\`\n- **Equivalencia comercial (deepStrictEqual A === B === C):** ${equivalenceVerified}\n- **Limitación:** Fixture HTTP local; \`p99\` con n=10..20 tiene baja resolución estadística.\n`,
+  );
+  console.log(JSON.stringify({ equivalenceVerified, results }));
 } finally {
   await server.close();
   for (const f of tempFiles) {
-    try {
-      rmSync(f, { force: true });
-    } catch {
-      // ignore
-    }
+    rmSync(f, { force: true });
   }
   if (baselineCreated) {
-    try {
-      execFileSync('git', ['worktree', 'remove', '--force', baselineDir], {
-        stdio: 'pipe',
-      });
-    } catch {
-      // ignore
-    }
+    execFileSync('git', ['worktree', 'remove', '--force', baselineDir], {
+      stdio: 'pipe',
+    });
   }
 }

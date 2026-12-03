@@ -10,16 +10,22 @@ const ORIGIN_ID = 'abab3400-46eb-58f7-78d5-8204418b60d9';
 const REC_1 = '11111111-1111-4111-8111-111111111111';
 const REC_2 = '22222222-2222-4222-8222-222222222222';
 
-const candidate = process.env.H6_CANDIDATE ?? 'C';
-const fixtureUrl = process.env.H6_FIXTURE_URL ?? '';
-const outFile = process.env.H6_OUT_FILE ?? '';
-const contextTimeoutMs = Number(process.env.H6_CONTEXT_TIMEOUT_MS ?? '5500');
-const requestTimeoutMs = Number(process.env.H6_REQUEST_TIMEOUT_MS ?? '6500');
+const benchmarkEnabled = process.env.H6_RECOMMENDATIONS_BENCHMARK === '1';
+const benchmarkDescribe = benchmarkEnabled ? describe : describe.skip;
 
-describe('H6 differential candidate runner', () => {
+benchmarkDescribe('H6 differential candidate runner', () => {
+  const candidate = process.env.H6_CANDIDATE ?? '';
+  const fixtureUrl = process.env.H6_FIXTURE_URL ?? '';
+  const outFile = process.env.H6_OUT_FILE ?? '';
+  const contextTimeoutMs = Number(process.env.H6_CONTEXT_TIMEOUT_MS ?? '5500');
+  const requestTimeoutMs = Number(process.env.H6_REQUEST_TIMEOUT_MS ?? '6500');
+
   it(`runs candidate ${candidate} across recreated, warm, and concurrent scenarios`, async () => {
+    expect(['A', 'B', 'C']).toContain(candidate);
     const parsed = new URL(fixtureUrl);
+    expect(parsed.protocol).toBe('http:');
     expect(parsed.hostname).toBe('127.0.0.1');
+    expect(outFile.length).toBeGreaterThan(0);
 
     const persistence = {
       async read(fn: (r: unknown) => Promise<unknown>) {
@@ -114,21 +120,34 @@ describe('H6 differential candidate runner', () => {
     };
 
     const samples = [];
+    const wallMsByScenario: Record<string, number> = {};
+
+    const recStart = performance.now();
     for (let i = 0; i < 10; i++) {
       samples.push(await runOne(createSvc(), 'recreated_context'));
     }
+    wallMsByScenario.recreated_context = performance.now() - recStart;
+
     const warmSvc = createSvc();
+    const warmStart = performance.now();
     for (let i = 0; i < 20; i++) {
       samples.push(await runOne(warmSvc, 'warm'));
     }
+    wallMsByScenario.warm = performance.now() - warmStart;
+
+    const concStart = performance.now();
     for (let b = 0; b < 5; b++) {
       const batch = await Promise.all(
         Array.from({ length: 4 }, () => runOne(warmSvc, 'concurrent_4')),
       );
       samples.push(...batch);
     }
+    wallMsByScenario.concurrent_4 = performance.now() - concStart;
 
-    writeFileSync(outFile, JSON.stringify({ candidate, samples }, null, 2));
+    writeFileSync(
+      outFile,
+      JSON.stringify({ candidate, wallMsByScenario, samples }, null, 2),
+    );
     expect(samples).toHaveLength(50);
   }, 180000);
 });
