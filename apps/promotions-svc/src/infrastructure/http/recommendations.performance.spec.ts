@@ -243,13 +243,6 @@ describe('Batch pricing equivalence, negative cases, and incident reproduction',
       origin: 'http://127.0.0.1:' + addr.port,
       mode: 'RESTRICTED_DEMO',
     });
-    const trace = {
-      correlationId: 'batch-neg-test',
-      at: '2026-12-02T21:32:00Z',
-      deadlineAt: performance.now() + 5000,
-      deadlineMs: 5000,
-      observe: () => {},
-    };
     try {
       pricingCalls = [];
       await client.recommendationProducts(['P-0'], 'MARKETPLACE');

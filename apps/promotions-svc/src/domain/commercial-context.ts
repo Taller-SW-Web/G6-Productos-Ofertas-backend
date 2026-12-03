@@ -55,6 +55,8 @@ export interface CommercialReadContext {
     pendingStages?: string[];
     pendingOperations?: string[];
     pendingUpstreams?: string[];
+    skuCount?: number;
+    batchCount?: number;
   }) => void;
 }
 export interface CommercialContext {

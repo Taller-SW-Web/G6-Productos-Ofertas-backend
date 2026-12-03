@@ -28,6 +28,8 @@ export type PromotionsCommercialStage = {
   pendingStages?: string[];
   pendingOperations?: string[];
   pendingUpstreams?: string[];
+  skuCount?: number;
+  batchCount?: number;
 };
 // Only fixed operation identifiers, bounded numbers and validated correlation
 // UUIDs cross this boundary. No request object, exception, URL, claims or payload.
@@ -109,6 +111,14 @@ export class PromotionsOperationLogger {
       (event.pendingStageCount !== undefined &&
         (!Number.isSafeInteger(event.pendingStageCount) ||
           event.pendingStageCount < 0)) ||
+      (event.skuCount !== undefined &&
+        (!Number.isSafeInteger(event.skuCount) ||
+          event.skuCount < 0 ||
+          event.skuCount > 100000)) ||
+      (event.batchCount !== undefined &&
+        (!Number.isSafeInteger(event.batchCount) ||
+          event.batchCount < 0 ||
+          event.batchCount > 10000)) ||
       !this.validLabels(event.pendingStages, /^[a-z][a-z0-9_.-]{0,63}$/) ||
       !this.validLabels(
         event.pendingOperations,
@@ -143,6 +153,10 @@ export class PromotionsOperationLogger {
         : {}),
       ...(event.exhaustedStage
         ? { exhausted_stage: event.exhaustedStage }
+        : {}),
+      ...(event.skuCount !== undefined ? { sku_count: event.skuCount } : {}),
+      ...(event.batchCount !== undefined
+        ? { batch_count: event.batchCount }
         : {}),
       ...(event.pendingStageCount === undefined
         ? {}

@@ -53,14 +53,14 @@ export class HttpCommercialContext implements CommercialContext {
     const remaining =
       context?.deadlineAt === undefined
         ? milliseconds
-        : Math.max(
-            1,
-            Math.floor(
-              Math.min(milliseconds, context.deadlineAt - performance.now()),
-            ),
+        : Math.floor(
+            Math.min(milliseconds, context.deadlineAt - performance.now()),
           );
     try {
       signal?.throwIfAborted();
+      if (remaining <= 0) {
+        throw new PromotionsDependencyTimeout();
+      }
       return await withDeadline(
         (timeout) =>
           work(signal ? AbortSignal.any([signal, timeout]) : timeout),
@@ -518,7 +518,10 @@ export class HttpCommercialContext implements CommercialContext {
           string,
           RecommendationCandidate['availability'] | 'INDETERMINADO'
         >();
+        const invStarted = performance.now();
+        let invBatchCount = 0;
         for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
+          invBatchCount++;
           bounded.throwIfAborted();
           if (
             context?.deadlineAt !== undefined &&
@@ -564,6 +567,16 @@ export class HttpCommercialContext implements CommercialContext {
         const positiveSkus = uniqueSkus.filter((sku) =>
           ['DISPONIBLE', 'STOCK_BAJO'].includes(availability.get(sku) ?? ''),
         );
+        context?.observe?.({
+          operation: 'obtenerRecomendaciones',
+          upstream: 'inventory',
+          stage: 'recommendations_inventory_batch',
+          durationMs: performance.now() - invStarted,
+          outcome: 'success',
+          skuCount: uniqueSkus.length,
+          batchCount: invBatchCount,
+        });
+        const priceStarted = performance.now();
         const prices = await this.pricesBatch(
           positiveSkus,
           channelId,
@@ -572,6 +585,15 @@ export class HttpCommercialContext implements CommercialContext {
           context?.correlationId,
           context,
         );
+        context?.observe?.({
+          operation: 'obtenerRecomendaciones',
+          upstream: 'pricing',
+          stage: 'recommendations_pricing_batch',
+          durationMs: performance.now() - priceStarted,
+          outcome: 'success',
+          skuCount: positiveSkus.length,
+          batchCount: Math.ceil(positiveSkus.length / 100),
+        });
         let currency: string | undefined;
         for (const [id, skus] of products) {
           const positive = skus.filter((sku) =>
