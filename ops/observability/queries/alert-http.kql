@@ -1,0 +1,6 @@
+AppRequests
+| extend Is5xx = toint(ResultCode) between (500 .. 599)
+| summarize Requests=sum(ItemCount), Errors5xx=sumif(ItemCount, Is5xx) by AppRoleName
+| where Requests >= __MIN_REQUESTS__
+| extend ErrorRate = 100.0 * Errors5xx / Requests
+| project AppRoleName, ErrorRate
