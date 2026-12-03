@@ -196,6 +196,7 @@ export class HttpCommercialContext implements CommercialContext {
     signal: AbortSignal,
     correlationId?: string,
     trace?: CommercialReadContext,
+    onBatchStarted?: () => void,
   ): Promise<
     Map<
       string,
@@ -226,6 +227,7 @@ export class HttpCommercialContext implements CommercialContext {
       ) {
         throw new PromotionsDependencyTimeout();
       }
+      onBatchStarted?.();
       const batch = uniqueSkus.slice(offset, offset + 100);
       const batchSet = new Set(batch);
       const batchSeen = new Set<string>();

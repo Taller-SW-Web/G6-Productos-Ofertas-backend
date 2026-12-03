@@ -372,4 +372,48 @@ describe('Recommendations HTTP controller + PromotionsProblemFilter (P0-01 & P0-
       await app.close();
     }
   });
+
+  it('aborts service AbortSignal when HTTP consumer disconnects prematurely', async () => {
+    let serviceSignalAborted = false;
+    let reachedSlowDep = false;
+    const persistence = {
+      async read(fn: (r: unknown) => Promise<unknown>) {
+        return fn({
+          queries: {
+            hasActiveRules: async () => true,
+            matchingRules: async () => [],
+          },
+        });
+      },
+    } as unknown as PromotionsPersistence;
+
+    const facts: CommercialContext = {
+      ...baseFacts,
+      async recommendationOrigin(_id, _ch, signal) {
+        reachedSlowDep = true;
+        signal?.addEventListener('abort', () => {
+          serviceSignalAborted = true;
+        });
+        await delay(500);
+        return { active: true, channelEligible: true, categoryId: 'CAT-1' };
+      },
+    };
+
+    const { app, baseUrl } = await createApp(persistence, facts);
+    try {
+      const ac = new AbortController();
+      const p = fetch(
+        `${baseUrl}/api/v1/recomendaciones?productoId=${ORIGIN_ID}&canal=MARKETPLACE`,
+        { headers: { 'X-Correlation-Id': CORR_ID }, signal: ac.signal },
+      );
+      await delay(40);
+      expect(reachedSlowDep).toBe(true);
+      ac.abort();
+      await expect(p).rejects.toThrow();
+      await delay(30);
+      expect(serviceSignalAborted).toBe(true);
+    } finally {
+      await app.close();
+    }
+  });
 });

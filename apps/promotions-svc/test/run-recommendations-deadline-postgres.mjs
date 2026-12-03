@@ -92,6 +92,9 @@ try {
       ]);
       if (label === id) {
         docker(['rm', '-f', name]);
+      } else {
+        process.exitCode = 1;
+        console.error('DISPOSABLE_POSTGRES_OWNERSHIP_MISMATCH');
       }
     } catch {
       // Container may already be removed by --rm.
