@@ -45,6 +45,8 @@ type ConfigurationVariable =
   | 'PROMOTIONS_SERVICE_TOKEN_URL'
   | 'PROMOTIONS_SERVICE_CLIENT_SECRET'
   | 'PROMOTIONS_H5_SERVICE_CLIENT_SECRET'
+  | 'PROMOTIONS_RECOMMENDATIONS_CONTEXT_TIMEOUT_MS'
+  | 'PROMOTIONS_RECOMMENDATIONS_REQUEST_TIMEOUT_MS'
   | 'ENV_FILE';
 
 export class PromotionsConfigurationError extends Error {
@@ -87,6 +89,24 @@ export interface PromotionsConfiguration {
   }>;
   readonly h5ServiceCredentials?: PromotionsConfiguration['serviceCredentials'];
   readonly upstreams: Readonly<Partial<Record<Upstream, string>>>;
+  readonly recommendationsTimeouts: Readonly<{
+    contextTimeoutMs: number;
+    requestTimeoutMs: number;
+  }>;
+}
+
+function parseBoundedInt(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number | null {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value < min || value > max) return null;
+  return value;
 }
 
 function isPort(value: string): boolean {
@@ -305,6 +325,30 @@ export function validatePromotionsConfiguration(
       invalid.add('RABBITMQ_URL');
     }
 
+  const recommendationsContextTimeoutMs = parseBoundedInt(
+    environment.PROMOTIONS_RECOMMENDATIONS_CONTEXT_TIMEOUT_MS,
+    5500,
+    4000,
+    6000,
+  );
+  if (recommendationsContextTimeoutMs === null)
+    invalid.add('PROMOTIONS_RECOMMENDATIONS_CONTEXT_TIMEOUT_MS');
+  const recommendationsRequestTimeoutMs = parseBoundedInt(
+    environment.PROMOTIONS_RECOMMENDATIONS_REQUEST_TIMEOUT_MS,
+    6500,
+    4500,
+    7000,
+  );
+  if (recommendationsRequestTimeoutMs === null)
+    invalid.add('PROMOTIONS_RECOMMENDATIONS_REQUEST_TIMEOUT_MS');
+  if (
+    recommendationsContextTimeoutMs !== null &&
+    recommendationsRequestTimeoutMs !== null &&
+    recommendationsRequestTimeoutMs - recommendationsContextTimeoutMs < 500
+  ) {
+    invalid.add('PROMOTIONS_RECOMMENDATIONS_REQUEST_TIMEOUT_MS');
+  }
+
   if (invalid.size) throw new PromotionsConfigurationError([...invalid]);
 
   return Object.freeze({
@@ -333,6 +377,10 @@ export function validatePromotionsConfiguration(
     serviceCredentials,
     h5ServiceCredentials,
     upstreams: Object.freeze(upstreams),
+    recommendationsTimeouts: Object.freeze({
+      contextTimeoutMs: recommendationsContextTimeoutMs ?? 5500,
+      requestTimeoutMs: recommendationsRequestTimeoutMs ?? 6500,
+    }),
   });
 }
 

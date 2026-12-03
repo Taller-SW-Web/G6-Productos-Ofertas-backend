@@ -287,6 +287,7 @@ export class PromotionsQueryRepository {
     productId: string,
     categoryId: string | undefined,
     at: string,
+    beforeQuery?: () => Promise<void>,
   ) {
     // Product and category ownership stays in Catalog; category is supplied by the verified facts port.
     const conditions: SQL[] = [
@@ -308,6 +309,7 @@ export class PromotionsQueryRepository {
           : undefined,
       )!,
     );
+    await beforeQuery?.();
     const rows = await this.db
       .select()
       .from(s.recommendationRules)
@@ -316,15 +318,20 @@ export class PromotionsQueryRepository {
         asc(s.recommendationRules.priority),
         asc(s.recommendationRules.id),
       );
-    return this.rulesWithItems(
-      rows.filter((r) =>
-        r.originType === 'PRODUCTO'
-          ? r.originId === productId
-          : r.originType === 'CATEGORIA' && r.originId === categoryId,
-      ),
+    const filtered = rows.filter((r) =>
+      r.originType === 'PRODUCTO'
+        ? r.originId === productId
+        : r.originType === 'CATEGORIA' && r.originId === categoryId,
     );
+    if (filtered.length === 0) return [];
+    await beforeQuery?.();
+    return this.rulesWithItems(filtered);
   }
-  async hasActiveRules(at: string): Promise<boolean> {
+  async hasActiveRules(
+    at: string,
+    beforeQuery?: () => Promise<void>,
+  ): Promise<boolean> {
+    await beforeQuery?.();
     const [row] = await this.db
       .select({ id: s.recommendationRules.id })
       .from(s.recommendationRules)
