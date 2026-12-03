@@ -43,7 +43,9 @@ jobs:
           $tokens = $null
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'ops/observability/certify-azure.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'ops/observability/certification-policy.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          pwsh -File ops/observability/test/certification-policy.test.ps1
           bash -n ops/observability/apply-azure.sh
           bash ops/observability/test/apply-azure.test.sh
       - name: HTTP, PostgreSQL 17, OTLP y 19 colas en laboratorio descartable

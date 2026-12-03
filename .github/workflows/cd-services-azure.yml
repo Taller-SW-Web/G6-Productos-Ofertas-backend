@@ -482,6 +482,17 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Revalidar SHA, HEAD de master, CI y servicio antes de cualquier escritura Azure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+          SOURCE_MODE: ${{ needs.prepare.outputs.mode }}
+          REQUESTED_SERVICE: ${{ matrix.service }}
+        run: bash ops/azure/container-apps/validate-source.sh "$SOURCE_MODE" "$REQUESTED_SERVICE" "$SOURCE_SHA" > /dev/null
+
       - name: Preparar Workbook y centralización ACA con preflight, what-if y recuperación
         if: needs.prepare.outputs.destination == 'chile-shared'
         env:
@@ -677,7 +688,7 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
           SOURCE_MODE: ${{ needs.prepare.outputs.mode }}
-          REQUESTED_SERVICE: api-gateway
+          REQUESTED_SERVICE: ${{ inputs.service }}
         run: bash ops/azure/container-apps/validate-source.sh "$SOURCE_MODE" "$REQUESTED_SERVICE" "$SOURCE_SHA" > /dev/null
       - name: Comprobar variables protegidas sin revelarlas
         env:

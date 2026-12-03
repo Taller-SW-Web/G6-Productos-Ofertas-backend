@@ -32,26 +32,66 @@ done
 settings="$(az monitor diagnostic-settings list --resource "$env_id" --only-show-errors -o json)"
 existing_count="$(jq '.value | length' <<<"$settings")"
 existing_setting="$(jq --arg name "$setting_name" '.value[]? | select(.name == $name)' <<<"$settings")"
+diagnostic_setting_drift=false
 if [[ -z "$existing_setting" && "$existing_count" -ge 5 ]]; then
   echo 'PREFLIGHT_BLOCKED: el ACA Environment alcanzó el máximo de cinco diagnostic settings.' >&2
   exit 3
 fi
 if [[ -n "$existing_setting" ]]; then
-  jq -e --arg workspace "$workspace_id" '
+  if ! jq -e --arg workspace "$workspace_id" '
     (.properties.workspaceId | ascii_downcase) == ($workspace | ascii_downcase) and
     ([.properties.logs[] | select(.enabled == true) | .category] | sort) == (["ContainerAppConsoleLogs","ContainerAppSystemLogs"] | sort)
-  ' <<<"$existing_setting" >/dev/null || {
-    echo 'PREFLIGHT_BLOCKED: el diagnostic setting con nombre reservado difiere del estado esperado; no se sobrescribe.' >&2
-    exit 3
-  }
+  ' <<<"$existing_setting" >/dev/null; then
+    diagnostic_setting_drift=true
+  fi
 fi
 
 params="$root/ops/observability/parameters.chile.example.json"
-az deployment group what-if -g "$rg" -f "$root/ops/observability/main.bicep" \
+what_if="$(az deployment group what-if -g "$rg" -f "$root/ops/observability/main.bicep" \
   -p "@$params" "alertsEnabled=$alerts_enabled" \
-  --only-show-errors -o none
+  --only-show-errors -o json)"
+changes="$(jq -ce '.changes // .properties.changes // error("what-if no devolvió changes")' <<<"$what_if")" || {
+  echo 'PREFLIGHT_BLOCKED: no se pudo interpretar el resultado ARM what-if.' >&2
+  exit 3
+}
+drift_count="$(jq '[.[] | select(.changeType == "Create" or .changeType == "Modify")] | length' <<<"$changes")"
+if [[ "$diagnostic_setting_drift" == true && "$drift_count" == 0 ]]; then
+  echo 'PREFLIGHT_BLOCKED: el diagnostic setting reservado muestra drift, pero ARM what-if no propone corregirlo.' >&2
+  exit 3
+fi
+unsafe_changes="$(jq -r '[.[] | select(.changeType != "Create" and .changeType != "Modify" and .changeType != "NoChange" and .changeType != "Ignore") | .resourceId // .id // .changeType] | .[]' <<<"$changes")"
+[[ -z "$unsafe_changes" ]] || {
+  printf 'PREFLIGHT_BLOCKED: what-if contiene operaciones no permitidas (delete/unsupported/unknown): %s\n' "$unsafe_changes" >&2
+  exit 3
+}
+unexpected_changes="$(jq -r '
+  [ .[]
+    | select(.changeType == "Create" or .changeType == "Modify")
+    | (.resourceId // .id // "") as $id
+    | select(
+        (
+          ($id | ascii_downcase | contains("/providers/microsoft.insights/diagnosticsettings/g6-h6-centralized-logs")) or
+          ($id | ascii_downcase | contains("/providers/microsoft.insights/workbooks/")) or
+          ($id | ascii_downcase | endswith("/providers/microsoft.insights/scheduledqueryrules/alt-h6-01")) or
+          ($id | ascii_downcase | endswith("/providers/microsoft.insights/scheduledqueryrules/alt-h6-03"))
+        ) | not
+      )
+    | $id
+  ] | .[]
+' <<<"$changes")"
+[[ -z "$unexpected_changes" ]] || {
+  printf 'PREFLIGHT_BLOCKED: what-if detectó drift fuera del alcance declarado: %s\n' "$unexpected_changes" >&2
+  exit 3
+}
 if [[ "$what_if_only" == true ]]; then
-  printf 'PASS preflight/what-if únicamente: ACA=%s, workspace=%s; sin escrituras\n' "$env_name" "$workspace_name"
+  printf 'PASS preflight/what-if únicamente: ACA=%s, workspace=%s, ARM changes=%s; sin escrituras\n' "$env_name" "$workspace_name" "$drift_count"
+  exit 0
+fi
+
+needs_apply=false
+if [[ "$original_destination" != azure-monitor || "$drift_count" -gt 0 || "$diagnostic_setting_drift" == true ]]; then needs_apply=true; fi
+if [[ "$needs_apply" == false ]]; then
+  printf 'PASS estado deseado verificado; sin drift ARM ni escrituras: ACA=%s, workspace=%s\n' "$env_name" "$workspace_name"
   exit 0
 fi
 
@@ -59,8 +99,8 @@ changed_destination=false
 rollback() {
   status=$?
   if [[ $status -ne 0 && "$changed_destination" == true ]]; then
-    echo 'RECOVERY: restaurando el destino ACA previo (none).' >&2
-    az containerapp env update -g "$rg" -n "$env_name" --logs-destination none --only-show-errors -o none || {
+    echo "RECOVERY: restaurando el destino ACA previo ($original_destination); esto no revierte cambios ARM ya aplicados parcialmente." >&2
+    az containerapp env update -g "$rg" -n "$env_name" --logs-destination "$original_destination" --only-show-errors -o none || {
       echo 'RECOVERY_FAILED: restauración del destino requiere intervención operativa.' >&2
     }
   fi

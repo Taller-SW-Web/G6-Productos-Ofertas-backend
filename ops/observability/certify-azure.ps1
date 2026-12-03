@@ -3,31 +3,44 @@ param(
   [Parameter(Mandatory=$true)][string]$ResourceGroup,
   [string]$Workspace = 'law-g6-apim-chile',
   [string]$EnvironmentName = 'env-g6-phase1-chile',
-  [ValidateRange(1,30)][int]$TimeoutMinutes = 15,
+  [ValidateRange(1,30)][int]$IngestionWaitMinutes = 15,
+  [ValidateRange(1,30)][int]$StartupEvidenceLookbackDays = 30,
+  [ValidateRange(0,1)][double]$SamplingRatio = 0.1,
+  [long]$ExpectedIngestionThresholdBytes = 500000000,
   [switch]$TestActionGroupNotification,
   [string]$ReportPath = 'ops/observability/evidence/generated/azure-certification.json'
 )
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'certification-policy.ps1')
 $expected = @('api-gateway','catalog-svc','pricing-svc','inventory-svc','taxonomy-svc','promotions-svc','combos-svc','price-audit-svc','bulk-svc')
 $startedAt = [DateTime]::UtcNow
+$samplingText = $SamplingRatio.ToString('0.################', [Globalization.CultureInfo]::InvariantCulture)
 $report = [ordered]@{
   sourceSha = $Sha
   environment = 'Azure Chile'
   startedAtUtc = $startedAt.ToString('o')
-  timeoutMinutes = $TimeoutMinutes
+  ingestionWaitMinutes = $IngestionWaitMinutes
+  startupEvidenceLookbackDays = $StartupEvidenceLookbackDays
   status = 'PARTIAL'
   checks = [ordered]@{}
-  limitations = @('ContainerAppHTTPLogs disabled: Path may contain query secrets and XForwardedFor contains client IP; table does not support ingestion transformations.', 'Alert notification, suppression and recovery are not induced against shared services.')
+  limitations = @('ContainerAppHTTPLogs disabled: Path may contain query secrets and XForwardedFor contains client IP; table does not support ingestion transformations.', 'Alert notification, suppression and recovery transitions are not induced against shared services.', 'No Azure writes are performed by this certification.')
 }
 function Save-Report {
   $report.finishedAtUtc = [DateTime]::UtcNow.ToString('o')
   New-Item -ItemType Directory -Force (Split-Path -Parent $ReportPath) | Out-Null
-  $report | ConvertTo-Json -Depth 12 | Set-Content -Path $ReportPath -Encoding utf8
+  $report | ConvertTo-Json -Depth 14 | Set-Content -Path $ReportPath -Encoding utf8
 }
 function Read-Az([string[]]$Arguments) {
   $raw = & az @Arguments --only-show-errors -o json
   if ($LASTEXITCODE -ne 0) { throw "Azure read failed: $($Arguments[0..([Math]::Min(2,$Arguments.Count-1))] -join ' ')" }
   return (($raw -join "`n") | ConvertFrom-Json)
+}
+function Get-EnvValue($Revision, [string]$Service, [string]$Name) {
+  $container = Get-RevisionContainer -Revision $Revision -Service $Service
+  if ($null -eq $container) { return $null }
+  $entry = @($container.env | Where-Object name -eq $Name | Select-Object -First 1)
+  if ($entry.Count -eq 0) { return $null }
+  return $entry[0].value
 }
 try {
   $workspaceInfo = Read-Az @('monitor','log-analytics','workspace','show','-g',$ResourceGroup,'-n',$Workspace,'--query','{id:id,customerId:customerId}')
@@ -43,67 +56,133 @@ try {
     systemLogsEnabled = [bool]($setting.properties.logs | Where-Object { $_.category -eq 'ContainerAppSystemLogs' -and $_.enabled })
     httpLogsEnabled = $false
   }
-  if (-not $setting -or $environment.destination -ne 'azure-monitor' -or -not $report.checks.infrastructure.consoleLogsEnabled -or -not $report.checks.infrastructure.systemLogsEnabled) {
-    throw 'ACA log routing configuration is incomplete.'
-  }
+  if (-not $setting -or $environment.destination -ne 'azure-monitor' -or -not $report.checks.infrastructure.consoleLogsEnabled -or -not $report.checks.infrastructure.systemLogsEnabled) { throw 'ACA log routing configuration is incomplete.' }
   $report.checks.infrastructure.status = 'PASS'
 
-  $apps = Read-Az @('containerapp','list','-g',$ResourceGroup,'--query','[].{name:name,latestRevision:properties.latestRevisionName,readyRevision:properties.latestReadyRevisionName,running:properties.runningStatus}')
-  $readiness = @($apps | Where-Object { $_.name -in $expected } | ForEach-Object {
-    [ordered]@{ service=$_.name; latestRevision=$_.latestRevision; readyRevision=$_.readyRevision; running=$_.running }
-  })
-  $missingApps = @($expected | Where-Object { $_ -notin @($readiness.service) })
-  $unreadyApps = @($readiness | Where-Object { $_.running -ne 'Running' -or $_.latestRevision -ne $_.readyRevision })
-  $report.checks.applicationReadiness = [ordered]@{
-    apps=$readiness
-    missingServices=$missingApps
-    unreadyServices=@($unreadyApps.service)
-    status=$(if ($missingApps.Count -eq 0 -and $unreadyApps.Count -eq 0) {'PASS'} else {'FAIL'})
-  }
+  $apps = @(Read-Az @('containerapp','list','-g',$ResourceGroup,'--query','[].{name:name,latestRevision:properties.latestRevisionName,readyRevision:properties.latestReadyRevisionName,running:properties.runningStatus}'))
+  $actualNames = @($apps.name)
+  $missingApps = @($expected | Where-Object { $_ -notin $actualNames })
+  $unexpectedApps = @($actualNames | Where-Object { $_ -notin $expected })
+  if ($apps.Count -ne 9 -or $missingApps.Count -gt 0 -or $unexpectedApps.Count -gt 0) { throw 'ACA application inventory must contain exactly the nine expected services.' }
 
-  $deadline = $startedAt.AddMinutes($TimeoutMinutes)
+  $revisionEvidence = @()
+  $appDetails = @{}
+  $revisionDetails = @{}
+  foreach ($service in $expected) {
+    $summary = $apps | Where-Object name -eq $service | Select-Object -First 1
+    $app = Read-Az @('containerapp','show','-g',$ResourceGroup,'-n',$service)
+    $appDetails[$service] = $app
+    $readyName = [string]$summary.readyRevision
+    if (-not $readyName -or $summary.latestRevision -ne $readyName -or $summary.running -ne 'Running') { throw "ACA revision is not latest and ready for $service." }
+    $revision = Read-Az @('containerapp','revision','show','-g',$ResourceGroup,'-n',$service,'--revision',$readyName)
+    $revisionDetails[$service] = $revision
+    $container = Get-RevisionContainer -Revision $revision -Service $service
+    $image = [string]$container.image
+    $revisionHealthy = Test-HealthyRevision -Revision $revision
+    $trafficEffective = Test-RevisionTraffic -App $app -RevisionName $readyName
+    $otelConfig = Test-RevisionOtelConfiguration -Revision $revision -App $app -Service $service -Sha $Sha -SamplingRatio $samplingText
+    $revisionEvidence += [ordered]@{
+      service = $service
+      revision = $readyName
+      runningStatus = $summary.running
+      healthState = $revision.properties.healthState
+      runningState = $revision.properties.runningState
+      active = $revision.properties.active
+      imageDigest = $(if ($image -match '@sha256:([0-9a-f]{64})$') { $Matches[1] } else { $null })
+      sourceVersionMatches = ((Get-EnvValue $revision $service 'G6_SERVICE_VERSION') -ceq $Sha)
+      otelConfigurationMatches = $otelConfig
+      healthy = $revisionHealthy
+      trafficEffective = $trafficEffective
+      status = $(if ($revisionHealthy -and $trafficEffective -and $otelConfig) {'PASS'} else {'FAIL'})
+    }
+    if (-not $revisionHealthy -or -not $trafficEffective -or -not $otelConfig) { throw "Revision/image/OTel/traffic validation failed for $service." }
+  }
+  $report.checks.applicationReadiness = [ordered]@{ services=$revisionEvidence; missingServices=$missingApps; unexpectedServices=$unexpectedApps; status='PASS' }
+
+  $activeAuditRevisions = @(Read-Az @('containerapp','revision','list','-g',$ResourceGroup,'-n','price-audit-svc') | Where-Object { $_.properties.active -eq $true })
+  $r16Consumers = @()
+  foreach ($candidate in $activeAuditRevisions) {
+    $candidateName = [string]$candidate.name
+    $detail = if ($candidateName -eq $revisionDetails['price-audit-svc'].name) { $revisionDetails['price-audit-svc'] } else { Read-Az @('containerapp','revision','show','-g',$ResourceGroup,'-n','price-audit-svc','--revision',$candidateName) }
+    if (Test-PriceAuditR16Consumer -Revision $detail) { $r16Consumers += $candidateName }
+  }
+  $r16Passed = ($r16Consumers.Count -eq 1 -and $r16Consumers[0] -eq $revisionDetails['price-audit-svc'].name)
+  $report.checks.priceAuditR16Consumer = [ordered]@{ activeConsumers=$r16Consumers; expectedRevision=$revisionDetails['price-audit-svc'].name; status=$(if ($r16Passed) {'PASS'} else {'FAIL'}) }
+  if (-not $r16Passed) { throw 'Price Audit must have exactly one active R16 Service Bus consumer, on the effective revision.' }
+
+  $deadline = $startedAt.AddMinutes($IngestionWaitMinutes)
   $startup = @()
-  $console = @()
-  $system = @()
   $queryErrors = @()
   do {
     try {
-      $query = "AppTraces | where TimeGenerated > ago(${TimeoutMinutes}m) | where Message == 'G6_OTEL_STARTED' | where tostring(Properties.version) == '$Sha' | summarize Revision=take_any(tostring(Properties.revision)), Starts=count() by AppRoleName"
-      $result = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$query)
-      $startup = @($result.tables[0].rows | ForEach-Object { @{service=$_[0];revision=$_[1];starts=$_[2]} })
-      $consoleQuery = "ContainerAppConsoleLogs | where TimeGenerated > ago(${TimeoutMinutes}m) | where ContainerAppName in ('" + ($expected -join "','") + "') | summarize Records=count() by ContainerAppName"
-      $consoleResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$consoleQuery)
-      $console = @($consoleResult.tables[0].rows | ForEach-Object { @{service=$_[0];records=$_[1]} })
-      $systemQuery = "ContainerAppSystemLogs | where TimeGenerated > ago(${TimeoutMinutes}m) | where _ResourceId =~ '$($environment.id)' | summarize Records=count()"
-      $systemResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$systemQuery)
-      $system = @($systemResult.tables[0].rows | ForEach-Object { @{records=$_[0]} })
-    } catch {
-      $queryErrors += $_.Exception.GetType().Name
-    }
-    if (($expected | Where-Object { $_ -notin @($startup.service) }).Count -eq 0 -and ($expected | Where-Object { $_ -notin @($console.service) }).Count -eq 0 -and $system.Count -gt 0) { break }
-    if ([DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 30 }
+      $startupQuery = "AppTraces | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where Message == 'G6_OTEL_STARTED' | where tostring(Properties.version) == '$Sha' | where AppRoleName in ('" + ($expected -join "','") + "') | extend Revision=tostring(Properties.revision) | summarize Starts=count(), LastSeen=max(TimeGenerated) by AppRoleName, Revision"
+      $startupResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$startupQuery)
+      $startup = @($startupResult.tables[0].rows | ForEach-Object { @{service=$_[0];revision=$_[1];starts=$_[2];lastSeen=$_[3]} })
+    } catch { $queryErrors += $_.Exception.GetType().Name }
+    $missingStartup = @($expected | Where-Object {
+      $service = $_
+      $revisionName = $revisionDetails[$service].name
+      -not (@($startup | Where-Object { $_.service -eq $service -and $_.revision -eq $revisionName }).Count -gt 0)
+    })
+    if ($missingStartup.Count -eq 0 -or [DateTime]::UtcNow -ge $deadline) { break }
+    Start-Sleep -Seconds 30
   } while ([DateTime]::UtcNow -lt $deadline)
-  $missingStartup = @($expected | Where-Object { $_ -notin @($startup.service) })
-  $missingConsole = @($expected | Where-Object { $_ -notin @($console.service) })
-  $revisionMismatch = @($startup | Where-Object {
-    $ready = ($readiness | Where-Object service -eq $_.service | Select-Object -First 1).readyRevision
-    $_.revision -ne $ready
+  $missingStartup = @($expected | Where-Object {
+    $service = $_
+    $revisionName = $revisionDetails[$service].name
+    -not (@($startup | Where-Object { $_.service -eq $service -and $_.revision -eq $revisionName }).Count -gt 0)
   })
-  $report.checks.otelIngestion = [ordered]@{ services=$startup; missingServices=$missingStartup; revisionMismatches=@($revisionMismatch.service); queryFailures=$queryErrors.Count; status=$(if ($missingStartup.Count -eq 0 -and $revisionMismatch.Count -eq 0) {'PASS'} else {'FAIL'}) }
-  $report.checks.centralizedConsole = [ordered]@{ services=$console; missingServices=$missingConsole; queryFailures=$queryErrors.Count; status=$(if ($missingConsole.Count -eq 0) {'PASS'} else {'FAIL'}) }
-  $report.checks.centralizedSystem = [ordered]@{ records=$system; queryFailures=$queryErrors.Count; status=$(if ($system.Count -gt 0) {'PASS'} else {'PARTIAL_NO_SYSTEM_EVENTS'}) }
-  $metricQuery = "AppMetrics | where TimeGenerated > ago(${TimeoutMinutes}m) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
+  $report.checks.otelStartupEvidence = [ordered]@{
+    sourceSha = $Sha
+    services = $startup
+    missingServices = $missingStartup
+    lookbackDays = $StartupEvidenceLookbackDays
+    waitBudgetMinutes = $IngestionWaitMinutes
+    queryFailures = $queryErrors.Count
+    status = $(if ($missingStartup.Count -eq 0 -and $queryErrors.Count -eq 0) {'PASS'} else {'FAIL'})
+    evidence = 'Historical G6_OTEL_STARTED export must match the requested source SHA and each effective ACA revision; no service restart is requested.'
+  }
+  if ($missingStartup.Count -gt 0) { throw 'No historical exported startup event matches one or more current revisions.' }
+
+  $recentQuery = "union (AppTraces | project TimeGenerated, AppRoleName, Revision=tostring(Properties.revision), Signal='trace'), (AppMetrics | project TimeGenerated, AppRoleName, Revision=tostring(Properties.revision), Signal='metric'), (AppDependencies | project TimeGenerated, AppRoleName, Revision=tostring(Properties.revision), Signal='dependency') | where TimeGenerated > ago(${IngestionWaitMinutes}m) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Signals=count() by AppRoleName, Revision, Signal"
+  $recentResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$recentQuery)
+  $recentSignals = @($recentResult.tables[0].rows | ForEach-Object { @{service=$_[0];revision=$_[1];signal=$_[2];count=$_[3]} })
+  $recentExpected = @($revisionEvidence | Where-Object {
+    $service = $_.service; $revisionName = $_.revision
+    @($recentSignals | Where-Object { $_.service -eq $service -and $_.revision -eq $revisionName }).Count -gt 0
+  })
+  $report.checks.recentRevisionTelemetry = [ordered]@{
+    waitWindowMinutes = $IngestionWaitMinutes
+    servicesWithRecentSignals = @($recentExpected.service)
+    servicesWithoutRecentSignals = @($expected | Where-Object { $_ -notin @($recentExpected.service) })
+    signals = $recentSignals
+    status = $(if ($recentExpected.Count -eq 9) {'PASS'} else {'PARTIAL_NO_RECENT_ACTIVITY'})
+    note = 'Recent activity is informational when a service is idle; exported historical startup tied to the effective revision is the required proof of telemetry emission.'
+  }
+
+  $consoleQuery = "ContainerAppConsoleLogs | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where ContainerAppName in ('" + ($expected -join "','") + "') | summarize Records=count() by ContainerAppName"
+  $consoleResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$consoleQuery)
+  $console = @($consoleResult.tables[0].rows | ForEach-Object { @{service=$_[0];records=$_[1]} })
+  $missingConsole = @($expected | Where-Object { $_ -notin @($console.service) })
+  $systemQuery = "ContainerAppSystemLogs | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where _ResourceId =~ '$($environment.id)' | summarize Records=count()"
+  $systemResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$systemQuery)
+  $system = @($systemResult.tables[0].rows | ForEach-Object { @{records=$_[0]} })
+  $report.checks.centralizedConsole = [ordered]@{ services=$console; missingServices=$missingConsole; status=$(if ($missingConsole.Count -eq 0) {'PASS'} else {'FAIL'}) }
+  $report.checks.centralizedSystem = [ordered]@{ records=$system; status=$(if ($system.Count -gt 0) {'PASS'} else {'PARTIAL_NO_SYSTEM_EVENTS'}) }
+
+  $metricQuery = "AppMetrics | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
   $metricResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$metricQuery)
   $metricServices = @($metricResult.tables[0].rows | ForEach-Object { @{service=$_[0];records=$_[1]} })
-  $report.checks.applicationMetrics = [ordered]@{ services=$metricServices; missingServices=@($expected | Where-Object { $_ -notin @($metricServices.service) }); status=$(if (($expected | Where-Object { $_ -notin @($metricServices.service) }).Count -eq 0) {'PASS'} else {'FAIL'}) }
-  $exceptionQuery = "AppExceptions | where TimeGenerated > ago(${TimeoutMinutes}m) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
+  $report.checks.applicationMetrics = [ordered]@{ services=$metricServices; missingServices=@($expected | Where-Object { $_ -notin @($metricServices.service) }); status=$(if (($expected | Where-Object { $_ -notin @($metricServices.service) }).Count -eq 0) {'PASS'} else {'PARTIAL_LOW_ACTIVITY'}) }
+  $exceptionQuery = "AppExceptions | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
   $exceptionResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$exceptionQuery)
   $exceptionServices = @($exceptionResult.tables[0].rows | ForEach-Object { @{service=$_[0];records=$_[1]} })
   $report.checks.sanitizedExceptions = [ordered]@{ services=$exceptionServices; status='PASS_NO_EXCEPTIONS_OBSERVED'; note='Azure checks table access and shape; local tests certify sanitizer. Zero exceptions is not a failure.' }
-  $correlationQuery = "AppTraces | where TimeGenerated > ago(${TimeoutMinutes}m) | where AppRoleName == 'api-gateway' | where tostring(Properties.event_name) == 'gateway.request.completed' | where isnotempty(tostring(Properties.correlation_id)) and isnotempty(tostring(Properties.operation_id)) | summarize Events=count(), LatestStatus=take_any(tostring(Properties.status)), Revision=take_any(tostring(Properties.revision))"
+  $correlationQuery = "AppTraces | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where AppRoleName == 'api-gateway' | where tostring(Properties.event_name) == 'gateway.request.completed' | where isnotempty(tostring(Properties.correlation_id)) and isnotempty(tostring(Properties.operation_id)) | summarize Events=count(), LatestStatus=take_any(tostring(Properties.status)), Revision=take_any(tostring(Properties.revision))"
   $correlationResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$correlationQuery)
   $correlationEvents = [int]$correlationResult.tables[0].rows[0][0]
   $report.checks.gatewayCorrelation = [ordered]@{ matchingEvents=$correlationEvents; status=$(if ($correlationEvents -gt 0) {'PASS'} else {'PARTIAL_NO_REQUEST'}) }
+
   $workbook = Read-Az @('resource','list','-g',$ResourceGroup,'--resource-type','Microsoft.Insights/workbooks','--query',"[?properties.displayName=='G6 H6 Observabilidad'].{id:id,name:name}")
   $workbookPresent = @($workbook).Count -gt 0
   $alertId = Read-Az @('resource','list','-g',$ResourceGroup,'--resource-type','Microsoft.Insights/scheduledQueryRules','--query',"[?name=='ALT-H6-01'] | [0].id")
@@ -112,9 +191,8 @@ try {
   $ingestionAlertId = Read-Az @('resource','list','-g',$ResourceGroup,'--resource-type','Microsoft.Insights/scheduledQueryRules','--query',"[?name=='ALT-H6-03'] | [0].id")
   if (-not $ingestionAlertId) { throw 'ALT-H6-03 is missing.' }
   $ingestionAlert = Read-Az @('resource','show','--ids',$ingestionAlertId,'--query','{name:name,enabled:properties.enabled,autoMitigate:properties.autoMitigate,muteActionsDuration:properties.muteActionsDuration,evaluationFrequency:properties.evaluationFrequency,windowSize:properties.windowSize,threshold:properties.criteria.allOf[0].threshold}')
-  $deadLetterAlerts = @('ALT-H6-02','ALT-H6-02B','ALT-H6-02C' | ForEach-Object {
-    Read-Az @('monitor','metrics','alert','show','-g',$ResourceGroup,'-n',$_,'--query','{name:name,enabled:enabled,scopes:scopes}')
-  })
+  $thresholdCorrect = Test-IngestionThresholdBytes -ObservedBytes ([long]$ingestionAlert.threshold) -ExpectedBytes $ExpectedIngestionThresholdBytes
+  $deadLetterAlerts = @('ALT-H6-02','ALT-H6-02B','ALT-H6-02C' | ForEach-Object { Read-Az @('monitor','metrics','alert','show','-g',$ResourceGroup,'-n',$_,'--query','{name:name,enabled:enabled,scopes:scopes}') })
   $namespaceId = (Read-Az @('servicebus','namespace','show','-g',$ResourceGroup,'-n','g6-sb-h5-chile-261127','--query','id')).ToLowerInvariant()
   $invalidDlqAlerts = @($deadLetterAlerts | Where-Object { -not $_.enabled -or @($_.scopes | Where-Object { $_.ToLowerInvariant() -eq $namespaceId }).Count -eq 0 })
   $report.checks.deadLetterAlerts = [ordered]@{ alerts=$deadLetterAlerts; invalid=@($invalidDlqAlerts.name); status=$(if ($deadLetterAlerts.Count -eq 3 -and $invalidDlqAlerts.Count -eq 0) {'PASS'} else {'FAIL'}) }
@@ -134,25 +212,25 @@ let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pac
   if ($TestActionGroupNotification) {
     $notification = Read-Az @('monitor','action-group','test-notifications','create','--action-group','ag-g6-h6-observabilidad','--resource-group',$ResourceGroup,'--alert-type','logalertv2')
     $report.checks.alertDelivery = [ordered]@{ status=$(if ($notification.state -in @('Succeeded','success','Success')) {'PASS'} else {'FAIL'}); providerState=$notification.state; receiverDetails='REDACTED' }
-  } else {
-    $report.checks.alertDelivery = [ordered]@{ status='NOT_TESTED'; reason='Set verify_action_group_notification=true in the protected deployment workflow to send one test notification to the existing protected receivers.' }
-  }
+  } else { $report.checks.alertDelivery = [ordered]@{ status='NOT_TESTED'; reason='Notification test is opt-in and was not executed by this certification.' } }
   $report.checks.postDeploymentControls = [ordered]@{
     workbookPresent = $workbookPresent
     alertRulePresent = [bool]$alert.name
     alertRuleEnabled = [bool]$alert.enabled
     ingestionAlertPresent = [bool]$ingestionAlert.name
     ingestionAlertEnabled = [bool]$ingestionAlert.enabled
-    ingestionAlertThresholdGb = $ingestionAlert.threshold
-    status = if ($workbookPresent -and $alert.enabled -and $ingestionAlert.enabled -and [double]$ingestionAlert.threshold -eq 0.5) {'PASS'} else {'FAIL'}
+    ingestionAlertThresholdBytes = [long]$ingestionAlert.threshold
+    expectedIngestionThresholdBytes = $ExpectedIngestionThresholdBytes
+    ingestionAlertThresholdMatches = $thresholdCorrect
+    status = if ($workbookPresent -and $alert.enabled -and $ingestionAlert.enabled -and $thresholdCorrect) {'PASS'} else {'FAIL'}
     notificationDelivery = $report.checks.alertDelivery.status
     notificationReason = 'Delivery test is opt-in; receiver identities and payload are never recorded.'
   }
   $report.checks.httpIngress = [ordered]@{ status='SKIPPED_PRIVACY'; enabled=$false }
-  $requiredStatuses = @($report.checks.applicationReadiness.status,$report.checks.otelIngestion.status,$report.checks.centralizedConsole.status,$report.checks.applicationMetrics.status,$report.checks.postDeploymentControls.status,$report.checks.deadLetterAlerts.status,$report.checks.alertBehavior.status,$report.checks.alertDelivery.status)
+  $requiredStatuses = @($report.checks.applicationReadiness.status,$report.checks.priceAuditR16Consumer.status,$report.checks.otelStartupEvidence.status,$report.checks.centralizedConsole.status,$report.checks.postDeploymentControls.status,$report.checks.deadLetterAlerts.status,$report.checks.alertBehavior.status)
   $hardFailures = @($requiredStatuses | Where-Object { $_ -eq 'FAIL' })
-  $optionalStatuses = @($report.checks.centralizedSystem.status,$report.checks.gatewayCorrelation.status)
-  $partialChecks = @($requiredStatuses | Where-Object { $_ -ne 'PASS' }) + @($optionalStatuses | Where-Object { $_ -ne 'PASS' })
+  $optionalStatuses = @($report.checks.centralizedSystem.status,$report.checks.gatewayCorrelation.status,$report.checks.applicationMetrics.status,$report.checks.recentRevisionTelemetry.status,$report.checks.alertDelivery.status)
+  $partialChecks = @($requiredStatuses | Where-Object { $_ -ne 'PASS' }) + @($optionalStatuses | Where-Object { $_ -notin @('PASS','PASS_CONFIGURATION_ONLY') })
   $report.status = if ($hardFailures.Count -gt 0) { 'FAIL' } elseif ($partialChecks.Count -gt 0) { 'PARTIAL' } else { 'PASS' }
 } catch {
   $report.status = 'FAIL'
