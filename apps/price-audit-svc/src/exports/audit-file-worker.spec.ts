@@ -10,7 +10,10 @@ const FONT_CANDIDATES = [
 
 const TEST_FONT = FONT_CANDIDATES.find((candidate) => existsSync(candidate));
 
-function makeRow(index: number, reason = `Motivo ${index} con acentos áéíóúñ`): Parameters<typeof renderCsv>[0][number] {
+function makeRow(
+  index: number,
+  reason = `Motivo ${index} con acentos áéíóúñ`,
+): Parameters<typeof renderCsv>[0][number] {
   return {
     id: `10000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
     sku: `SKU-AUD-${String(index).padStart(3, '0')}`,
@@ -53,8 +56,9 @@ describe('AuditFileExportWorker renderPdf / renderCsv (G6-10)', () => {
 
   it('renderiza PDF con 1 registro y motivo extenso con acentos sin truncar', async () => {
     if (!TEST_FONT) return;
-    const longReason =
-      'Revisión especial de campaña áéíóúñ ÁÉÍÓÚÑ — '.repeat(25);
+    const longReason = 'Revisión especial de campaña áéíóúñ ÁÉÍÓÚÑ — '.repeat(
+      25,
+    );
     const pdf = await renderPdf([makeRow(1, longReason)], TEST_FONT);
     expect(pdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     expect(pdf.length).toBeGreaterThan(5000);

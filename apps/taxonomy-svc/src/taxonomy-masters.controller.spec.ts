@@ -244,14 +244,17 @@ describe('rutas HTTP de maestros', () => {
     { nombre: 'Lista vacía', tipo: 'LISTA', valores: [] },
     { nombre: 'Lista con blanco', tipo: 'LISTA', valores: ['  '] },
     { nombre: 'Lista duplicada', tipo: 'LISTA', valores: ['Rojo', 'rojo'] },
-  ])('rechaza valores iniciales inválidos con 400 VALIDACION (G6-16): %j', async (payload) => {
-    const resp = await request(app.getHttpServer())
-      .post('/api/v1/caracteristicas')
-      .send(payload)
-      .expect(400);
-    expect(resp.body.code).toBe('VALIDACION');
-    expect(caracteristicas.crear).not.toHaveBeenCalled();
-  });
+  ])(
+    'rechaza valores iniciales inválidos con 400 VALIDACION (G6-16): %j',
+    async (payload) => {
+      const resp = await request(app.getHttpServer())
+        .post('/api/v1/caracteristicas')
+        .send(payload)
+        .expect(400);
+      expect(resp.body.code).toBe('VALIDACION');
+      expect(caracteristicas.crear).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('autorización HTTP de escritura de maestros', () => {

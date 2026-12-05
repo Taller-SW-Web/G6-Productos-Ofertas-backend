@@ -55,8 +55,16 @@ function captureHttpCode(fn: () => unknown): { status: number; code?: string } {
   try {
     fn();
   } catch (error) {
-    if (error && typeof error === 'object' && 'getStatus' in error && 'getResponse' in error) {
-      const http = error as { getStatus: () => number; getResponse: () => unknown };
+    if (
+      error &&
+      typeof error === 'object' &&
+      'getStatus' in error &&
+      'getResponse' in error
+    ) {
+      const http = error as {
+        getStatus: () => number;
+        getResponse: () => unknown;
+      };
       const resp = http.getResponse();
       return {
         status: http.getStatus(),

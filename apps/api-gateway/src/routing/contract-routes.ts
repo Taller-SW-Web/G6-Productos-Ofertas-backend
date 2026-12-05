@@ -67,7 +67,12 @@ export const CONTRACT_ROUTES: readonly ContractRoute[] = [
     introspection: false,
     headers: [
       { name: 'x-correlation-id', required: false },
-      { name: 'idempotency-key', required: false, minLength: 1, maxLength: 128 },
+      {
+        name: 'idempotency-key',
+        required: false,
+        minLength: 1,
+        maxLength: 128,
+      },
     ],
     requestTypes: ['multipart/form-data'],
     responses: {

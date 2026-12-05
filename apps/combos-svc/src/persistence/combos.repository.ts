@@ -631,7 +631,9 @@ export class CombosRepository {
         catalogObservedAt: string;
       }>;
     },
-  ): Promise<'REACTIVATED' | 'ALREADY_ACTIVE' | 'VERSION_CONFLICT' | 'NOT_FOUND'> {
+  ): Promise<
+    'REACTIVATED' | 'ALREADY_ACTIVE' | 'VERSION_CONFLICT' | 'NOT_FOUND'
+  > {
     try {
       return await this.database.drizzle().transaction(async (tx) => {
         await tx.execute(
@@ -639,12 +641,17 @@ export class CombosRepository {
         );
         await this.assertComponentsNotDeactivated(tx, input.components);
         const [current] = await tx
-          .select({ id: combos.id, status: combos.status, version: combos.version })
+          .select({
+            id: combos.id,
+            status: combos.status,
+            version: combos.version,
+          })
           .from(combos)
           .where(eq(combos.id, id))
           .for('update');
         if (!current) return 'NOT_FOUND';
-        if (current.version !== input.expectedVersion) return 'VERSION_CONFLICT';
+        if (current.version !== input.expectedVersion)
+          return 'VERSION_CONFLICT';
         if (current.status === 'ACTIVO') return 'ALREADY_ACTIVE';
         const updated = await tx
           .update(combos)

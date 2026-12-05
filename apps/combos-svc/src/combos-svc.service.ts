@@ -626,7 +626,11 @@ export class CombosSvcService {
         Array.isArray(body) ||
         Object.keys(body).some((key) => key !== 'version')
       ) {
-        throw new ComboError(400, 'VALIDACION', 'Cuerpo de reactivación inválido');
+        throw new ComboError(
+          400,
+          'VALIDACION',
+          'Cuerpo de reactivación inválido',
+        );
       }
       const rawVersion = Reflect.get(body, 'version');
       if (rawVersion !== undefined) {
@@ -667,10 +671,7 @@ export class CombosSvcService {
         correlationId,
       );
     let outcome:
-      | 'REACTIVATED'
-      | 'ALREADY_ACTIVE'
-      | 'VERSION_CONFLICT'
-      | 'NOT_FOUND';
+      'REACTIVATED' | 'ALREADY_ACTIVE' | 'VERSION_CONFLICT' | 'NOT_FOUND';
     try {
       outcome = await this.repository.reactivate(id, {
         expectedVersion,

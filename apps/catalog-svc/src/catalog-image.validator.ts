@@ -112,7 +112,10 @@ function inspectJpeg(data: Buffer): { width: number; height: number } | null {
     const marker = data[pos++];
     if (marker === undefined || marker === 0) return null;
     if (marker === 0xd9) {
-      return pos === data.length && frame && scan && validDimensions(width, height)
+      return pos === data.length &&
+        frame &&
+        scan &&
+        validDimensions(width, height)
         ? { width, height }
         : null;
     }
@@ -193,8 +196,12 @@ function inspectWebp(data: Buffer): { width: number; height: number } | null {
       frame = true;
     }
     if (kind === 'VP8X' && size >= 10) {
-      width = 1 + (data[start + 4]! | (data[start + 5]! << 8) | (data[start + 6]! << 16));
-      height = 1 + (data[start + 7]! | (data[start + 8]! << 8) | (data[start + 9]! << 16));
+      width =
+        1 +
+        (data[start + 4]! | (data[start + 5]! << 8) | (data[start + 6]! << 16));
+      height =
+        1 +
+        (data[start + 7]! | (data[start + 8]! << 8) | (data[start + 9]! << 16));
       if (!validDimensions(width, height)) return null;
     }
     pos = next;

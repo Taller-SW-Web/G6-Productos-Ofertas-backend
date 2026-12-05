@@ -119,9 +119,7 @@ export async function renderPdf(rows: Row[], font: string): Promise<Buffer> {
     const startPage = (subtitle: string) => {
       document.addPage();
       document.save();
-      document
-        .rect(margin, 28, contentWidth, 42)
-        .fill('#0f172a');
+      document.rect(margin, 28, contentWidth, 42).fill('#0f172a');
       document
         .fillColor('#ffffff')
         .fontSize(13)
@@ -131,20 +129,16 @@ export async function renderPdf(rows: Row[], font: string): Promise<Buffer> {
         });
       document
         .fontSize(8.5)
-        .text(
-          `${rows.length} registros · ${generatedAt}`,
-          margin + 450,
-          40,
-          { width: contentWidth - 462, align: 'right', lineBreak: false },
-        );
-      document.restore();
-      document
-        .fillColor('#334155')
-        .fontSize(10.5)
-        .text(subtitle, margin, 80, {
-          width: contentWidth,
+        .text(`${rows.length} registros · ${generatedAt}`, margin + 450, 40, {
+          width: contentWidth - 462,
+          align: 'right',
           lineBreak: false,
         });
+      document.restore();
+      document.fillColor('#334155').fontSize(10.5).text(subtitle, margin, 80, {
+        width: contentWidth,
+        lineBreak: false,
+      });
       document.fillColor('#0f172a');
       document.y = 98;
     };

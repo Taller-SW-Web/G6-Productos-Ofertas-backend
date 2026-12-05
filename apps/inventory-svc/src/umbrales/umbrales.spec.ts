@@ -63,7 +63,13 @@ describe('UmbralesService — umbral global y overrides por SKU (SPEC-015/016)',
   });
 
   it('rechaza un umbral no entero o negativo con 400 VALIDACION (global y SKU, G6-11)', async () => {
-    for (const invalid of [-1, -5, 1.5, Number.NaN, '-5' as unknown as number]) {
+    for (const invalid of [
+      -1,
+      -5,
+      1.5,
+      Number.NaN,
+      '-5' as unknown as number,
+    ]) {
       await expect(
         service.actualizarUmbralGlobal(invalid),
       ).rejects.toMatchObject({

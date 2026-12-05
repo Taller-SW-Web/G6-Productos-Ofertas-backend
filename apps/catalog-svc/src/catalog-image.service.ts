@@ -214,8 +214,8 @@ export class CatalogImageService {
           catalogError(422, 'IMAGEN_INVALIDA');
         }
       }
-      // Preserve existing historical image references on edits only; reject new arbitrary URLs.
-      if (!existingUrls.has(item.url)) {
+      // Preserve existing historical image references on edits only when 0006 is applied; reject new arbitrary URLs.
+      if (hasTable && !existingUrls.has(item.url)) {
         catalogError(422, 'IMAGEN_INVALIDA');
       }
       resolved.push({ url: item.url, principal: item.principal });
@@ -276,7 +276,7 @@ export class CatalogImageService {
         catalogError(422, 'IMAGEN_INVALIDA');
       }
     }
-    if (!input.imagenUrl || !existingUrls.has(input.imagenUrl)) {
+    if (!input.imagenUrl || (hasTable && !existingUrls.has(input.imagenUrl))) {
       catalogError(422, 'IMAGEN_INVALIDA');
     }
     return input.imagenUrl;
@@ -288,7 +288,9 @@ export class CatalogImageService {
     urls: readonly string[],
   ): Promise<boolean> {
     if (!urls.length) return false;
-    if (!(await this.hasManagedImagesTable(tx))) return false;
+    if (!(await this.hasManagedImagesTable(tx))) {
+      return urls.every((url) => /^https?:\/\/\S+$/i.test(url));
+    }
     const rows = await tx
       .select({
         public_url: catalogManagedImages.public_url,

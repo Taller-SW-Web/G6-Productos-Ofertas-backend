@@ -6,7 +6,8 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import type { CatalogImageMimeType } from './catalog-image.validator.js';
 
 const STORAGE_TIMEOUT_MS = 10_000;
-const SAFE_OBJECT_PATH = /^products\/[a-f0-9]{16}\/[0-9a-f-]{36}\.(png|jpg|webp)$/;
+const SAFE_OBJECT_PATH =
+  /^products\/[a-f0-9]{16}\/[0-9a-f-]{36}\.(png|jpg|webp)$/;
 
 type StorageConfig =
   | {
@@ -152,10 +153,7 @@ export class CatalogImageStorageService {
         return false;
       }
     }
-    const encodedPath = objectPath
-      .split('/')
-      .map(encodeURIComponent)
-      .join('/');
+    const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
     const publicUrl = `${config.url}/storage/v1/object/public/${encodeURIComponent(config.bucket)}/${encodedPath}`;
     try {
       const response = await fetch(publicUrl, {
@@ -178,10 +176,7 @@ export class CatalogImageStorageService {
       }
       return;
     }
-    const encodedPath = objectPath
-      .split('/')
-      .map(encodeURIComponent)
-      .join('/');
+    const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
     const objectUrl = `${config.url}/storage/v1/object/${encodeURIComponent(config.bucket)}/${encodedPath}`;
     await fetch(objectUrl, {
       method: 'DELETE',
