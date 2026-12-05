@@ -6,6 +6,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { CONTRACT_ROUTES } from './contract-routes.js';
 import { G5_H5_ROUTES } from './g5-h5-routes.js';
+import { H6_ROUTES } from './h6-routes.js';
 import {
   GatewayFailure,
   GatewayIdentity,
@@ -24,8 +25,8 @@ function bySpecificity(a: ContractRoute, b: ContractRoute): number {
     (a.path.match(/\{/g)?.length ?? 0) - (b.path.match(/\{/g)?.length ?? 0)
   );
 }
-const routes = [...CONTRACT_ROUTES].sort(bySpecificity);
-const routesWithG5H5 = [...CONTRACT_ROUTES, ...G5_H5_ROUTES].sort(
+const routes = [...CONTRACT_ROUTES, ...H6_ROUTES].sort(bySpecificity);
+const routesWithG5H5 = [...CONTRACT_ROUTES, ...G5_H5_ROUTES, ...H6_ROUTES].sort(
   bySpecificity,
 );
 

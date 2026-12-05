@@ -1,0 +1,121 @@
+import type { ContractRoute } from './contract-route.js';
+
+/** Operaciones HTTP incorporadas en el corte coordinado H6 (Docs PR #171). */
+export const H6_ROUTES: readonly ContractRoute[] = [
+  {
+    method: 'POST',
+    path: '/api/v1/productos/imagenes',
+    operationId: 'subirImagenProducto',
+    service: 'catalog-svc',
+    security: ['userBearer'],
+    role: 'GESTOR_COMERCIAL',
+    introspection: false,
+    headers: [
+      { name: 'x-correlation-id', required: false },
+      {
+        name: 'idempotency-key',
+        required: false,
+        minLength: 1,
+        maxLength: 128,
+      },
+    ],
+    requestTypes: ['multipart/form-data'],
+    responses: {
+      '201': { types: ['application/json'], codes: [], headers: [] },
+      '400': {
+        types: ['application/problem+json'],
+        codes: ['ARCHIVO_INVALIDO', 'VALIDACION'],
+        headers: [],
+      },
+      '401': {
+        types: ['application/problem+json'],
+        codes: ['TOKEN_INVALIDO'],
+        headers: [],
+      },
+      '403': {
+        types: ['application/problem+json'],
+        codes: ['SCOPE_INSUFICIENTE'],
+        headers: [],
+      },
+      '413': {
+        types: ['application/problem+json'],
+        codes: ['ARCHIVO_EXCEDE_LIMITE'],
+        headers: [],
+      },
+      '415': {
+        types: ['application/problem+json'],
+        codes: ['TIPO_ARCHIVO_NO_SOPORTADO'],
+        headers: [],
+      },
+      '422': {
+        types: ['application/problem+json'],
+        codes: ['IMAGEN_INVALIDA'],
+        headers: [],
+      },
+      '500': {
+        types: ['application/problem+json'],
+        codes: ['ERROR_INTERNO'],
+        headers: [],
+      },
+      '503': {
+        types: ['application/problem+json'],
+        codes: ['SERVICIO_NO_DISPONIBLE'],
+        headers: [],
+      },
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/combos/{comboId}/reactivar',
+    operationId: 'reactivarCombo',
+    service: 'combos-svc',
+    security: ['userBearer'],
+    role: 'GESTOR_COMERCIAL',
+    introspection: false,
+    headers: [{ name: 'x-correlation-id', required: false }],
+    requestTypes: ['application/json'],
+    responses: {
+      '200': { types: ['application/json'], codes: [], headers: [] },
+      '400': {
+        types: ['application/problem+json'],
+        codes: ['VALIDACION'],
+        headers: [],
+      },
+      '401': {
+        types: ['application/problem+json'],
+        codes: ['TOKEN_INVALIDO'],
+        headers: [],
+      },
+      '403': {
+        types: ['application/problem+json'],
+        codes: ['SCOPE_INSUFICIENTE'],
+        headers: [],
+      },
+      '404': {
+        types: ['application/problem+json'],
+        codes: ['COMBO_NO_ENCONTRADO'],
+        headers: [],
+      },
+      '409': {
+        types: ['application/problem+json'],
+        codes: ['VERSION_CONFLICT'],
+        headers: [],
+      },
+      '422': {
+        types: ['application/problem+json'],
+        codes: ['COMBO_COMPONENTES_INSUFICIENTES', 'SKU_INACTIVO'],
+        headers: [],
+      },
+      '500': {
+        types: ['application/problem+json'],
+        codes: ['ERROR_INTERNO'],
+        headers: [],
+      },
+      '503': {
+        types: ['application/problem+json'],
+        codes: ['SERVICIO_NO_DISPONIBLE'],
+        headers: [],
+      },
+    },
+  },
+];

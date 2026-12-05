@@ -60,12 +60,14 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
   function makeAggregate(
     overrides: Partial<{
       estado: 'BORRADOR' | 'ACTIVO' | 'INACTIVO';
+      tiene_variantes: boolean;
       images: Array<{
         url: string;
         position: number;
         imageId?: string | null;
         verified?: boolean;
       }>;
+      children: unknown[];
       checks: Array<{
         dependency: 'PRICING' | 'INVENTORY';
         sku: string;
@@ -83,7 +85,7 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       sku_base: 'SKU-P0-01',
       slug: 'producto-auditado',
       estado: overrides.estado ?? 'BORRADOR',
-      tiene_variantes: false,
+      tiene_variantes: overrides.tiene_variantes ?? false,
       precio_base_inicial: '29.90',
       moneda: 'PEN',
       es_activo: true,
@@ -102,7 +104,7 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       images: overrides.images ?? [
         { url: 'https://legacy.external.example/old.png', position: 0 },
       ],
-      children: [],
+      children: overrides.children ?? [],
       checks: overrides.checks ?? [
         { dependency: 'PRICING', sku: 'SKU-P0-01', state: 'COMPLETED' },
         { dependency: 'INVENTORY', sku: 'SKU-P0-01', state: 'COMPLETED' },
@@ -185,6 +187,8 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       insertActivationCheck: vi.fn(async () => undefined),
       insertOutboxMessage: vi.fn(async () => undefined),
       recordHistory: vi.fn(async () => undefined),
+      replaceVariantCollections: vi.fn(async () => undefined),
+      replaceProfile: vi.fn(async () => undefined),
     };
     const masters = {
       checkAll: vi.fn(async () => undefined),
@@ -374,5 +378,109 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       ],
     });
     expect(tx.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('permite editar producto y variante ACTIVOS históricos con imagen previa sin recibo tras 0006 (P0-1)', async () => {
+    const legacyProductUrl = 'https://legacy.external.example/prod.png';
+    const legacyVariantUrl = 'https://legacy.external.example/var.png';
+    const variantId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const managedImages = {
+      resolveProductImages: vi.fn(
+        async (
+          _tx: unknown,
+          _actorSub: string | undefined,
+          _productId: string,
+          images: ReadonlyArray<{ url?: string; principal: boolean }>,
+          existingUrls?: ReadonlySet<string>,
+        ) => {
+          expect(existingUrls?.has(legacyProductUrl)).toBe(true);
+          return images.map((item) => ({
+            url: item.url ?? '',
+            principal: item.principal,
+          }));
+        },
+      ),
+      resolveVariantImage: vi.fn(
+        async (
+          _tx: unknown,
+          _actorSub: string | undefined,
+          _productId: string,
+          _variantId: string,
+          input: { imagenUrl?: string },
+          existingUrls?: ReadonlySet<string>,
+        ) => {
+          expect(existingUrls?.has(legacyVariantUrl)).toBe(true);
+          return input.imagenUrl;
+        },
+      ),
+      areImagesVerified: vi.fn(async () => false),
+    };
+
+    const historicalAggregate = makeAggregate({
+      estado: 'ACTIVO',
+      tiene_variantes: true,
+      images: [{ url: legacyProductUrl, position: 0 }],
+      children: [
+        {
+          id: variantId,
+          product_id: validProductId,
+          sku: 'SKU-HIST-V1',
+          identifying_key: { c1: 'Rojo' },
+          estado: 'ACTIVA',
+          catalog_version: 2n,
+          images: [{ url: legacyVariantUrl, position: 0 }],
+          attributes: [
+            {
+              caracteristica_id: 'c1',
+              nombre_snapshot: 'Color',
+              valor_id: 'v1',
+              valor: 'Rojo',
+              es_identificador: true,
+            },
+          ],
+          profile: {
+            pesoKg: 1,
+            largo: 10,
+            ancho: 10,
+            alto: 10,
+            updatedAt: new Date('2026-01-01T00:00:00Z'),
+          },
+        },
+      ],
+      checks: [
+        {
+          dependency: 'PRICING',
+          sku: 'SKU-P0-01',
+          state: 'COMPLETED',
+        },
+        {
+          dependency: 'INVENTORY',
+          sku: 'SKU-HIST-V1',
+          state: 'COMPLETED',
+        },
+      ],
+    });
+
+    const { service } = makeService(managedImages, historicalAggregate);
+
+    await expect(
+      service.update(
+        validProductId,
+        undefined,
+        { catalogVersion: 1, nombre: 'Producto Activo Histórico Editado' },
+        actor,
+      ),
+    ).resolves.toMatchObject({ product_id: validProductId, status: 'ACTIVO' });
+
+    await expect(
+      service.update(
+        validProductId,
+        variantId,
+        { catalogVersion: 2, imagenUrl: legacyVariantUrl },
+        actor,
+      ),
+    ).resolves.toMatchObject({ variant_id: variantId, status: 'ACTIVA' });
+
+    expect(managedImages.areImagesVerified).not.toHaveBeenCalled();
   });
 });

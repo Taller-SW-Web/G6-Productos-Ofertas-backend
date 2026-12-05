@@ -70,7 +70,12 @@ export interface CatalogProductCreationPolicy {
   ): Promise<{ slug: string; moneda: string }>;
 }
 type Action = 'activate' | 'deactivate' | 'reactivate';
-type Actor = { authorization: string; correlationId: string; subject?: string };
+type Actor = {
+  authorization: string;
+  correlationId: string;
+  subject?: string;
+  allowCanonicalPendingUrl?: boolean;
+};
 function transitionVersion(version: bigint): number {
   if (version < 1n || version > BigInt(Number.MAX_SAFE_INTEGER))
     throw new ServiceUnavailableException();
@@ -281,14 +286,24 @@ export class CatalogMutationService {
     tx: CatalogTransaction,
     scope: { productId: string; variantId?: string | null },
     images: ReadonlyArray<{ url: string; verified?: boolean }>,
+    historicalAllowedUrls?: ReadonlySet<string>,
   ): Promise<boolean> {
     if (!images.length) return false;
     if (this.managedImages) {
-      return this.managedImages.areImagesVerified(
-        tx,
-        scope,
-        images.map((i) => i.url),
-      );
+      const urls = images.map((i) => i.url);
+      const retained = historicalAllowedUrls
+        ? urls.filter((url) => historicalAllowedUrls.has(url))
+        : [];
+      const toVerify = historicalAllowedUrls
+        ? urls.filter((url) => !historicalAllowedUrls.has(url))
+        : urls;
+      if (!retained.every((url) => /^https?:\/\/\S+$/i.test(url))) {
+        return false;
+      }
+      if (toVerify.length === 0) {
+        return retained.length > 0;
+      }
+      return this.managedImages.areImagesVerified(tx, scope, toVerify);
     }
     return images.every((i) => /^https?:\/\/\S+$/i.test(i.url));
   }
@@ -298,6 +313,10 @@ export class CatalogMutationService {
     aggregate: CatalogAggregate,
     actor: Actor,
     onlyVariant?: string,
+    historicalActive?: {
+      productUrls?: ReadonlySet<string>;
+      variantUrls?: ReadonlyMap<string, ReadonlySet<string>>;
+    },
   ): Promise<void> {
     await this.masters.masters(
       aggregate,
@@ -316,6 +335,7 @@ export class CatalogMutationService {
         tx,
         { productId: aggregate.id, variantId: child.id },
         child.images,
+        historicalActive?.variantUrls?.get(child.id),
       );
       return canActivateVariant(aggregate.tiene_variantes, {
         skuAndCombinationValid: child.sku.length > 0,
@@ -345,6 +365,7 @@ export class CatalogMutationService {
       tx,
       { productId: aggregate.id },
       aggregate.images,
+      historicalActive?.productUrls,
     );
     if (
       !canActivateProduct({
@@ -434,12 +455,21 @@ export class CatalogMutationService {
         if (!product) throw new Error('PRODUCT_INSERT_FAILED');
         const resolvedImages = input.imagenes
           ? this.managedImages
-            ? await this.managedImages.resolveProductImages(
-                tx,
-                actor.subject,
-                id,
-                input.imagenes,
-              )
+            ? actor.allowCanonicalPendingUrl
+              ? await this.managedImages.resolveProductImages(
+                  tx,
+                  actor.subject,
+                  id,
+                  input.imagenes,
+                  new Set<string>(),
+                  { allowCanonicalPendingUrl: true },
+                )
+              : await this.managedImages.resolveProductImages(
+                  tx,
+                  actor.subject,
+                  id,
+                  input.imagenes,
+                )
             : input.imagenes.map((img) => {
                 if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
                 return { url: img.url, principal: img.principal };
@@ -611,13 +641,23 @@ export class CatalogMutationService {
         const resolvedVariantUrl =
           input.imageId !== undefined || input.imagenUrl !== undefined
             ? this.managedImages
-              ? await this.managedImages.resolveVariantImage(
-                  tx,
-                  actor.subject,
-                  aggregate.id,
-                  id,
-                  { imageId: input.imageId, imagenUrl: input.imagenUrl },
-                )
+              ? actor.allowCanonicalPendingUrl
+                ? await this.managedImages.resolveVariantImage(
+                    tx,
+                    actor.subject,
+                    aggregate.id,
+                    id,
+                    { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                    new Set<string>(),
+                    { allowCanonicalPendingUrl: true },
+                  )
+                : await this.managedImages.resolveVariantImage(
+                    tx,
+                    actor.subject,
+                    aggregate.id,
+                    id,
+                    { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                  )
               : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
             : undefined;
         await this.repository.replaceVariantCollections(tx, id, {
@@ -787,6 +827,15 @@ export class CatalogMutationService {
                   changingType ? schema?.schemaVersion : undefined,
                 );
         }
+        const preProductUrls =
+          aggregate.estado === 'ACTIVO'
+            ? new Set(aggregate.images.map((img) => img.url))
+            : undefined;
+        const preVariantUrls = new Map(
+          aggregate.children
+            .filter((c) => c.estado === 'ACTIVA')
+            .map((c) => [c.id, new Set(c.images.map((img) => img.url))]),
+        );
         if (child) {
           if (
             canonicalAttrs?.some((a) =>
@@ -808,6 +857,9 @@ export class CatalogMutationService {
                     child.id,
                     { imageId: input.imageId, imagenUrl: input.imagenUrl },
                     new Set(child.images.map((img) => img.url)),
+                    {
+                      allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl,
+                    },
                   )
                 : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
               : undefined;
@@ -844,6 +896,7 @@ export class CatalogMutationService {
                   aggregate.id,
                   input.imagenes,
                   new Set(aggregate.images.map((img) => img.url)),
+                  { allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl },
                 )
               : input.imagenes.map((img) => {
                   if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
@@ -881,9 +934,14 @@ export class CatalogMutationService {
                 .returning()
             )[0];
         const final = await this.repository.aggregate(tx, parent!);
+        const historicalActive = {
+          productUrls: preProductUrls,
+          variantUrls: preVariantUrls,
+        };
         if (child?.estado === 'ACTIVA')
-          await this.validate(tx, final, actor, child.id);
-        if (final.estado === 'ACTIVO') await this.validate(tx, final, actor);
+          await this.validate(tx, final, actor, child.id, historicalActive);
+        if (final.estado === 'ACTIVO')
+          await this.validate(tx, final, actor, undefined, historicalActive);
         return variantId
           ? presentVariant(this.child(final, variantId))
           : presentProduct(final);

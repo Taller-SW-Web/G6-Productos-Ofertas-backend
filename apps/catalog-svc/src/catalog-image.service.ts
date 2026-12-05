@@ -162,6 +162,7 @@ export class CatalogImageService {
     productId: string,
     items: readonly { imageId?: string; url?: string; principal: boolean }[],
     existingUrls: ReadonlySet<string> = new Set(),
+    options?: { allowCanonicalPendingUrl?: boolean },
   ): Promise<Array<{ url: string; principal: boolean }>> {
     if (!items.length) return [];
     const hasTable = await this.hasManagedImagesTable(tx);
@@ -200,7 +201,8 @@ export class CatalogImageService {
           .select()
           .from(catalogManagedImages)
           .where(eq(catalogManagedImages.public_url, item.url))
-          .limit(1);
+          .limit(1)
+          .for('update');
         if (byUrl) {
           if (
             byUrl.status === 'ASOCIADA' &&
@@ -210,7 +212,26 @@ export class CatalogImageService {
             resolved.push({ url: byUrl.public_url, principal: item.principal });
             continue;
           }
-          // Unassociated PENDIENTE, deleted, or foreign-owned objects must be linked by imageId.
+          if (
+            options?.allowCanonicalPendingUrl &&
+            byUrl.status === 'PENDIENTE' &&
+            Boolean(actorSub) &&
+            byUrl.actor_sub === actorSub &&
+            byUrl.product_id === null &&
+            byUrl.variant_id === null
+          ) {
+            await tx
+              .update(catalogManagedImages)
+              .set({
+                status: 'ASOCIADA',
+                product_id: productId,
+                associated_at: byUrl.associated_at ?? new Date(),
+              })
+              .where(eq(catalogManagedImages.id, byUrl.id));
+            resolved.push({ url: byUrl.public_url, principal: item.principal });
+            continue;
+          }
+          // Unassociated PENDIENTE, deleted, or foreign-owned objects must be linked by imageId (or owner-matched Bulk canonical URL).
           catalogError(422, 'IMAGEN_INVALIDA');
         }
       }
@@ -230,6 +251,7 @@ export class CatalogImageService {
     variantId: string,
     input: { imageId?: string; imagenUrl?: string },
     existingUrls: ReadonlySet<string> = new Set(),
+    options?: { allowCanonicalPendingUrl?: boolean },
   ): Promise<string | undefined> {
     if (!input.imageId && !input.imagenUrl) return undefined;
     const hasTable = await this.hasManagedImagesTable(tx);
@@ -244,7 +266,9 @@ export class CatalogImageService {
         !record ||
         record.status === 'HUERFANA_ELIMINADA' ||
         (actorSub && record.actor_sub !== actorSub) ||
-        (record.variant_id !== null && record.variant_id !== variantId)
+        (record.product_id !== null && record.product_id !== productId) ||
+        (record.variant_id !== null && record.variant_id !== variantId) ||
+        (record.status === 'ASOCIADA' && record.variant_id === null)
       ) {
         catalogError(422, 'IMAGEN_INVALIDA');
       }
@@ -264,13 +288,33 @@ export class CatalogImageService {
         .select()
         .from(catalogManagedImages)
         .where(eq(catalogManagedImages.public_url, input.imagenUrl))
-        .limit(1);
+        .limit(1)
+        .for('update');
       if (byUrl) {
         if (
           byUrl.status === 'ASOCIADA' &&
           byUrl.product_id === productId &&
           byUrl.variant_id === variantId
         ) {
+          return byUrl.public_url;
+        }
+        if (
+          options?.allowCanonicalPendingUrl &&
+          byUrl.status === 'PENDIENTE' &&
+          Boolean(actorSub) &&
+          byUrl.actor_sub === actorSub &&
+          byUrl.product_id === null &&
+          byUrl.variant_id === null
+        ) {
+          await tx
+            .update(catalogManagedImages)
+            .set({
+              status: 'ASOCIADA',
+              product_id: productId,
+              variant_id: variantId,
+              associated_at: byUrl.associated_at ?? new Date(),
+            })
+            .where(eq(catalogManagedImages.id, byUrl.id));
           return byUrl.public_url;
         }
         catalogError(422, 'IMAGEN_INVALIDA');

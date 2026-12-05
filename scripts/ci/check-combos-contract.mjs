@@ -6,7 +6,7 @@
  * conservadora) y las aserciones en pruebas. No ejecuta validación de runtime.
  * Uso: node scripts/ci/check-combos-contract.mjs <openapi.yaml>
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -29,9 +29,8 @@ const lines = contractText.split(/\r?\n/);
 // Recolectar anclas YAML de listas de códigos (p. ej. enum: &id102\n - TOKEN_INVALIDO)
 const yamlListAnchors = new Map();
 for (let i = 0; i < lines.length; i += 1) {
-  const anchorMatch = /^(\s*)(?:[A-Za-z0-9_'".-]+:\s*)?&([A-Za-z0-9_]+)\s*$/.exec(
-    lines[i],
-  );
+  const anchorMatch =
+    /^(\s*)(?:[A-Za-z0-9_'".-]+:\s*)?&([A-Za-z0-9_]+)\s*$/.exec(lines[i]);
   if (!anchorMatch) continue;
   const baseIndent = anchorMatch[1].length;
   const anchorName = anchorMatch[2];
@@ -129,8 +128,7 @@ for (const line of lines) {
       current.responses.add(resMatch[1]);
     }
   } else if (section === 'x-error-codes') {
-    const errStatusMatch =
-      /^        ['"]?(\d{3})['"]?:\s*(.*)$/.exec(line);
+    const errStatusMatch = /^        ['"]?(\d{3})['"]?:\s*(.*)$/.exec(line);
     if (errStatusMatch) {
       const status = errStatusMatch[1];
       const rhs = errStatusMatch[2].trim();
@@ -225,17 +223,10 @@ function stringArrayProperty(node, name) {
     .map((el) => el.text);
 }
 
-const gatewayPath = resolve(
-  root,
-  'apps/api-gateway/src/routing/contract-routes.ts',
-);
-const gatewaySource = ts.createSourceFile(
-  gatewayPath,
-  readFileSync(gatewayPath, 'utf8'),
-  ts.ScriptTarget.Latest,
-  true,
-  ts.ScriptKind.TS,
-);
+const gatewayPaths = [
+  resolve(root, 'apps/api-gateway/src/routing/contract-routes.ts'),
+  resolve(root, 'apps/api-gateway/src/routing/h6-routes.ts'),
+].filter((filePath) => existsSync(filePath));
 const gateway = [];
 function visitGateway(node) {
   if (
@@ -274,7 +265,8 @@ function visitGateway(node) {
           : ts.isIdentifier(prop.name)
             ? prop.name.text
             : '';
-        if (!status || !ts.isObjectLiteralExpression(prop.initializer)) continue;
+        if (!status || !ts.isObjectLiteralExpression(prop.initializer))
+          continue;
         responses.set(status, {
           types: stringArrayProperty(prop.initializer, 'types') ?? [],
           codes: stringArrayProperty(prop.initializer, 'codes') ?? [],
@@ -297,7 +289,16 @@ function visitGateway(node) {
   }
   ts.forEachChild(node, visitGateway);
 }
-visitGateway(gatewaySource);
+for (const gatewayPath of gatewayPaths) {
+  const gatewaySource = ts.createSourceFile(
+    gatewayPath,
+    readFileSync(gatewayPath, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  visitGateway(gatewaySource);
+}
 
 const controllerPath = resolve(
   root,
@@ -661,7 +662,9 @@ if (!listReturn) {
   const listProps = getObjectPropMap(listReturn);
   for (const field of ['items', 'meta']) {
     if (!listProps.has(field)) {
-      failures.push(`DTO PaginaCombos (list): falta campo contractual ${field}`);
+      failures.push(
+        `DTO PaginaCombos (list): falta campo contractual ${field}`,
+      );
     }
   }
 }

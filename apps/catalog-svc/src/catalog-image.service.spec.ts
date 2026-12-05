@@ -323,4 +323,181 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     expect(cleaned).toBe(1);
     expect(storage.removeObject).toHaveBeenCalledExactlyOnceWith(expiredPath);
   });
+
+  it('rechaza reutilizar para variante de producto B un recibo ya asociado al producto A (P1-4)', async () => {
+    const storage = {
+      putObject: vi.fn(),
+      removeObject: vi.fn(),
+    } as unknown as CatalogImageStorageService;
+
+    const imageId = '22222222-2222-4222-8222-222222222222';
+    const productA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const productB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const variantB = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+    const makeTx = (record: Record<string, unknown>) => ({
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            for: vi.fn(async () => [record]),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({ where: vi.fn() })),
+      })),
+    });
+
+    const service = new CatalogImageService(
+      { run: vi.fn() } as unknown as CatalogTransactionManager,
+      storage,
+    );
+
+    // Recibo de variante de producto A -> variante de producto B
+    await expect(
+      service.resolveVariantImage(
+        makeTx({
+          id: imageId,
+          actor_sub: 'gestor-1',
+          status: 'ASOCIADA',
+          product_id: productA,
+          variant_id: variantB,
+          public_url: 'https://cdn.example/img.png',
+        }) as never,
+        'gestor-1',
+        productB,
+        variantB,
+        { imageId },
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'IMAGEN_INVALIDA' },
+    });
+
+    // Recibo de nivel producto A (variant_id: null) -> variante de producto A
+    await expect(
+      service.resolveVariantImage(
+        makeTx({
+          id: imageId,
+          actor_sub: 'gestor-1',
+          status: 'ASOCIADA',
+          product_id: productA,
+          variant_id: null,
+          public_url: 'https://cdn.example/img.png',
+        }) as never,
+        'gestor-1',
+        productA,
+        variantB,
+        { imageId },
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'IMAGEN_INVALIDA' },
+    });
+  });
+
+  it('permite resolver URL canónica PENDIENTE por propietario cuando allowCanonicalPendingUrl=true y rechaza otro actor o URL externa (P0-2)', async () => {
+    const storage = {
+      putObject: vi.fn(),
+      removeObject: vi.fn(),
+    } as unknown as CatalogImageStorageService;
+    const service = new CatalogImageService(
+      { run: vi.fn() } as unknown as CatalogTransactionManager,
+      storage,
+    );
+
+    const recordId = '33333333-3333-4333-8333-333333333333';
+    const canonicalUrl =
+      'https://storage.example/catalog-products/products/abc/img.png';
+    const productId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const variantId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+    const updateWhere = vi.fn().mockResolvedValue(undefined);
+    const txWithPending = {
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(() => ({
+              for: vi.fn(async () => [
+                {
+                  id: recordId,
+                  actor_sub: 'gestor-bulk',
+                  status: 'PENDIENTE',
+                  product_id: null,
+                  variant_id: null,
+                  public_url: canonicalUrl,
+                  associated_at: null,
+                },
+              ]),
+            })),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({ where: updateWhere })),
+      })),
+    };
+
+    const resolvedUrl = await service.resolveVariantImage(
+      txWithPending as never,
+      'gestor-bulk',
+      productId,
+      variantId,
+      { imagenUrl: canonicalUrl },
+      new Set(),
+      { allowCanonicalPendingUrl: true },
+    );
+    expect(resolvedUrl).toBe(canonicalUrl);
+    expect(updateWhere).toHaveBeenCalledTimes(1);
+
+    await expect(
+      service.resolveVariantImage(
+        txWithPending as never,
+        'otro-gestor',
+        productId,
+        variantId,
+        { imagenUrl: canonicalUrl },
+        new Set(),
+        { allowCanonicalPendingUrl: true },
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'IMAGEN_INVALIDA' },
+    });
+
+    const txMissing = {
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(() => ({
+              for: vi.fn(async () => []),
+            })),
+          })),
+        })),
+      })),
+    };
+    await expect(
+      service.resolveVariantImage(
+        txMissing as never,
+        'gestor-bulk',
+        productId,
+        variantId,
+        { imagenUrl: 'https://external.example/evil.png' },
+        new Set(),
+        { allowCanonicalPendingUrl: true },
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'IMAGEN_INVALIDA' },
+    });
+  });
 });

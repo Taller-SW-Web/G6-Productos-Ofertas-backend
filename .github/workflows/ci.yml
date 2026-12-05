@@ -968,6 +968,42 @@ jobs:
         --mode candidate
         --enable-g5
         --g5-authorized
+  contratos_h6_coordinados:
+    name: Contratos H6 coordinados (Docs PR #171)
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
+      (github.event_name != 'workflow_dispatch' || inputs.mode != 'benchmark')
+    steps:
+    - name: Obtener código del backend
+      uses: actions/checkout@v4
+    - name: Obtener Docs H6 coordinado (PR #171)
+      uses: actions/checkout@v4
+      with:
+        repository: Taller-SW-Web/G6-Productos-Ofertas-docs
+        ref: refs/pull/171/head
+        path: .ci/G6-Productos-Ofertas-docs-h6
+        persist-credentials: 'false'
+    - name: Configurar Node.js y Python 3.12
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24.15.0
+        cache: npm
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Instalar dependencias y PyYAML
+      run: |
+        npm ci
+        python -m pip install --disable-pip-version-check PyYAML==6.0.2
+    - name: Validar paridad estricta H6, Combos H6 y exportación Bulk H6
+      env:
+        G6_H6_DOCS_ROOT: ${{ github.workspace }}/.ci/G6-Productos-Ofertas-docs-h6
+      run: |
+        set -euo pipefail
+        npx vitest run apps/api-gateway/test/h6-contract-parity.spec.ts
+        node scripts/ci/check-combos-contract.mjs .ci/G6-Productos-Ofertas-docs-h6/contratos/http/openapi.yaml
+        python scripts/ci/check-bulk-export-contract.py .ci/G6-Productos-Ofertas-docs-h6
   seguridad_secretos:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
@@ -1058,6 +1094,7 @@ jobs:
       - seguridad_dependencias
       - seguridad_secretos
       - apim_h5_estatico
+      - contratos_h6_coordinados
       - newman_h5_integracion
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
@@ -1075,7 +1112,7 @@ jobs:
         RESULTADOS: ${{ toJSON(needs) }}
       run: |
         printf '%s\n' "$RESULTADOS"
-        node scripts/ci/verify-ci-results.mjs "$RESULTADOS" automatizacion tipos calidad formato unitarias e2e contratos compilacion contenedores persistencia bulk_postgres_h5 taxonomia taxonomia_catalogo inventario promotions gateway_inventory_postgres azure_cd_h5 seguridad_dependencias seguridad_secretos apim_h5_estatico newman_h5_integracion
+        node scripts/ci/verify-ci-results.mjs "$RESULTADOS" automatizacion tipos calidad formato unitarias e2e contratos compilacion contenedores persistencia bulk_postgres_h5 taxonomia taxonomia_catalogo inventario promotions gateway_inventory_postgres azure_cd_h5 seguridad_dependencias seguridad_secretos apim_h5_estatico contratos_h6_coordinados newman_h5_integracion
   compatibilidad:
     name: Lint, Typecheck, Test, Build & Smoke Test
     runs-on: ubuntu-latest
