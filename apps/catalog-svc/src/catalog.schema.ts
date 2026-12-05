@@ -596,6 +596,10 @@ export const catalogManagedImages = catalog.table(
       withTimezone: true,
       mode: 'date',
     }),
+    cleanup_claimed_at: timestamp('cleanup_claimed_at', {
+      withTimezone: true,
+      mode: 'date',
+    }),
   },
   (table) => [
     primaryKey({ name: 'pk_catalog_managed_images', columns: [table.id] }),

@@ -19,11 +19,12 @@ CREATE TABLE catalog.catalog_managed_images (
   sha256 text NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
   actor_sub text NOT NULL CHECK (length(actor_sub) > 0),
   idempotency_key text NULL,
-  status text NOT NULL DEFAULT 'PENDIENTE' CHECK (status IN ('PENDIENTE', 'ASOCIADA', 'HUERFANA_ELIMINADA')),
+  status text NOT NULL DEFAULT 'PENDIENTE' CHECK (status IN ('PENDIENTE', 'ELIMINANDO', 'ASOCIADA', 'HUERFANA_ELIMINADA')),
   product_id uuid NULL REFERENCES catalog.products(id) ON DELETE SET NULL,
   variant_id uuid NULL REFERENCES catalog.variants(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
-  associated_at timestamptz NULL
+  associated_at timestamptz NULL,
+  cleanup_claimed_at timestamptz NULL
 );
 
 CREATE UNIQUE INDEX uq_catalog_managed_images_actor_idempotency
@@ -38,6 +39,10 @@ CREATE INDEX ix_catalog_managed_images_variant_id
 
 CREATE INDEX ix_catalog_managed_images_status_created_at
   ON catalog.catalog_managed_images (status, created_at);
+
+CREATE INDEX ix_catalog_managed_images_status_claimed_at
+  ON catalog.catalog_managed_images (status, cleanup_claimed_at)
+  WHERE status = 'ELIMINANDO';
 
 ALTER TABLE catalog.catalog_managed_images ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON catalog.catalog_managed_images FROM PUBLIC;

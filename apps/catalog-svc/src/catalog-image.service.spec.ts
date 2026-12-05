@@ -631,9 +631,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
         'products/0123456789abcdef/99999999-9999-4999-8999-999999999999.png',
       status: 'PENDIENTE',
     };
-    const updateWhere = vi.fn(async () => {
-      row.status = 'HUERFANA_ELIMINADA';
-    });
+    const statusUpdates: unknown[] = [];
     const tx = {
       execute: vi.fn(async () => ({
         rows: [{ present: 'catalog.catalog_managed_images' }],
@@ -642,14 +640,17 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
         from: vi.fn(() => ({
           where: vi.fn(() => ({
             limit: vi.fn(() => ({
-              for: vi.fn(async () => [row]),
+              for: vi.fn(async () => (row.status === 'PENDIENTE' ? [row] : [])),
             })),
           })),
         })),
       })),
       update: vi.fn(() => ({
-        set: vi.fn(() => ({
-          where: updateWhere,
+        set: vi.fn((patch: Record<string, unknown>) => ({
+          where: vi.fn(async () => {
+            Object.assign(row, patch);
+            statusUpdates.push(patch.status);
+          }),
         })),
       })),
     };
@@ -666,11 +667,17 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     try {
       expect(await service.cleanupConfirmedOrphans(0)).toBe(0);
       expect(row.status).toBe('PENDIENTE');
-      expect(updateWhere).not.toHaveBeenCalled();
+      expect(row.cleanup_claimed_at).toBeNull();
+      expect(statusUpdates).toEqual(['ELIMINANDO', 'PENDIENTE']);
 
       expect(await service.cleanupConfirmedOrphans(0)).toBe(1);
       expect(row.status).toBe('HUERFANA_ELIMINADA');
-      expect(updateWhere).toHaveBeenCalledTimes(1);
+      expect(statusUpdates).toEqual([
+        'ELIMINANDO',
+        'PENDIENTE',
+        'ELIMINANDO',
+        'HUERFANA_ELIMINADA',
+      ]);
     } finally {
       fetchSpy.mockRestore();
     }

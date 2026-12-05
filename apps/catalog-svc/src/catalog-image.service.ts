@@ -1,6 +1,12 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  type OnApplicationBootstrap,
+  type OnModuleDestroy,
+} from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { and, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import { CatalogTransactionManager } from './catalog-transaction.js';
 import type { CatalogTransaction } from './database.js';
 import { catalogManagedImages } from './catalog.schema.js';
@@ -21,11 +27,60 @@ export interface UploadedCatalogImageReceipt {
 }
 
 @Injectable()
-export class CatalogImageService {
+export class CatalogImageService
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
+  private readonly logger = new Logger(CatalogImageService.name);
+  private cleanupTimer?: ReturnType<typeof setInterval>;
+  private activeCleanup?: Promise<number>;
+  private stopping = false;
+
   constructor(
     private readonly transactions: CatalogTransactionManager,
     private readonly storage: CatalogImageStorageService,
   ) {}
+
+  onApplicationBootstrap(): void {
+    if (process.env.CATALOG_IMAGE_CLEANUP_ENABLED !== 'true') return;
+    const rawInterval = Number(
+      process.env.CATALOG_IMAGE_CLEANUP_INTERVAL_MS ?? 15 * 60 * 1000,
+    );
+    const intervalMs =
+      Number.isFinite(rawInterval) && rawInterval >= 1000
+        ? rawInterval
+        : 15 * 60 * 1000;
+    this.cleanupTimer = setInterval(() => {
+      void this.runScheduledCleanup();
+    }, intervalMs);
+    this.cleanupTimer.unref();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.stopping = true;
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = undefined;
+    }
+    await this.activeCleanup?.catch(() => undefined);
+  }
+
+  private runScheduledCleanup(): Promise<number> {
+    if (this.stopping || this.activeCleanup) {
+      return this.activeCleanup ?? Promise.resolve(0);
+    }
+    const run = this.cleanupConfirmedOrphans()
+      .catch((error) => {
+        this.logger.warn(
+          `Limpieza periódica de imágenes huérfanas diferida: ${error instanceof Error ? error.message : 'error desconocido'}`,
+        );
+        return 0;
+      })
+      .finally(() => {
+        this.activeCleanup = undefined;
+      });
+    this.activeCleanup = run;
+    return run;
+  }
 
   async upload(input: {
     file: { buffer?: Buffer; mimetype?: string } | undefined;
@@ -197,7 +252,7 @@ export class CatalogImageService {
           .for('update');
         if (
           !record ||
-          record.status === 'HUERFANA_ELIMINADA' ||
+          (record.status !== 'PENDIENTE' && record.status !== 'ASOCIADA') ||
           (actorSub && record.actor_sub !== actorSub) ||
           (record.product_id !== null && record.product_id !== productId) ||
           record.variant_id !== null
@@ -285,7 +340,7 @@ export class CatalogImageService {
         .for('update');
       if (
         !record ||
-        record.status === 'HUERFANA_ELIMINADA' ||
+        (record.status !== 'PENDIENTE' && record.status !== 'ASOCIADA') ||
         (actorSub && record.actor_sub !== actorSub) ||
         (record.product_id !== null && record.product_id !== productId) ||
         (record.variant_id !== null && record.variant_id !== variantId) ||
@@ -387,37 +442,96 @@ export class CatalogImageService {
     return urls.every((url) => verifiedUrls.has(url));
   }
 
-  /** Removes only confirmed unassociated PENDIENTE uploads older than ttlMs. */
-  async cleanupConfirmedOrphans(ttlMs = 24 * 60 * 60 * 1000): Promise<number> {
-    const cutoff = new Date(Date.now() - ttlMs);
-    return this.transactions.run(async (tx) => {
-      if (!(await this.hasManagedImagesTable(tx))) return 0;
+  /**
+   * Two-phase lease-based cleanup:
+   * 1. Short SQL txn claims expired PENDIENTE or expired-lease ELIMINANDO rows.
+   * 2. Remote Storage DELETE executes outside any SQL transaction.
+   * 3. Short SQL txn confirms HUERFANA_ELIMINADA or releases failed rows back to PENDIENTE.
+   */
+  async cleanupConfirmedOrphans(
+    ttlMs = 24 * 60 * 60 * 1000,
+    leaseMs = 60 * 1000,
+  ): Promise<number> {
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - ttlMs);
+    const leaseCutoff = new Date(now.getTime() - leaseMs);
+
+    const claimed = await this.transactions.run(async (tx) => {
+      if (!(await this.hasManagedImagesTable(tx))) return [];
       const rows = await tx
         .select()
         .from(catalogManagedImages)
         .where(
-          and(
-            eq(catalogManagedImages.status, 'PENDIENTE'),
-            lt(catalogManagedImages.created_at, cutoff),
+          or(
+            and(
+              eq(catalogManagedImages.status, 'PENDIENTE'),
+              lt(catalogManagedImages.created_at, cutoff),
+            ),
+            and(
+              eq(catalogManagedImages.status, 'ELIMINANDO'),
+              lt(catalogManagedImages.cleanup_claimed_at, leaseCutoff),
+            ),
           ),
         )
         .limit(100)
         .for('update', { skipLocked: true });
-      if (!rows.length) return 0;
-
-      const deletedIds: string[] = [];
-      for (const row of rows) {
-        if (await this.storage.removeObject(row.object_path)) {
-          deletedIds.push(row.id);
-        }
-      }
-      if (!deletedIds.length) return 0;
+      if (!rows.length) return [];
 
       await tx
         .update(catalogManagedImages)
-        .set({ status: 'HUERFANA_ELIMINADA' })
-        .where(inArray(catalogManagedImages.id, deletedIds));
-      return deletedIds.length;
+        .set({
+          status: 'ELIMINANDO',
+          cleanup_claimed_at: now,
+        })
+        .where(
+          inArray(
+            catalogManagedImages.id,
+            rows.map((r) => r.id),
+          ),
+        );
+      return rows.map((r) => ({ id: r.id, object_path: r.object_path }));
     });
+
+    if (!claimed.length) return 0;
+
+    const deletedIds: string[] = [];
+    const failedIds: string[] = [];
+    for (const row of claimed) {
+      if (await this.storage.removeObject(row.object_path)) {
+        deletedIds.push(row.id);
+      } else {
+        failedIds.push(row.id);
+      }
+    }
+
+    await this.transactions.run(async (tx) => {
+      if (deletedIds.length) {
+        await tx
+          .update(catalogManagedImages)
+          .set({ status: 'HUERFANA_ELIMINADA' })
+          .where(
+            and(
+              inArray(catalogManagedImages.id, deletedIds),
+              eq(catalogManagedImages.status, 'ELIMINANDO'),
+            ),
+          );
+      }
+      if (failedIds.length) {
+        await tx
+          .update(catalogManagedImages)
+          .set({
+            status: 'PENDIENTE',
+            cleanup_claimed_at: null,
+          })
+          .where(
+            and(
+              inArray(catalogManagedImages.id, failedIds),
+              eq(catalogManagedImages.status, 'ELIMINANDO'),
+            ),
+          );
+      }
+    });
+
+    return deletedIds.length;
   }
 }
