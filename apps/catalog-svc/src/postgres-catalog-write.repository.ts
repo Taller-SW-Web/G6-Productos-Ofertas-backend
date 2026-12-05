@@ -55,7 +55,8 @@ export class PostgresCatalogWriteRepository {
             sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
           )
         : { rows: [] };
-    const managedRows = managedTable.rows[0]?.present
+    const hasManagedTable = Boolean(managedTable.rows[0]?.present);
+    const managedRows = hasManagedTable
       ? await tx
           .select({
             id: catalogManagedImages.id,
@@ -80,7 +81,7 @@ export class PostgresCatalogWriteRepository {
       return {
         ...img,
         imageId,
-        verified: imageId !== null,
+        verified: hasManagedTable ? imageId !== null : undefined,
       };
     });
     const profiles = async (
@@ -132,7 +133,7 @@ export class PostgresCatalogWriteRepository {
           return {
             ...img,
             imageId,
-            verified: imageId !== null,
+            verified: hasManagedTable ? imageId !== null : undefined,
           };
         }),
         profile: await profiles('variant_id', child.id),

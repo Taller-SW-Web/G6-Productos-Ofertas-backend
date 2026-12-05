@@ -290,11 +290,7 @@ export class CatalogMutationService {
         images.map((i) => i.url),
       );
     }
-    return images.every(
-      (i) =>
-        i.verified === true ||
-        (i.verified === undefined && /^https?:\/\/\S+$/i.test(i.url)),
-    );
+    return images.every((i) => /^https?:\/\/\S+$/i.test(i.url));
   }
 
   private async validate(
