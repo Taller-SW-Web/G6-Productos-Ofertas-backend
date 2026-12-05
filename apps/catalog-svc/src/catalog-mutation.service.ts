@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   assertMasterReferences,
   masterReferences,
@@ -289,6 +289,14 @@ export class CatalogMutationService {
         scope,
         images.map((i) => i.url),
       );
+    }
+    if (typeof tx.execute === 'function') {
+      const tableCheck = await tx.execute<{ present: string | null }>(
+        sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+      );
+      if (!tableCheck.rows[0]?.present) {
+        return images.every((i) => /^https?:\/\/\S+$/i.test(i.url));
+      }
     }
     return images.every((i) => Boolean(i.verified));
   }

@@ -60,7 +60,12 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
   function makeAggregate(
     overrides: Partial<{
       estado: 'BORRADOR' | 'ACTIVO' | 'INACTIVO';
-      images: Array<{ url: string; position: number; imageId?: string | null; verified?: boolean }>;
+      images: Array<{
+        url: string;
+        position: number;
+        imageId?: string | null;
+        verified?: boolean;
+      }>;
       checks: Array<{
         dependency: 'PRICING' | 'INVENTORY';
         sku: string;
@@ -105,7 +110,10 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
     };
   }
 
-  function makeService(managedImages: Record<string, unknown>, initialAggregate = makeAggregate()) {
+  function makeService(
+    managedImages: Record<string, unknown>,
+    initialAggregate = makeAggregate(),
+  ) {
     let current = initialAggregate;
     const tx = {
       execute: vi.fn(async () => ({ rows: [] })),
@@ -126,7 +134,10 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
           where: vi.fn(() => ({
             returning: vi.fn(async () => {
               if (typeof patch.estado === 'string') {
-                current = { ...current, estado: patch.estado as 'BORRADOR' | 'ACTIVO' | 'INACTIVO' };
+                current = {
+                  ...current,
+                  estado: patch.estado as 'BORRADOR' | 'ACTIVO' | 'INACTIVO',
+                };
               }
               return [current];
             }),
@@ -136,25 +147,41 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
     };
     const repository = {
       lockProduct: vi.fn(async () => current),
-      insertProduct: vi.fn(async (_tx: unknown, row: Record<string, unknown>) => ({
-        ...current,
-        ...row,
-      })),
+      insertProduct: vi.fn(
+        async (_tx: unknown, row: Record<string, unknown>) => ({
+          ...current,
+          ...row,
+        }),
+      ),
       aggregate: vi.fn(async () => current),
-      updateProduct: vi.fn(async (_tx: unknown, _id: string, patch: Record<string, unknown>) => {
-        if (typeof patch.estado === 'string') {
-          current = { ...current, estado: patch.estado as 'BORRADOR' | 'ACTIVO' | 'INACTIVO' };
-        }
-        return current;
-      }),
-      replaceProductCollections: vi.fn(async (_tx: unknown, _id: string, input: { imagenes?: Array<{ url: string; principal?: boolean }> }) => {
-        if (input.imagenes) {
-          current = {
-            ...current,
-            images: input.imagenes.map((img, position) => ({ url: img.url, position })),
-          };
-        }
-      }),
+      updateProduct: vi.fn(
+        async (_tx: unknown, _id: string, patch: Record<string, unknown>) => {
+          if (typeof patch.estado === 'string') {
+            current = {
+              ...current,
+              estado: patch.estado as 'BORRADOR' | 'ACTIVO' | 'INACTIVO',
+            };
+          }
+          return current;
+        },
+      ),
+      replaceProductCollections: vi.fn(
+        async (
+          _tx: unknown,
+          _id: string,
+          input: { imagenes?: Array<{ url: string; principal?: boolean }> },
+        ) => {
+          if (input.imagenes) {
+            current = {
+              ...current,
+              images: input.imagenes.map((img, position) => ({
+                url: img.url,
+                position,
+              })),
+            };
+          }
+        },
+      ),
       insertActivationCheck: vi.fn(async () => undefined),
       insertOutboxMessage: vi.fn(async () => undefined),
       recordHistory: vi.fn(async () => undefined),
@@ -184,7 +211,10 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
   it('rechaza crear producto con URL externa nueva sin imageId administrado (422 IMAGEN_INVALIDA)', async () => {
     const managedImages = {
       resolveProductImages: vi.fn(async () => {
-        const err = new Error('IMAGEN_INVALIDA') as Error & { status: number; response: unknown };
+        const err = new Error('IMAGEN_INVALIDA') as Error & {
+          status: number;
+          response: unknown;
+        };
         err.status = 422;
         err.response = { code: 'IMAGEN_INVALIDA' };
         throw err;
@@ -204,7 +234,9 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
           skuBase: 'SKU-NEW-01',
           tieneVariantes: false,
           precioBaseInicial: 19,
-          imagenes: [{ url: 'https://evil.example/external.png', principal: true }],
+          imagenes: [
+            { url: 'https://evil.example/external.png', principal: true },
+          ],
         },
         actor,
       ),
@@ -216,7 +248,13 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       expect.anything(),
       'gestor-1',
       expect.any(String),
-      [{ url: 'https://evil.example/external.png', imageId: undefined, principal: true }],
+      [
+        {
+          url: 'https://evil.example/external.png',
+          imageId: undefined,
+          principal: true,
+        },
+      ],
     );
   });
 
@@ -228,7 +266,11 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
           _tx: unknown,
           _actorSub: string | undefined,
           _productId: string,
-          images: ReadonlyArray<{ url?: string; imageId?: string; principal: boolean }>,
+          images: ReadonlyArray<{
+            url?: string;
+            imageId?: string;
+            principal: boolean;
+          }>,
           existingUrls?: ReadonlySet<string>,
         ) => {
           expect(existingUrls?.has(existingUrl)).toBe(true);
@@ -270,11 +312,19 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       managedImages,
       makeAggregate({
         estado: 'BORRADOR',
-        images: [{ url: 'https://legacy.external.example/old.png', position: 0 }],
+        images: [
+          { url: 'https://legacy.external.example/old.png', position: 0 },
+        ],
       }),
     );
     await expect(
-      service.state(validProductId, undefined, 'activate', { catalogVersion: 1 }, actor),
+      service.state(
+        validProductId,
+        undefined,
+        'activate',
+        { catalogVersion: 1 },
+        actor,
+      ),
     ).rejects.toMatchObject({
       status: 422,
       response: { code: 'DATOS_INCOMPLETOS' },
@@ -298,15 +348,30 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       managedImages,
       makeAggregate({
         estado: 'BORRADOR',
-        images: [{ url: managedUrl, position: 0, imageId: validImageId, verified: true }],
+        images: [
+          {
+            url: managedUrl,
+            position: 0,
+            imageId: validImageId,
+            verified: true,
+          },
+        ],
       }),
     );
     await expect(
-      service.state(validProductId, undefined, 'activate', { catalogVersion: 1 }, actor),
+      service.state(
+        validProductId,
+        undefined,
+        'activate',
+        { catalogVersion: 1 },
+        actor,
+      ),
     ).resolves.toMatchObject({
       product_id: validProductId,
       status: 'ACTIVO',
-      images_metadata: [{ url: managedUrl, image_id: validImageId, verified: true }],
+      images_metadata: [
+        { url: managedUrl, image_id: validImageId, verified: true },
+      ],
     });
     expect(tx.update).toHaveBeenCalledTimes(1);
   });

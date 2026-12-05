@@ -125,8 +125,7 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
       const existingScope =
         (job as { scope?: BulkExportScope | null }).scope ??
         'CATALOGO_COMPLETO_AUTORIZADO';
-      const requestedScope =
-        normalized.scope ?? 'CATALOGO_COMPLETO_AUTORIZADO';
+      const requestedScope = normalized.scope ?? 'CATALOGO_COMPLETO_AUTORIZADO';
       const existingFilters =
         (job as { filters?: BulkExportFilters | null }).filters ?? null;
       const requestedFilters = normalized.filters ?? null;
@@ -354,9 +353,7 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
             cursor,
             limit,
             signal,
-            jobScope
-              ? { scope: jobScope, filters: jobFilters }
-              : undefined,
+            jobScope ? { scope: jobScope, filters: jobFilters } : undefined,
           ),
         );
         const targets = catalog.items.map((row) => ({
@@ -782,10 +779,7 @@ function normalizeExportOptions(
       filters[listKey] = [...list];
     }
   }
-  if (
-    scope !== 'RESULTADOS_FILTRADOS' &&
-    Object.keys(filters).length > 0
-  ) {
+  if (scope !== 'RESULTADOS_FILTRADOS' && Object.keys(filters).length > 0) {
     throw new BulkDomainError(
       'INVALID_INPUT',
       'filtros solo se admite cuando alcance es RESULTADOS_FILTRADOS.',

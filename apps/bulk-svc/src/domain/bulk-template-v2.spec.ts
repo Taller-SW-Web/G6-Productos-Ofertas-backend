@@ -288,9 +288,8 @@ describe('Bulk template v2 parser', () => {
   it('prevalida la plantilla de ejemplo mediante prepareBulkUpload + validateBulkImport + comando y advierte/valida IDs de Taxonomía (P1)', async () => {
     const { prepareBulkUpload } = await import('../bulk-import.service.js');
     const { validateBulkImport } = await import('./bulk.validation.js');
-    const { buildCatalogBulkCommands } = await import(
-      '../messaging/catalog-bulk-upsert.js'
-    );
+    const { buildCatalogBulkCommands } =
+      await import('../messaging/catalog-bulk-upsert.js');
 
     const activeCategoryId = 'aaaa1111-1111-4111-8111-111111111111';
     const activeBrandId = 'bbbb2222-2222-4222-8222-222222222222';
@@ -329,7 +328,10 @@ describe('Bulk template v2 parser', () => {
           })),
         });
         expect(validated).toHaveLength(1);
-        expect(validated[0]?.requiredDomains).toEqual(['CATALOGO', 'INVENTARIO']);
+        expect(validated[0]?.requiredDomains).toEqual([
+          'CATALOGO',
+          'INVENTARIO',
+        ]);
         const commands = buildCatalogBulkCommands({
           batchId: '99999999-9999-4999-8999-999999999999',
           correlationId: '88888888-8888-4888-8888-888888888888',
@@ -352,11 +354,15 @@ describe('Bulk template v2 parser', () => {
 
         // Prevalidación de existencia contra fixture activo de Taxonomía
         const staleRow = defaultParsed.rows[0]!;
-        const activeIds = new Set([activeCategoryId, activeBrandId, activeTypeId]);
+        const activeIds = new Set([
+          activeCategoryId,
+          activeBrandId,
+          activeTypeId,
+        ]);
         expect(activeIds.has(String(staleRow.product.categoriaId))).toBe(false);
-        expect(activeIds.has(String(prepared.rows[0]!.product.categoriaId))).toBe(
-          true,
-        );
+        expect(
+          activeIds.has(String(prepared.rows[0]!.product.categoriaId)),
+        ).toBe(true);
       }
     } finally {
       process.env = originalEnv;

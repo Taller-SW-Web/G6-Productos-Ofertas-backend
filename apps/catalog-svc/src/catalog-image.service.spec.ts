@@ -15,7 +15,9 @@ function crc32(data: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function makeTinyPng(rgb: readonly [number, number, number] = [255, 0, 0]): Buffer {
+function makeTinyPng(
+  rgb: readonly [number, number, number] = [255, 0, 0],
+): Buffer {
   const chunk = (type: string, body: Buffer) => {
     const len = Buffer.alloc(4);
     len.writeUInt32BE(body.length, 0);
@@ -65,7 +67,8 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     const storage = new CatalogImageStorageService();
     await expect(
       storage.putObject({
-        objectPath: 'products/0123456789abcdef/11111111-1111-4111-8111-111111111111.png',
+        objectPath:
+          'products/0123456789abcdef/11111111-1111-4111-8111-111111111111.png',
         bytes: makeTinyPng(),
         mimeType: 'image/png',
       }),
@@ -272,7 +275,9 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       response: { code: 'IDEMPOTENCY_CONFLICT' },
     });
     expect(removeSpy).toHaveBeenCalledTimes(1);
-    const winner = (fulfilled[0] as PromiseFulfilledResult<{ objectPath: string }>).value;
+    const winner = (
+      fulfilled[0] as PromiseFulfilledResult<{ objectPath: string }>
+    ).value;
     const actorDir = winner.objectPath.split('/').slice(0, 2).join('/');
     expect(await readdir(join(tempDir, actorDir))).toHaveLength(1);
   });
@@ -287,13 +292,19 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
 
     const updateWhere = vi.fn().mockResolvedValue(undefined);
     const tx = {
-      execute: vi.fn(async () => ({ rows: [{ present: 'catalog.catalog_managed_images' }] })),
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
       select: vi.fn(() => ({
         from: vi.fn(() => ({
           where: vi.fn(() => ({
             limit: vi.fn(() => ({
               for: vi.fn(async () => [
-                { id: expiredId, object_path: expiredPath, status: 'PENDIENTE' },
+                {
+                  id: expiredId,
+                  object_path: expiredPath,
+                  status: 'PENDIENTE',
+                },
               ]),
             })),
           })),

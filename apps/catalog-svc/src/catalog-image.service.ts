@@ -1,7 +1,4 @@
-import {
-  Injectable,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { CatalogTransactionManager } from './catalog-transaction.js';
@@ -150,7 +147,9 @@ export class CatalogImageService {
     }
   }
 
-  private async hasManagedImagesTable(tx: CatalogTransaction): Promise<boolean> {
+  private async hasManagedImagesTable(
+    tx: CatalogTransaction,
+  ): Promise<boolean> {
     const res = await tx.execute<{ present: string | null }>(
       sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
     );

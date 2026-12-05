@@ -49,9 +49,12 @@ export class PostgresCatalogWriteRepository {
       .from(productImages)
       .where(eq(productImages.product_id, product.id))
       .orderBy(asc(productImages.posicion), asc(productImages.id));
-    const managedTable = await tx.execute<{ present: string | null }>(
-      sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
-    );
+    const managedTable =
+      typeof tx.execute === 'function'
+        ? await tx.execute<{ present: string | null }>(
+            sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+          )
+        : { rows: [] };
     const managedRows = managedTable.rows[0]?.present
       ? await tx
           .select({

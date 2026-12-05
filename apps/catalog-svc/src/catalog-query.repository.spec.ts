@@ -397,6 +397,7 @@ describe('Catalog variant hydration query bounds', () => {
           'https://images.example.test/' + index + '-a.webp',
           'https://images.example.test/' + index + '-b.webp',
         ],
+        imageVerified: false,
         physical_profile: {
           sku: row.sku,
           estado: 'ACTIVO',

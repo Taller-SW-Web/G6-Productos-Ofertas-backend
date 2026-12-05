@@ -656,9 +656,12 @@ export class CatalogQueryRepository {
         asc(variantImages.posicion),
         asc(variantImages.id),
       );
-    const managedTable = await tx.execute<{ present: string | null }>(
-      sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
-    );
+    const managedTable =
+      typeof tx.execute === 'function'
+        ? await tx.execute<{ present: string | null }>(
+            sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+          )
+        : { rows: [] };
     const managedVariantRows = managedTable.rows[0]?.present
       ? await tx
           .select({

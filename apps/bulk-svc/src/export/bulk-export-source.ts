@@ -38,8 +38,7 @@ export interface ExportPage<T> {
 }
 
 export type BulkExportScope =
-  | 'RESULTADOS_FILTRADOS'
-  | 'CATALOGO_COMPLETO_AUTORIZADO';
+  'RESULTADOS_FILTRADOS' | 'CATALOGO_COMPLETO_AUTORIZADO';
 
 export interface BulkExportFilters {
   q?: string;

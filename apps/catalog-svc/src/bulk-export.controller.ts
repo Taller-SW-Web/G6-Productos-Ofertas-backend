@@ -81,9 +81,7 @@ export class CatalogBulkExportController {
     if (
       Object.keys(query).some((key) => key !== 'pagina' && key !== 'tamanio') ||
       !body ||
-      keys.some(
-        (key) => key !== 'productIds' && key !== 'includeAllStates',
-      ) ||
+      keys.some((key) => key !== 'productIds' && key !== 'includeAllStates') ||
       (includeAllStates !== undefined &&
         typeof includeAllStates !== 'boolean') ||
       !Array.isArray(productIds) ||

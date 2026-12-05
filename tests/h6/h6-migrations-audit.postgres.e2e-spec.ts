@@ -569,14 +569,14 @@ describe('H6: ejecución real de migraciones y rollbacks en PostgreSQL 17 descar
       INSERT INTO bulk.export_jobs
         (export_id, format, status, owner_sub, correlation_id, scope, filters)
       VALUES
-        ('60000000-0000-4000-8000-000000000010', 'CSV', 'QUEUED', 'gestor-1', '60000000-0000-4000-8000-000000000011',
+        ('60000000-0000-4000-8000-000000000010', 'CSV', 'QUEUED', '60000000-0000-4000-8000-000000000009', '60000000-0000-4000-8000-000000000011',
          'RESULTADOS_FILTRADOS', '{"tieneVariantes":false}'::jsonb);
       DO $neg$ BEGIN
         BEGIN
           INSERT INTO bulk.export_jobs
             (export_id, format, status, owner_sub, correlation_id, scope)
           VALUES
-            ('60000000-0000-4000-8000-000000000012', 'CSV', 'QUEUED', 'gestor-1', '60000000-0000-4000-8000-000000000013',
+            ('60000000-0000-4000-8000-000000000012', 'CSV', 'QUEUED', '60000000-0000-4000-8000-000000000009', '60000000-0000-4000-8000-000000000013',
              'ALCANCE_NO_PERMITIDO');
           RAISE EXCEPTION 'expected chk_export_jobs_scope to reject invalid scope';
         EXCEPTION WHEN check_violation THEN NULL;
@@ -588,7 +588,9 @@ describe('H6: ejecución real de migraciones y rollbacks en PostgreSQL 17 descar
       runAsOwner(step.owner, step.down, true);
     }
     expect(
-      psql(`SELECT coalesce(to_regclass('catalog.catalog_managed_images')::text, 'NONE');`),
+      psql(
+        `SELECT coalesce(to_regclass('catalog.catalog_managed_images')::text, 'NONE');`,
+      ),
     ).toBe('NONE');
     expect(
       psql(

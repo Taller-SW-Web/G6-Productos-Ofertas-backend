@@ -502,12 +502,10 @@ describe('JWT técnico solo para operationIds comerciales autorizados', () => {
 
 describe('G6-08: actualizar precio -> consultar vigencia histórica refleja nuevo precio', () => {
   it('persiste nueva vigencia via PricingMutations.update y CommercialPrices.sku(..., at, true) devuelve la vigencia correspondiente a cada instante', async () => {
-    const { PricingMutations } = await import(
-      '../application/pricing-mutations.js'
-    );
-    const { prices, priceValidities } = await import(
-      '../persistence/pricing.schema.js'
-    );
+    const { PricingMutations } =
+      await import('../application/pricing-mutations.js');
+    const { prices, priceValidities } =
+      await import('../persistence/pricing.schema.js');
 
     const productId = randomUUID();
     const sku = 'SKU-HIST-G608';
@@ -632,7 +630,9 @@ describe('G6-08: actualizar precio -> consultar vigencia histórica refleja nuev
     };
 
     const repository = {
-      transaction: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+      transaction: vi.fn(async (fn: (t: unknown) => Promise<unknown>) =>
+        fn(tx),
+      ),
       readCandidates: vi.fn(async () => {
         const header = storedPrices[0];
         if (!header) return [];
@@ -688,8 +688,18 @@ describe('G6-08: actualizar precio -> consultar vigencia histórica refleja nuev
       [],
     );
 
-    const historicalBefore = await commercial.sku(sku, undefined, tBeforeUpdate, true);
-    const historicalAfter = await commercial.sku(sku, undefined, tAfterUpdate, true);
+    const historicalBefore = await commercial.sku(
+      sku,
+      undefined,
+      tBeforeUpdate,
+      true,
+    );
+    const historicalAfter = await commercial.sku(
+      sku,
+      undefined,
+      tAfterUpdate,
+      true,
+    );
     expect(historicalBefore.precio_regular).toBe(15);
     expect(historicalAfter.precio_regular).toBe(24.9);
     expect(historicalAfter.valid_from).toBe(tUpdate.toISOString());

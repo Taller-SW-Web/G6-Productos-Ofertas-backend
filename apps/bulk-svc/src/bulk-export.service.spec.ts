@@ -406,7 +406,11 @@ describe('BulkExportService (isolated)', () => {
       ownerSub,
       correlationId: 'corr-variants-1',
       scope: 'RESULTADOS_FILTRADOS' as const,
-      filters: { q: 'Polera', estado: 'BORRADOR' as const, tieneVariantes: false },
+      filters: {
+        q: 'Polera',
+        estado: 'BORRADOR' as const,
+        tieneVariantes: false,
+      },
       outputFileId: null,
       errorCode: null,
       errorMessage: null,
@@ -427,17 +431,22 @@ describe('BulkExportService (isolated)', () => {
       isExportClaimCurrent: vi.fn(async () => true),
       findExportJobByExportId: vi.fn(async () => job),
       findOwnedExportJobByExportId: vi.fn(async () => job),
-      completeExportJob: vi.fn(async (_id: number, input: Record<string, unknown>) => {
-        job.status = 'COMPLETED' as never;
-        manifest = input;
-        return job;
-      }),
+      completeExportJob: vi.fn(
+        async (_id: number, input: Record<string, unknown>) => {
+          job.status = 'COMPLETED' as never;
+          manifest = input;
+          return job;
+        },
+      ),
       failProcessingExportJob: vi.fn(async () => job),
       listQueuedExportJobs: vi.fn(async () => []),
       findFileManifest: vi.fn(async () => manifest),
     };
     const storage = {
-      put: vi.fn(async (_content: Buffer, _type: string, path: string) => `supabase://exports/${path}`),
+      put: vi.fn(
+        async (_content: Buffer, _type: string, path: string) =>
+          `supabase://exports/${path}`,
+      ),
       get: vi.fn(async () => Buffer.alloc(0)),
       probeAccess: vi.fn(async () => undefined),
     };
@@ -488,9 +497,8 @@ describe('BulkExportService (isolated)', () => {
       );
 
       // Verificación HTTP real de query params emitidos por HttpBulkExportSource
-      const { HttpBulkExportSource } = await import(
-        './export/http-bulk-export-source.js'
-      );
+      const { HttpBulkExportSource } =
+        await import('./export/http-bulk-export-source.js');
       const fetchMock = vi.fn(
         async () =>
           new Response(
