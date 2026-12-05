@@ -22,6 +22,15 @@ import {
 } from './bulk.persistence.errors.js';
 import { BulkDomainError } from '../domain/bulk.domain-error.js';
 import { matchesBulkStorageReference } from '../storage/bulk-storage-reference.js';
+import type {
+  BulkExportFilters,
+  BulkExportScope,
+} from '../export/bulk-export-source.js';
+
+export type ExportJobRecord = typeof exportJobs.$inferSelect & {
+  scope?: BulkExportScope | null;
+  filters?: BulkExportFilters | null;
+};
 
 export type BulkDomain = 'CATALOGO' | 'PRICING' | 'INVENTARIO';
 export type BulkFileFormat = 'CSV' | 'XLSX';
@@ -88,6 +97,8 @@ export interface CreateExportJobInput {
   ownerSub: string;
   format: BulkFileFormat;
   correlationId?: string;
+  scope?: BulkExportScope;
+  filters?: BulkExportFilters;
 }
 export interface ExportSnapshotMetadata {
   requestedAt: string;
@@ -2885,9 +2896,54 @@ export class BulkPersistenceRepository {
     }
   }
 
-  async createExportJob(
-    input: CreateExportJobInput,
-  ): Promise<typeof exportJobs.$inferSelect> {
+  private exportScopeColumnsPresent = false;
+
+  private async hasExportScopeColumns(): Promise<boolean> {
+    if (this.exportScopeColumnsPresent) return true;
+    const result = await this.db.execute(sql`
+      SELECT count(*)::int AS cnt
+      FROM information_schema.columns
+      WHERE table_schema = 'bulk'
+        AND table_name = 'export_jobs'
+        AND column_name IN ('scope', 'filters')
+    `);
+    const rows =
+      (result as unknown as { rows?: Array<{ cnt?: number }> }).rows ?? [];
+    if (Number(rows[0]?.cnt ?? 0) === 2) {
+      this.exportScopeColumnsPresent = true;
+      return true;
+    }
+    return false;
+  }
+
+  private async attachExportScope(
+    job: typeof exportJobs.$inferSelect | null,
+  ): Promise<ExportJobRecord | null> {
+    if (!job) return null;
+    if (!(await this.hasExportScopeColumns())) return job;
+    const result = await this.db.execute(sql`
+      SELECT scope, filters
+      FROM bulk.export_jobs
+      WHERE export_id = ${job.exportId}
+      LIMIT 1
+    `);
+    const rows =
+      (
+        result as unknown as {
+          rows?: Array<{
+            scope?: BulkExportScope | null;
+            filters?: BulkExportFilters | null;
+          }>;
+        }
+      ).rows ?? [];
+    return {
+      ...job,
+      scope: rows[0]?.scope ?? null,
+      filters: rows[0]?.filters ?? null,
+    };
+  }
+
+  async createExportJob(input: CreateExportJobInput): Promise<ExportJobRecord> {
     try {
       const [job] = await this.db
         .insert(exportJobs)
@@ -2901,7 +2957,24 @@ export class BulkPersistenceRepository {
           target: [exportJobs.ownerSub, exportJobs.correlationId],
         })
         .returning();
-      if (job) return job;
+      if (job) {
+        if (await this.hasExportScopeColumns()) {
+          if (input.scope !== undefined || input.filters !== undefined) {
+            await this.db.execute(sql`
+              UPDATE bulk.export_jobs
+              SET scope = ${input.scope ?? null},
+                  filters = ${input.filters ? JSON.stringify(input.filters) : null}::jsonb
+              WHERE export_id = ${job.exportId}
+            `);
+          }
+          return {
+            ...job,
+            scope: input.scope ?? null,
+            filters: input.filters ?? null,
+          };
+        }
+        return job;
+      }
       if (input.correlationId) {
         const existing = await this.findOwnedExportJobByCorrelation(
           input.ownerSub,
@@ -2917,14 +2990,14 @@ export class BulkPersistenceRepository {
 
   async findExportJobByExportId(
     exportId: string,
-  ): Promise<typeof exportJobs.$inferSelect | null> {
+  ): Promise<ExportJobRecord | null> {
     try {
       const [job] = await this.db
         .select()
         .from(exportJobs)
         .where(eq(exportJobs.exportId, exportId))
         .limit(1);
-      return job ?? null;
+      return await this.attachExportScope(job ?? null);
     } catch (error) {
       throw persistenceError(error);
     }
@@ -2933,7 +3006,7 @@ export class BulkPersistenceRepository {
   async findOwnedExportJobByExportId(
     exportId: string,
     ownerSub: string,
-  ): Promise<typeof exportJobs.$inferSelect | null> {
+  ): Promise<ExportJobRecord | null> {
     try {
       const [job] = await this.db
         .select()
@@ -2945,7 +3018,7 @@ export class BulkPersistenceRepository {
           ),
         )
         .limit(1);
-      return job ?? null;
+      return await this.attachExportScope(job ?? null);
     } catch (error) {
       throw persistenceError(error);
     }
@@ -2954,7 +3027,7 @@ export class BulkPersistenceRepository {
   async findOwnedExportJobByCorrelation(
     ownerSub: string,
     correlationId: string,
-  ): Promise<typeof exportJobs.$inferSelect | null> {
+  ): Promise<ExportJobRecord | null> {
     try {
       const [job] = await this.db
         .select()
@@ -2966,7 +3039,7 @@ export class BulkPersistenceRepository {
           ),
         )
         .limit(1);
-      return job ?? null;
+      return await this.attachExportScope(job ?? null);
     } catch (error) {
       throw persistenceError(error);
     }

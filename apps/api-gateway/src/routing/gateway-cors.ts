@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { CONTRACT_ROUTES } from './contract-routes.js';
+import { H6_ROUTES } from './h6-routes.js';
 
 export function configureGatewayCors(
   app: INestApplication,
@@ -18,16 +19,17 @@ export function configureGatewayCors(
       throw new Error('Invalid GATEWAY_CORS_ALLOWED_ORIGINS');
     return url.origin;
   });
+  const allCorsRoutes = [...CONTRACT_ROUTES, ...H6_ROUTES];
   app.enableCors({
     origin: origins,
-    methods: [...new Set(CONTRACT_ROUTES.map((route) => route.method))],
+    methods: [...new Set(allCorsRoutes.map((route) => route.method))],
     allowedHeaders: [
       ...new Set([
         'authorization',
         'content-type',
         'x-correlation-id',
         'idempotency-key',
-        ...CONTRACT_ROUTES.flatMap((route) =>
+        ...allCorsRoutes.flatMap((route) =>
           route.headers.map((header) => header.name),
         ),
       ]),

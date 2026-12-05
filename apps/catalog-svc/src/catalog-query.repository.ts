@@ -20,6 +20,7 @@ import {
 import { Database, type CatalogTransaction } from './database.js';
 import {
   activationChecks,
+  catalogManagedImages,
   outbox,
   productAttributes,
   productImages,
@@ -309,6 +310,7 @@ export class CatalogQueryRepository {
       pagina,
       tamanio,
       estado,
+      tieneVariantes,
       categoriaId,
       marcaId,
       q,
@@ -323,6 +325,9 @@ export class CatalogQueryRepository {
           '%';
     const condition = and(
       estado === undefined ? undefined : eq(products.estado, estado),
+      tieneVariantes === undefined
+        ? undefined
+        : eq(products.tiene_variantes, tieneVariantes),
       categoriaId === undefined
         ? undefined
         : eq(products.categoria_id, categoriaId),
@@ -390,7 +395,7 @@ export class CatalogQueryRepository {
                 .where(eq(variants.product_id, product.id))
                 .limit(1)
             : [];
-          const imagenes = await tx
+          const rawImagenes = await tx
             .select({
               url: productImages.url,
               principal: productImages.principal,
@@ -399,6 +404,36 @@ export class CatalogQueryRepository {
             .from(productImages)
             .where(eq(productImages.product_id, product.id))
             .orderBy(asc(productImages.posicion), asc(productImages.id));
+          const managedTable = await tx.execute<{ present: string | null }>(
+            sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+          );
+          const managedRows =
+            managedTable.rows[0]?.present && rawImagenes.length
+              ? await tx
+                  .select({
+                    id: catalogManagedImages.id,
+                    public_url: catalogManagedImages.public_url,
+                    status: catalogManagedImages.status,
+                  })
+                  .from(catalogManagedImages)
+                  .where(
+                    and(
+                      eq(catalogManagedImages.product_id, product.id),
+                      eq(catalogManagedImages.status, 'ASOCIADA'),
+                    ),
+                  )
+              : [];
+          const managedByUrl = new Map(
+            managedRows.map((m) => [m.public_url, m]),
+          );
+          const imagenes = rawImagenes.map((img) => {
+            const managed = managedByUrl.get(img.url);
+            return {
+              ...img,
+              imageId: managed?.id ?? null,
+              verified: Boolean(managed),
+            };
+          });
           const atributos = await tx
             .select({
               caracteristicaId: productAttributes.caracteristica_id,
@@ -455,12 +490,18 @@ export class CatalogQueryRepository {
     );
   }
 
-  exportVariantIdentities(productIds: string[], page: number, size: number) {
+  exportVariantIdentities(
+    productIds: string[],
+    page: number,
+    size: number,
+    includeAllStates = false,
+  ) {
     const selected = and(
       inArray(variants.product_id, productIds),
-      eq(variants.estado, 'ACTIVA'),
-      eq(products.estado, 'ACTIVO'),
       eq(products.tiene_variantes, true),
+      ...(includeAllStates
+        ? []
+        : [eq(variants.estado, 'ACTIVA'), eq(products.estado, 'ACTIVO')]),
     );
     return this.database.read((db) =>
       db.transaction(
@@ -615,6 +656,29 @@ export class CatalogQueryRepository {
         asc(variantImages.posicion),
         asc(variantImages.id),
       );
+    const managedTable =
+      typeof tx.execute === 'function'
+        ? await tx.execute<{ present: string | null }>(
+            sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+          )
+        : { rows: [] };
+    const managedVariantRows = managedTable.rows[0]?.present
+      ? await tx
+          .select({
+            variant_id: catalogManagedImages.variant_id,
+            public_url: catalogManagedImages.public_url,
+          })
+          .from(catalogManagedImages)
+          .where(
+            and(
+              inArray(catalogManagedImages.variant_id, ids),
+              eq(catalogManagedImages.status, 'ASOCIADA'),
+            ),
+          )
+      : [];
+    const verifiedVariantUrls = new Set(
+      managedVariantRows.map((m) => `${m.variant_id}:${m.public_url}`),
+    );
     const profiles = await tx
       .select({
         variantId: skuIdentity.variant_id,
@@ -695,6 +759,9 @@ export class CatalogQueryRepository {
         identifying_attributes: attributeProjection(true),
         non_identifying_attributes: attributeProjection(false),
         images: rowImages.map((image) => image.url),
+        imageVerified: rowImages.some((image) =>
+          verifiedVariantUrls.has(`${row.variant_id}:${image.url}`),
+        ),
         physical_profile: physicalProfile,
         catalog_version: version,
       });

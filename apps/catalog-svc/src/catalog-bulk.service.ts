@@ -392,7 +392,17 @@ export class CatalogBulkService {
           request.mode === 'ALTA' ? 'createVariant' : 'updateVariant',
         );
     }
-    const actor = { authorization, correlationId };
+    const bulkOwnerSub =
+      typeof first.product.bulkOwnerSub === 'string' &&
+      first.product.bulkOwnerSub.length > 0
+        ? first.product.bulkOwnerSub
+        : undefined;
+    const actor = {
+      authorization,
+      correlationId,
+      ...(bulkOwnerSub ? { subject: bulkOwnerSub } : {}),
+      allowCanonicalPendingUrl: true,
+    };
     const targets = new Map<BulkRow, string>();
     let id: string;
     if (request.mode === 'ALTA') {

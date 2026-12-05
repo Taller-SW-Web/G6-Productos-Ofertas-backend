@@ -24,25 +24,66 @@ export class CatalogBulkExportController {
   ) {}
 
   @Get('productos')
-  products(@Query() query: Record<string, unknown>) {
-    if (Object.keys(query).some((key) => key !== 'pagina' && key !== 'tamanio'))
+  async products(@Query() query: Record<string, unknown>) {
+    const adminKeys = new Set([
+      'modo',
+      'q',
+      'estado',
+      'tieneVariantes',
+      'categoriaId',
+      'marcaId',
+      'tipoProductoIdsIncluidos',
+      'tipoProductoIdsExcluidos',
+    ]);
+    if (
+      Object.keys(query).some(
+        (key) => key !== 'pagina' && key !== 'tamanio' && !adminKeys.has(key),
+      )
+    )
       throw new BadRequestException();
-    return this.commercial.list(
-      parseProductQuery({ ...query, estado: 'ACTIVO' }, false, false),
-    );
+    if (query.modo !== undefined && query.modo !== 'admin')
+      throw new BadRequestException();
+    const useAdmin = Object.keys(query).some((key) => adminKeys.has(key));
+    if (!useAdmin) {
+      return this.commercial.list(
+        parseProductQuery({ ...query, estado: 'ACTIVO' }, false, false),
+      );
+    }
+    const { modo: _modo, ...adminQuery } = query;
+    const page = await this.queries.listAdminProducts(adminQuery);
+    return {
+      items: page.items.map((item) => ({
+        product_id: item.productId,
+        sku_base: item.skuBase,
+        name: item.nombre,
+        description: item.descripcion,
+        categoria_id: item.categoriaId,
+        marca_id: item.marcaId,
+        tipo_producto_id: item.tipoProductoId,
+        tiene_variantes: item.tieneVariantes,
+      })),
+      pagina: page.meta.pagina,
+      tamanio: page.meta.tamanio,
+      total: page.meta.total,
+    };
   }
 
   @Post('variantes')
   @HttpCode(200)
   selectedVariants(
     @Query() query: Record<string, unknown>,
-    @Body() body: { productIds?: unknown } | undefined,
+    @Body()
+    body: { productIds?: unknown; includeAllStates?: unknown } | undefined,
   ) {
     const productIds = body?.productIds;
+    const includeAllStates = body?.includeAllStates;
+    const keys = body ? Object.keys(body) : [];
     if (
       Object.keys(query).some((key) => key !== 'pagina' && key !== 'tamanio') ||
       !body ||
-      Object.keys(body).length !== 1 ||
+      keys.some((key) => key !== 'productIds' && key !== 'includeAllStates') ||
+      (includeAllStates !== undefined &&
+        typeof includeAllStates !== 'boolean') ||
       !Array.isArray(productIds) ||
       productIds.length < 1 ||
       productIds.length > 100 ||
@@ -51,7 +92,11 @@ export class CatalogBulkExportController {
     ) {
       throw new BadRequestException();
     }
-    return this.queries.exportVariantIdentities(productIds, query);
+    return this.queries.exportVariantIdentities(
+      productIds,
+      query,
+      Boolean(includeAllStates),
+    );
   }
 
   @Get('productos/:productId/variantes')

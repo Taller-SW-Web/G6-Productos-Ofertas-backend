@@ -577,12 +577,49 @@ export const bulkRetryAttemptReceipts = catalog.table(
   ],
 );
 
+export const catalogManagedImages = catalog.table(
+  'catalog_managed_images',
+  {
+    id: id(),
+    object_path: text('object_path').notNull(),
+    public_url: text('public_url').notNull(),
+    mime_type: text('mime_type').notNull(),
+    size_bytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    actor_sub: text('actor_sub').notNull(),
+    idempotency_key: text('idempotency_key'),
+    status: text('status').default('PENDIENTE').notNull(),
+    product_id: uuid('product_id'),
+    variant_id: uuid('variant_id'),
+    created_at: createdAt(),
+    associated_at: timestamp('associated_at', {
+      withTimezone: true,
+      mode: 'date',
+    }),
+  },
+  (table) => [
+    primaryKey({ name: 'pk_catalog_managed_images', columns: [table.id] }),
+    unique('uq_catalog_managed_images_object_path').on(table.object_path),
+    foreignKey({
+      name: 'fk_catalog_managed_images_product_id',
+      columns: [table.product_id],
+      foreignColumns: [products.id],
+    }).onDelete('set null'),
+    foreignKey({
+      name: 'fk_catalog_managed_images_variant_id',
+      columns: [table.variant_id],
+      foreignColumns: [variants.id],
+    }).onDelete('set null'),
+  ],
+);
+
 export const catalogSchema = {
   products,
   variants,
   skuIdentity,
   productImages,
   variantImages,
+  catalogManagedImages,
   productAttributes,
   variantAttributes,
   productIdentifyingCharacteristics,

@@ -53,11 +53,11 @@ import {
 } from './catalog-messages.js';
 import {
   catalogError,
-  isUri,
   parseMutation,
   type MutationInput,
   type MutationKind,
 } from './catalog-mutation.input.js';
+import { CatalogImageService } from './catalog-image.service.js';
 
 export const CATALOG_PRODUCT_CREATION_POLICY = Symbol(
   'CATALOG_PRODUCT_CREATION_POLICY',
@@ -70,7 +70,12 @@ export interface CatalogProductCreationPolicy {
   ): Promise<{ slug: string; moneda: string }>;
 }
 type Action = 'activate' | 'deactivate' | 'reactivate';
-type Actor = { authorization: string; correlationId: string };
+type Actor = {
+  authorization: string;
+  correlationId: string;
+  subject?: string;
+  allowCanonicalPendingUrl?: boolean;
+};
 function transitionVersion(version: bigint): number {
   if (version < 1n || version > BigInt(Number.MAX_SAFE_INTEGER))
     throw new ServiceUnavailableException();
@@ -94,6 +99,8 @@ export class CatalogMutationService {
     private readonly preparation: CatalogPreparationConfig = {
       timeoutMs: preparationTimeout(),
     },
+    @Optional()
+    private readonly managedImages?: CatalogImageService,
   ) {}
 
   private async run<T>(
@@ -275,10 +282,41 @@ export class CatalogMutationService {
       (c) => c.dependency === dependency && c.sku === sku,
     )?.state ?? 'PENDING') as PreparationStatus;
   }
+  private async hasVerifiedImages(
+    tx: CatalogTransaction,
+    scope: { productId: string; variantId?: string | null },
+    images: ReadonlyArray<{ url: string; verified?: boolean }>,
+    historicalAllowedUrls?: ReadonlySet<string>,
+  ): Promise<boolean> {
+    if (!images.length) return false;
+    if (this.managedImages) {
+      const urls = images.map((i) => i.url);
+      const retained = historicalAllowedUrls
+        ? urls.filter((url) => historicalAllowedUrls.has(url))
+        : [];
+      const toVerify = historicalAllowedUrls
+        ? urls.filter((url) => !historicalAllowedUrls.has(url))
+        : urls;
+      if (!retained.every((url) => /^https?:\/\/\S+$/i.test(url))) {
+        return false;
+      }
+      if (toVerify.length === 0) {
+        return retained.length > 0;
+      }
+      return this.managedImages.areImagesVerified(tx, scope, toVerify);
+    }
+    return images.every((i) => /^https?:\/\/\S+$/i.test(i.url));
+  }
+
   private async validate(
+    tx: CatalogTransaction,
     aggregate: CatalogAggregate,
     actor: Actor,
     onlyVariant?: string,
+    historicalActive?: {
+      productUrls?: ReadonlySet<string>;
+      variantUrls?: ReadonlyMap<string, ReadonlySet<string>>;
+    },
   ): Promise<void> {
     await this.masters.masters(
       aggregate,
@@ -293,12 +331,16 @@ export class CatalogMutationService {
         actor.authorization,
         actor.correlationId,
       );
+      const imageVerified = await this.hasVerifiedImages(
+        tx,
+        { productId: aggregate.id, variantId: child.id },
+        child.images,
+        historicalActive?.variantUrls?.get(child.id),
+      );
       return canActivateVariant(aggregate.tiene_variantes, {
         skuAndCombinationValid: child.sku.length > 0,
         attributesAndImageValid:
-          child.attributes.some((a) => a.es_identificador) &&
-          child.images.length > 0 &&
-          child.images.every((i) => isUri(i.url)),
+          child.attributes.some((a) => a.es_identificador) && imageVerified,
         physicalProfile: domainProfile(child.profile),
         inventoryStatus: this.status(aggregate, 'INVENTORY', child.sku),
       });
@@ -319,14 +361,18 @@ export class CatalogMutationService {
         actor.authorization,
         actor.correlationId,
       );
+    const productImageVerified = await this.hasVerifiedImages(
+      tx,
+      { productId: aggregate.id },
+      aggregate.images,
+      historicalActive?.productUrls,
+    );
     if (
       !canActivateProduct({
         minimumDataValid: !!aggregate.nombre && !!aggregate.descripcion,
         mastersValid: true,
         requiredAttributesComplete: true,
-        imageValid:
-          aggregate.images.length > 0 &&
-          aggregate.images.every((i) => isUri(i.url)),
+        imageValid: productImageVerified,
         pricingStatus: this.status(aggregate, 'PRICING', aggregate.sku_base),
         hasVariants: aggregate.tiene_variantes,
         ...(aggregate.tiene_variantes
@@ -407,9 +453,32 @@ export class CatalogMutationService {
           publicado_alguna_vez: false,
         });
         if (!product) throw new Error('PRODUCT_INSERT_FAILED');
+        const resolvedImages = input.imagenes
+          ? this.managedImages
+            ? actor.allowCanonicalPendingUrl
+              ? await this.managedImages.resolveProductImages(
+                  tx,
+                  actor.subject,
+                  id,
+                  input.imagenes,
+                  new Set<string>(),
+                  { allowCanonicalPendingUrl: true },
+                )
+              : await this.managedImages.resolveProductImages(
+                  tx,
+                  actor.subject,
+                  id,
+                  input.imagenes,
+                )
+            : input.imagenes.map((img) => {
+                if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
+                return { url: img.url, principal: img.principal };
+              })
+          : undefined;
         await this.repository.replaceProductCollections(tx, id, {
           ...input,
           atributos: attrs,
+          ...(resolvedImages !== undefined ? { imagenes: resolvedImages } : {}),
         });
         if (input.perfilFisico !== undefined && !input.tieneVariantes)
           await this.repository.replaceProfile(
@@ -569,8 +638,30 @@ export class CatalogMutationService {
               (i) => i.caracteristica_id === a.caracteristica_id,
             ),
           });
+        const resolvedVariantUrl =
+          input.imageId !== undefined || input.imagenUrl !== undefined
+            ? this.managedImages
+              ? actor.allowCanonicalPendingUrl
+                ? await this.managedImages.resolveVariantImage(
+                    tx,
+                    actor.subject,
+                    aggregate.id,
+                    id,
+                    { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                    new Set<string>(),
+                    { allowCanonicalPendingUrl: true },
+                  )
+                : await this.managedImages.resolveVariantImage(
+                    tx,
+                    actor.subject,
+                    aggregate.id,
+                    id,
+                    { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                  )
+              : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
+            : undefined;
         await this.repository.replaceVariantCollections(tx, id, {
-          imagenUrl: input.imagenUrl,
+          imagenUrl: resolvedVariantUrl,
         });
         if (input.perfilFisico !== undefined)
           await this.repository.replaceProfile(
@@ -736,6 +827,15 @@ export class CatalogMutationService {
                   changingType ? schema?.schemaVersion : undefined,
                 );
         }
+        const preProductUrls =
+          aggregate.estado === 'ACTIVO'
+            ? new Set(aggregate.images.map((img) => img.url))
+            : undefined;
+        const preVariantUrls = new Map(
+          aggregate.children
+            .filter((c) => c.estado === 'ACTIVA')
+            .map((c) => [c.id, new Set(c.images.map((img) => img.url))]),
+        );
         if (child) {
           if (
             canonicalAttrs?.some((a) =>
@@ -747,8 +847,27 @@ export class CatalogMutationService {
             )
           )
             catalogError(409, 'CAMBIO_ESTRUCTURAL_NO_PERMITIDO');
+          const resolvedVariantUrl =
+            input.imageId !== undefined || input.imagenUrl !== undefined
+              ? this.managedImages
+                ? await this.managedImages.resolveVariantImage(
+                    tx,
+                    actor.subject,
+                    aggregate.id,
+                    child.id,
+                    { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                    new Set(child.images.map((img) => img.url)),
+                    {
+                      allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl,
+                    },
+                  )
+                : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
+              : undefined;
           await this.repository.replaceVariantCollections(tx, child.id, {
             ...input,
+            ...(resolvedVariantUrl !== undefined
+              ? { imagenUrl: resolvedVariantUrl }
+              : {}),
             atributosNoIdentificadores: canonicalAttrs,
           });
           if (input.perfilFisico !== undefined)
@@ -769,8 +888,26 @@ export class CatalogMutationService {
             input.perfilFisico !== null
           )
             catalogError(422, 'PERFIL_FISICO_INVALIDO');
+          const resolvedProductImages = input.imagenes
+            ? this.managedImages
+              ? await this.managedImages.resolveProductImages(
+                  tx,
+                  actor.subject,
+                  aggregate.id,
+                  input.imagenes,
+                  new Set(aggregate.images.map((img) => img.url)),
+                  { allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl },
+                )
+              : input.imagenes.map((img) => {
+                  if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
+                  return { url: img.url, principal: img.principal };
+                })
+            : undefined;
           await this.repository.replaceProductCollections(tx, aggregate.id, {
             ...input,
+            ...(resolvedProductImages !== undefined
+              ? { imagenes: resolvedProductImages }
+              : {}),
             atributos: canonicalAttrs,
           });
           if (input.perfilFisico !== undefined && !aggregate.tiene_variantes)
@@ -797,9 +934,14 @@ export class CatalogMutationService {
                 .returning()
             )[0];
         const final = await this.repository.aggregate(tx, parent!);
+        const historicalActive = {
+          productUrls: preProductUrls,
+          variantUrls: preVariantUrls,
+        };
         if (child?.estado === 'ACTIVA')
-          await this.validate(final, actor, child.id);
-        if (final.estado === 'ACTIVO') await this.validate(final, actor);
+          await this.validate(tx, final, actor, child.id, historicalActive);
+        if (final.estado === 'ACTIVO')
+          await this.validate(tx, final, actor, undefined, historicalActive);
         return variantId
           ? presentVariant(this.child(final, variantId))
           : presentProduct(final);
@@ -841,7 +983,24 @@ export class CatalogMutationService {
               ...aggregate.attributes,
               ...aggregate.children.flatMap((c) => c.attributes),
             ]);
-            await this.validate(aggregate, actor, variantId);
+            const historicalActive = {
+              productUrls:
+                aggregate.estado === 'ACTIVO'
+                  ? new Set(aggregate.images.map((img) => img.url))
+                  : undefined,
+              variantUrls: new Map(
+                aggregate.children
+                  .filter((c) => c.estado === 'ACTIVA')
+                  .map((c) => [c.id, new Set(c.images.map((img) => img.url))]),
+              ),
+            };
+            await this.validate(
+              tx,
+              aggregate,
+              actor,
+              variantId,
+              historicalActive,
+            );
           }
           return child ? presentVariant(child) : presentProduct(aggregate);
         }
@@ -856,7 +1015,7 @@ export class CatalogMutationService {
             ...aggregate.attributes,
             ...aggregate.children.flatMap((c) => c.attributes),
           ]);
-          await this.validate(aggregate, actor, variantId);
+          await this.validate(tx, aggregate, actor, variantId);
         }
         let parentState = aggregate.estado;
         if (child) {

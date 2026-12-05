@@ -188,14 +188,22 @@ export class BulkImportService {
         );
       }
       const row = value as Record<string, unknown>;
+      const product = { ...(row.product as Record<string, unknown>) };
+      const variant = (row.variant as Record<string, unknown> | null) ?? null;
+      const hasManagedImageRef =
+        (Array.isArray(product.imagenes) && product.imagenes.length > 0) ||
+        Boolean(variant && typeof variant.imagenUrl === 'string');
+      if (hasManagedImageRef) {
+        product.bulkOwnerSub = input.ownerSub;
+      }
       return {
         row_number: Number(row.rowNumber),
         row_operation_id: String(row.rowOperationId),
         producto_id: typeof row.productId === 'string' ? row.productId : null,
         sku_base: String(row.skuBase),
-        product: row.product as Record<string, unknown>,
+        product,
         variant_id: typeof row.variantId === 'string' ? row.variantId : null,
-        variant: (row.variant as Record<string, unknown> | null) ?? null,
+        variant,
         ...(input.catalogCommandVersion === 2 &&
         typeof row.skuVariant === 'string'
           ? { sku_variante: row.skuVariant }
