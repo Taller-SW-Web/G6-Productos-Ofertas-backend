@@ -85,9 +85,17 @@ export function renderCsv(rows: Row[]): Buffer {
 
 export async function renderPdf(rows: Row[], font: string): Promise<Buffer> {
   assertExportLimit('PDF', rows.length);
+  const margin = 36;
+  const pageWidth = 841.89;
+  const pageHeight = 595.28;
+  const contentWidth = pageWidth - margin * 2;
+  const contentBottom = pageHeight - 54;
+  const generatedAt = new Date().toISOString();
+
   const document = new PDFDocument({
     size: 'A4',
-    margin: 40,
+    layout: 'landscape',
+    margin,
     bufferPages: true,
     autoFirstPage: false,
   });
@@ -103,38 +111,239 @@ export async function renderPdf(rows: Row[], font: string): Promise<Buffer> {
     document.on('error', reject);
     document.on('end', () => resolve(Buffer.concat(chunks)));
   });
-  // La fuente se configura explícitamente para conservar acentos y caracteres Unicode.
+
+  // La fuente TTF explícita conserva acentos y caracteres Unicode en todas las páginas.
   try {
     document.registerFont('audit', font).font('audit');
-    const heading = () => {
+
+    const startPage = (subtitle: string) => {
       document.addPage();
-      document.fontSize(18).text('Productos y Ofertas');
-      document.fontSize(14).text('Auditoría de precios').moveDown(0.6);
-      document.fontSize(10).text(`${rows.length} registros`).moveDown();
+      document.save();
+      document
+        .rect(margin, 28, contentWidth, 42)
+        .fill('#0f172a');
+      document
+        .fillColor('#ffffff')
+        .fontSize(13)
+        .text('Productos y Ofertas — Auditoría de Precios', margin + 12, 37, {
+          width: 440,
+          lineBreak: false,
+        });
+      document
+        .fontSize(8.5)
+        .text(
+          `${rows.length} registros · ${generatedAt}`,
+          margin + 450,
+          40,
+          { width: contentWidth - 462, align: 'right', lineBreak: false },
+        );
+      document.restore();
+      document
+        .fillColor('#334155')
+        .fontSize(10.5)
+        .text(subtitle, margin, 80, {
+          width: contentWidth,
+          lineBreak: false,
+        });
+      document.fillColor('#0f172a');
+      document.y = 98;
     };
-    heading();
-    for (const [index, row] of rows.entries()) {
-      const fields = values(row);
-      document.fontSize(11);
-      const title = `Registro ${index + 1}`;
-      if (document.y + document.heightOfString(title) + 20 > 770) heading();
-      document.text(title).moveDown(0.3);
-      document.fontSize(9);
-      for (const [i, value] of fields.entries()) {
-        const text = `${columns[i]}: ${value || 'No informado'}`;
-        // PDFKit continúa campos largos en páginas nuevas sin truncarlos.
-        if (document.y + Math.min(document.heightOfString(text), 60) > 770)
-          heading();
-        document.fontSize(9).text(text);
+
+    if (rows.length === 0) {
+      startPage('Resumen tabular de auditoría');
+      document.save();
+      document
+        .roundedRect(margin, 110, contentWidth, 48, 4)
+        .fillAndStroke('#f8fafc', '#cbd5e1');
+      document.restore();
+      document
+        .fillColor('#334155')
+        .fontSize(10)
+        .text(
+          'Sin registros de auditoría para los filtros seleccionados.',
+          margin + 14,
+          128,
+          { width: contentWidth - 28 },
+        );
+    } else {
+      const tableCols = [
+        { label: '#', width: 28, align: 'left' as const },
+        { label: 'Fecha (UTC)', width: 108, align: 'left' as const },
+        { label: 'SKU', width: 82, align: 'left' as const },
+        { label: 'Tipo', width: 56, align: 'left' as const },
+        { label: 'Anterior', width: 62, align: 'right' as const },
+        { label: 'Nuevo', width: 62, align: 'right' as const },
+        { label: 'Var. %', width: 48, align: 'right' as const },
+        { label: 'Operación', width: 84, align: 'left' as const },
+        { label: 'Canal', width: 72, align: 'left' as const },
+        { label: 'Usuario / Email', width: 167.89, align: 'left' as const },
+      ];
+      const rowHeight = 20;
+      const drawTableHeader = () => {
+        const y = document.y;
+        document.save();
+        document.rect(margin, y, contentWidth, 21).fill('#334155');
+        document.restore();
+        document.fillColor('#ffffff').fontSize(8);
+        let x = margin;
+        for (const col of tableCols) {
+          document.text(col.label, x + 4, y + 6, {
+            width: col.width - 8,
+            align: col.align,
+            lineBreak: false,
+            ellipsis: true,
+          });
+          x += col.width;
+        }
+        document.fillColor('#0f172a');
+        document.y = y + 21;
+      };
+
+      startPage('Resumen tabular de auditoría');
+      drawTableHeader();
+      for (const [index, row] of rows.entries()) {
+        if (document.y + rowHeight > contentBottom) {
+          startPage('Resumen tabular de auditoría (continuación)');
+          drawTableHeader();
+        }
+        const y = document.y;
+        document.save();
+        document
+          .rect(margin, y, contentWidth, rowHeight)
+          .fill(index % 2 === 1 ? '#f8fafc' : '#ffffff');
+        document
+          .moveTo(margin, y + rowHeight)
+          .lineTo(margin + contentWidth, y + rowHeight)
+          .strokeColor('#e2e8f0')
+          .lineWidth(0.5)
+          .stroke();
+        document.restore();
+
+        const cells = [
+          String(index + 1),
+          row.at.toISOString().replace('T', ' ').slice(0, 19),
+          row.sku ?? row.productId,
+          row.priceType,
+          row.previous ?? '—',
+          row.next ?? '—',
+          row.variation ?? '—',
+          row.operation,
+          row.channel ?? 'GLOBAL',
+          row.email ?? row.userId ?? 'No informado',
+        ];
+        document.fillColor('#0f172a').fontSize(7.8);
+        let x = margin;
+        for (let i = 0; i < tableCols.length; i++) {
+          const col = tableCols[i]!;
+          document.text(cells[i]!, x + 4, y + 6, {
+            width: col.width - 8,
+            align: col.align,
+            lineBreak: false,
+            ellipsis: true,
+          });
+          x += col.width;
+        }
+        document.y = y + rowHeight;
       }
-      document.moveDown();
+
+      if (document.y + 80 > contentBottom) {
+        startPage('Detalle completo por registro');
+      } else {
+        document.y += 14;
+        document
+          .fillColor('#334155')
+          .fontSize(10.5)
+          .text('Detalle completo por registro', margin, document.y, {
+            width: contentWidth,
+            lineBreak: false,
+          });
+        document.y += 18;
+      }
+
+      const splitLongLine = (text: string, maxChars = 420): string[] => {
+        if (text.length <= maxChars) return [text];
+        const parts: string[] = [];
+        let remaining = text;
+        while (remaining.length > maxChars) {
+          let cut = remaining.lastIndexOf(' ', maxChars);
+          if (cut < Math.floor(maxChars * 0.5)) cut = maxChars;
+          parts.push(remaining.slice(0, cut));
+          remaining = remaining.slice(cut).trimStart();
+        }
+        if (remaining.length) parts.push(remaining);
+        return parts;
+      };
+
+      for (const [index, row] of rows.entries()) {
+        const fields = values(row);
+        const headerText = `Registro #${index + 1} · ${row.sku ?? row.productId} · ${row.operation} · ${row.at.toISOString()}`;
+        if (document.y + 38 > contentBottom) {
+          startPage('Detalle completo por registro (continuación)');
+        }
+        const cardY = document.y;
+        document.save();
+        document.rect(margin, cardY, contentWidth, 20).fill('#e2e8f0');
+        document.restore();
+        document
+          .fillColor('#0f172a')
+          .fontSize(9)
+          .text(headerText, margin + 8, cardY + 5, {
+            width: contentWidth - 16,
+            lineBreak: false,
+            ellipsis: true,
+          });
+        document.y = cardY + 24;
+
+        document.fontSize(8.2);
+        for (const [i, value] of fields.entries()) {
+          const fullText = `${columns[i]}: ${value || 'No informado'}`;
+          for (const segment of splitLongLine(fullText)) {
+            const h = Math.max(
+              11,
+              document.heightOfString(segment, { width: contentWidth - 16 }),
+            );
+            if (document.y + h > contentBottom) {
+              startPage('Detalle completo por registro (continuación)');
+              document.fontSize(8.2);
+            }
+            document
+              .fillColor('#1e293b')
+              .text(segment, margin + 8, document.y, {
+                width: contentWidth - 16,
+              });
+          }
+        }
+        document.y += 8;
+      }
     }
+
     const range = document.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
       document.switchToPage(i);
-      document.fontSize(8).text(`Página ${i + 1} de ${range.count}`, 40, 800, {
-        lineBreak: false,
-      });
+      document.page.margins.bottom = 0;
+      document.save();
+      document
+        .moveTo(margin, pageHeight - 44)
+        .lineTo(margin + contentWidth, pageHeight - 44)
+        .strokeColor('#cbd5e1')
+        .lineWidth(0.5)
+        .stroke();
+      document.restore();
+      document
+        .fillColor('#64748b')
+        .fontSize(8)
+        .text(
+          'Productos y Ofertas · Reporte oficial de auditoría de precios',
+          margin,
+          pageHeight - 36,
+          { width: 420, lineBreak: false },
+        )
+        .text(
+          `Página ${i + 1} de ${range.count}`,
+          margin + 420,
+          pageHeight - 36,
+          { width: contentWidth - 420, align: 'right', lineBreak: false },
+        );
     }
     document.end();
   } catch (error) {

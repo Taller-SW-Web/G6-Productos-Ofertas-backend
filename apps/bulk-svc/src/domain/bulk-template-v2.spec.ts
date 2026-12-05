@@ -7,6 +7,8 @@ import {
   BULK_MAX_XLSX_EXPANDED_BYTES,
   BULK_TEMPLATE_HEADERS,
   createBulkTemplateCsv,
+  createBulkTemplateExampleCsv,
+  createBulkTemplateExampleXlsx,
   createBulkTemplateXlsx,
   parseBulkTemplate,
 } from './bulk-template-v2.js';
@@ -268,5 +270,18 @@ describe('Bulk template v2 parser', () => {
       precioBaseInicial: 15.25,
     });
     expect(result.rows[0]?.skuBase).toBe('SKU-XLSX');
+  });
+
+  it('genera plantillas CSV y XLSX con ejemplo válido que pasan parseBulkTemplate (G6-06)', () => {
+    const csv = createBulkTemplateExampleCsv();
+    const xlsx = createBulkTemplateExampleXlsx();
+    const parsedCsv = parseBulkTemplate(csv, 'CSV');
+    const parsedXlsx = parseBulkTemplate(xlsx, 'XLSX');
+    expect(parsedCsv.mode).toBe('ALTA');
+    expect(parsedCsv.rows).toHaveLength(1);
+    expect(parsedCsv.rows[0]?.skuBase).toBe('EJEMPLO-001');
+    expect(parsedXlsx.mode).toBe('ALTA');
+    expect(parsedXlsx.rows).toHaveLength(1);
+    expect(parsedXlsx.rows[0]?.skuBase).toBe('EJEMPLO-001');
   });
 });

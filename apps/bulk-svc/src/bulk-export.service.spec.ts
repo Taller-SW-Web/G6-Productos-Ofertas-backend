@@ -313,4 +313,85 @@ describe('BulkExportService (isolated)', () => {
       vi.useRealTimers();
     }
   });
+
+  it('admite alcance RESULTADOS_FILTRADOS con filtros, propaga scope al source y detecta IDEMPOTENCY_CONFLICT (G6-05)', async () => {
+    let createdInput: Record<string, unknown> | undefined;
+    const now = new Date('2026-10-01T00:00:00Z');
+    const persistedJob = {
+      id: randomUUID(),
+      exportId: randomUUID(),
+      ownerSub,
+      status: 'QUEUED' as const,
+      format: 'CSV' as const,
+      correlationId: 'corr-filtered-1',
+      outputFileId: null,
+      scope: 'RESULTADOS_FILTRADOS' as const,
+      filters: { q: 'Polera', estado: 'BORRADOR' as const },
+      createdAt: now,
+      completedAt: null,
+      updatedAt: now,
+      claimToken: null,
+      leaseUntil: null,
+    };
+    const repository = {
+      findOwnedExportJobByCorrelation: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(persistedJob),
+      createExportJob: vi.fn(async (input: Record<string, unknown>) => {
+        createdInput = input;
+        return persistedJob;
+      }),
+      findExportJobByExportId: vi.fn().mockResolvedValue(persistedJob),
+    };
+    const source: BulkExportSource = {
+      catalog: vi.fn(async () => ({
+        items: [],
+        nextCursor: null,
+        observedAt: now.toISOString(),
+        version: null,
+      })),
+      pricing: vi.fn(async () => ({
+        items: [],
+        nextCursor: null,
+        observedAt: now.toISOString(),
+        version: null,
+      })),
+      inventory: vi.fn(async () => ({
+        items: [],
+        nextCursor: null,
+        observedAt: now.toISOString(),
+        version: null,
+      })),
+    };
+    const storage = { put: vi.fn(), get: vi.fn(), probeAccess: vi.fn() };
+    const service = new BulkExportService(
+      repository as never,
+      source,
+      storage as never,
+    );
+    try {
+      const dto = await service.create('CSV', ownerSub, 'corr-filtered-1', {
+        alcance: 'RESULTADOS_FILTRADOS',
+        filtros: { q: '  Polera  ', estado: 'BORRADOR' },
+      });
+      expect(createdInput).toMatchObject({
+        scope: 'RESULTADOS_FILTRADOS',
+        filters: { q: 'Polera', estado: 'BORRADOR' },
+      });
+      expect(dto).toMatchObject({
+        alcance: 'RESULTADOS_FILTRADOS',
+        filtros: { q: 'Polera', estado: 'BORRADOR' },
+      });
+
+      // Misma correlación con distinto alcance -> IDEMPOTENCY_CONFLICT
+      await expect(
+        service.create('CSV', ownerSub, 'corr-filtered-1', {
+          alcance: 'CATALOGO_COMPLETO_AUTORIZADO',
+        }),
+      ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
 });

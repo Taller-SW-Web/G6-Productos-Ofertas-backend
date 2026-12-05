@@ -1,0 +1,328 @@
+import {
+  Injectable,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { and, eq, inArray, lt, sql } from 'drizzle-orm';
+import { CatalogTransactionManager } from './catalog-transaction.js';
+import type { CatalogTransaction } from './database.js';
+import { catalogManagedImages } from './catalog.schema.js';
+import { CatalogImageStorageService } from './catalog-image-storage.service.js';
+import { validateCatalogImageFile } from './catalog-image.validator.js';
+import { catalogError } from './catalog-mutation.input.js';
+
+const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+export interface UploadedCatalogImageReceipt {
+  imageId: string;
+  objectPath: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+  status: 'PENDIENTE' | 'ASOCIADA';
+  verified: boolean;
+}
+
+@Injectable()
+export class CatalogImageService {
+  constructor(
+    private readonly transactions: CatalogTransactionManager,
+    private readonly storage: CatalogImageStorageService,
+  ) {}
+
+  async upload(input: {
+    file: { buffer?: Buffer; mimetype?: string } | undefined;
+    actorSub: string;
+    idempotencyKey?: string;
+  }): Promise<UploadedCatalogImageReceipt> {
+    if (!input.actorSub) {
+      throw new ServiceUnavailableException({
+        code: 'SERVICIO_NO_DISPONIBLE',
+      });
+    }
+    const key =
+      input.idempotencyKey !== undefined
+        ? input.idempotencyKey.trim()
+        : undefined;
+    if (key !== undefined && !IDEMPOTENCY_PATTERN.test(key)) {
+      catalogError(400, 'VALIDACION');
+    }
+
+    const validated = validateCatalogImageFile(input.file);
+    const sha256 = createHash('sha256').update(validated.bytes).digest('hex');
+
+    if (key) {
+      const existing = await this.transactions.run(async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(catalogManagedImages)
+          .where(
+            and(
+              eq(catalogManagedImages.actor_sub, input.actorSub),
+              eq(catalogManagedImages.idempotency_key, key),
+            ),
+          )
+          .limit(1);
+        return row ?? null;
+      });
+      if (existing) {
+        if (existing.sha256 !== sha256) {
+          catalogError(409, 'IDEMPOTENCY_CONFLICT');
+        }
+        return {
+          imageId: existing.id,
+          objectPath: existing.object_path,
+          url: existing.public_url,
+          mimeType: existing.mime_type,
+          sizeBytes: existing.size_bytes,
+          status: existing.status === 'ASOCIADA' ? 'ASOCIADA' : 'PENDIENTE',
+          verified: true,
+        };
+      }
+    }
+
+    const imageId = randomUUID();
+    const actorHash = createHash('sha256')
+      .update(input.actorSub)
+      .digest('hex')
+      .slice(0, 16);
+    const objectPath = `products/${actorHash}/${imageId}.${validated.extension}`;
+    const { publicUrl } = await this.storage.putObject({
+      objectPath,
+      bytes: validated.bytes,
+      mimeType: validated.mimeType,
+    });
+
+    try {
+      const row = await this.transactions.run(async (tx) => {
+        const [inserted] = await tx
+          .insert(catalogManagedImages)
+          .values({
+            id: imageId,
+            object_path: objectPath,
+            public_url: publicUrl,
+            mime_type: validated.mimeType,
+            size_bytes: validated.bytes.length,
+            sha256,
+            actor_sub: input.actorSub,
+            idempotency_key: key ?? null,
+            status: 'PENDIENTE',
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (inserted) return inserted;
+        if (key) {
+          const [raceRow] = await tx
+            .select()
+            .from(catalogManagedImages)
+            .where(
+              and(
+                eq(catalogManagedImages.actor_sub, input.actorSub),
+                eq(catalogManagedImages.idempotency_key, key),
+              ),
+            )
+            .limit(1);
+          if (raceRow) return raceRow;
+        }
+        throw new ServiceUnavailableException({
+          code: 'SERVICIO_NO_DISPONIBLE',
+        });
+      });
+      if (row.id !== imageId) {
+        // An idempotent concurrent request already stored the canonical object.
+        await this.storage.removeObject(objectPath);
+        if (row.sha256 !== sha256) {
+          catalogError(409, 'IDEMPOTENCY_CONFLICT');
+        }
+      }
+      return {
+        imageId: row.id,
+        objectPath: row.object_path,
+        url: row.public_url,
+        mimeType: row.mime_type,
+        sizeBytes: row.size_bytes,
+        status: row.status === 'ASOCIADA' ? 'ASOCIADA' : 'PENDIENTE',
+        verified: true,
+      };
+    } catch (error) {
+      await this.storage.removeObject(objectPath);
+      throw error;
+    }
+  }
+
+  private async hasManagedImagesTable(tx: CatalogTransaction): Promise<boolean> {
+    const res = await tx.execute<{ present: string | null }>(
+      sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+    );
+    return Boolean(res.rows[0]?.present);
+  }
+
+  async resolveProductImages(
+    tx: CatalogTransaction,
+    actorSub: string | undefined,
+    productId: string,
+    items: readonly { imageId?: string; url?: string; principal: boolean }[],
+  ): Promise<Array<{ url: string; principal: boolean }>> {
+    if (!items.length) return [];
+    const hasTable = await this.hasManagedImagesTable(tx);
+    const resolved: Array<{ url: string; principal: boolean }> = [];
+    for (const item of items) {
+      if (item.imageId) {
+        if (!hasTable) catalogError(422, 'IMAGEN_INVALIDA');
+        const [record] = await tx
+          .select()
+          .from(catalogManagedImages)
+          .where(eq(catalogManagedImages.id, item.imageId))
+          .for('update');
+        if (
+          !record ||
+          record.status === 'HUERFANA_ELIMINADA' ||
+          (actorSub && record.actor_sub !== actorSub) ||
+          (record.product_id !== null && record.product_id !== productId) ||
+          record.variant_id !== null
+        ) {
+          catalogError(422, 'IMAGEN_INVALIDA');
+        }
+        await tx
+          .update(catalogManagedImages)
+          .set({
+            status: 'ASOCIADA',
+            product_id: productId,
+            associated_at: record.associated_at ?? new Date(),
+          })
+          .where(eq(catalogManagedImages.id, record.id));
+        resolved.push({ url: record.public_url, principal: item.principal });
+        continue;
+      }
+      if (!item.url) catalogError(422, 'IMAGEN_INVALIDA');
+      if (hasTable) {
+        const [byUrl] = await tx
+          .select()
+          .from(catalogManagedImages)
+          .where(eq(catalogManagedImages.public_url, item.url))
+          .limit(1);
+        if (byUrl) {
+          if (
+            byUrl.status === 'HUERFANA_ELIMINADA' ||
+            (actorSub && byUrl.actor_sub !== actorSub && byUrl.status === 'PENDIENTE') ||
+            (byUrl.product_id !== null && byUrl.product_id !== productId) ||
+            byUrl.variant_id !== null
+          ) {
+            catalogError(422, 'IMAGEN_INVALIDA');
+          }
+          if (byUrl.status === 'PENDIENTE') {
+            await tx
+              .update(catalogManagedImages)
+              .set({
+                status: 'ASOCIADA',
+                product_id: productId,
+                associated_at: new Date(),
+              })
+              .where(eq(catalogManagedImages.id, byUrl.id));
+          }
+        }
+      }
+      resolved.push({ url: item.url, principal: item.principal });
+    }
+    return resolved;
+  }
+
+  async resolveVariantImage(
+    tx: CatalogTransaction,
+    actorSub: string | undefined,
+    productId: string,
+    variantId: string,
+    input: { imageId?: string; imagenUrl?: string },
+  ): Promise<string | undefined> {
+    if (!input.imageId && !input.imagenUrl) return undefined;
+    const hasTable = await this.hasManagedImagesTable(tx);
+    if (input.imageId) {
+      if (!hasTable) catalogError(422, 'IMAGEN_INVALIDA');
+      const [record] = await tx
+        .select()
+        .from(catalogManagedImages)
+        .where(eq(catalogManagedImages.id, input.imageId))
+        .for('update');
+      if (
+        !record ||
+        record.status === 'HUERFANA_ELIMINADA' ||
+        (actorSub && record.actor_sub !== actorSub) ||
+        (record.variant_id !== null && record.variant_id !== variantId)
+      ) {
+        catalogError(422, 'IMAGEN_INVALIDA');
+      }
+      await tx
+        .update(catalogManagedImages)
+        .set({
+          status: 'ASOCIADA',
+          product_id: productId,
+          variant_id: variantId,
+          associated_at: record.associated_at ?? new Date(),
+        })
+        .where(eq(catalogManagedImages.id, record.id));
+      return record.public_url;
+    }
+    if (input.imagenUrl && hasTable) {
+      const [byUrl] = await tx
+        .select()
+        .from(catalogManagedImages)
+        .where(eq(catalogManagedImages.public_url, input.imagenUrl))
+        .limit(1);
+      if (byUrl) {
+        if (
+          byUrl.status === 'HUERFANA_ELIMINADA' ||
+          (actorSub && byUrl.actor_sub !== actorSub && byUrl.status === 'PENDIENTE') ||
+          (byUrl.variant_id !== null && byUrl.variant_id !== variantId)
+        ) {
+          catalogError(422, 'IMAGEN_INVALIDA');
+        }
+        if (byUrl.status === 'PENDIENTE') {
+          await tx
+            .update(catalogManagedImages)
+            .set({
+              status: 'ASOCIADA',
+              product_id: productId,
+              variant_id: variantId,
+              associated_at: new Date(),
+            })
+            .where(eq(catalogManagedImages.id, byUrl.id));
+        }
+      }
+    }
+    return input.imagenUrl;
+  }
+
+  /** Removes only confirmed unassociated PENDIENTE uploads older than ttlMs. */
+  async cleanupConfirmedOrphans(ttlMs = 24 * 60 * 60 * 1000): Promise<number> {
+    const cutoff = new Date(Date.now() - ttlMs);
+    const expired = await this.transactions.run(async (tx) => {
+      if (!(await this.hasManagedImagesTable(tx))) return [];
+      const rows = await tx
+        .select()
+        .from(catalogManagedImages)
+        .where(
+          and(
+            eq(catalogManagedImages.status, 'PENDIENTE'),
+            lt(catalogManagedImages.created_at, cutoff),
+          ),
+        )
+        .limit(100)
+        .for('update', { skipLocked: true });
+      if (!rows.length) return [];
+      await tx
+        .update(catalogManagedImages)
+        .set({ status: 'HUERFANA_ELIMINADA' })
+        .where(
+          inArray(
+            catalogManagedImages.id,
+            rows.map((r) => r.id),
+          ),
+        );
+      return rows;
+    });
+    for (const row of expired) {
+      await this.storage.removeObject(row.object_path);
+    }
+    return expired.length;
+  }
+}

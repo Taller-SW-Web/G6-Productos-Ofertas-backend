@@ -112,7 +112,8 @@ export class CharacteristicService {
     nombre: string;
     tipo: string;
     unidadMedida?: string | null;
-  }): Promise<CaracteristicaAdmin | null> {
+    valores?: string[];
+  }): Promise<CaracteristicaAdmin | null | 'LIMITE'> {
     return this.database.read(async (db) => {
       try {
         return await db.transaction(async (tx) => {
@@ -120,12 +121,51 @@ export class CharacteristicService {
             sql`SELECT 1 FROM taxonomy.characteristics WHERE nombre=${input.nombre.trim()}`,
           );
           if (duplicada.rows.length) return null;
+          if (input.valores?.length) {
+            const ajuste = await tx.execute(
+              sql`SELECT valor_integer FROM taxonomy.runtime_settings WHERE clave = 'MAX_ACTIVE_LIST_VALUES'`,
+            );
+            const configured = Number(ajuste.rows[0]?.valor_integer);
+            const limite =
+              Number.isSafeInteger(configured) && configured >= 1
+                ? configured
+                : 50;
+            if (input.valores.length > limite) return 'LIMITE' as const;
+          }
           const r =
             await tx.execute(sql`INSERT INTO taxonomy.characteristics(nombre,tipo,unidad_medida)
         VALUES (${input.nombre.trim()},${input.tipo}::taxonomy.tipo_caracteristica,
           ${input.tipo === 'NUMERO' ? (input.unidadMedida?.trim() ?? null) : null})
         RETURNING id,nombre,tipo,unidad_medida,estado,taxonomy_version`);
-          return r.rows[0] ? dto(r.rows[0]) : null;
+          const createdRow = r.rows[0];
+          if (!createdRow) return null;
+          const createdValues: CaracteristicaAdmin['valores'] = [];
+          if (input.valores?.length && typeof createdRow.id === 'string') {
+            for (const rawVal of input.valores) {
+              const insertedVal = await tx.execute(
+                sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre)
+                    VALUES (${createdRow.id}::uuid, ${rawVal.trim()})
+                    RETURNING id, nombre, estado, taxonomy_version`,
+              );
+              const valRow = insertedVal.rows[0];
+              if (!valRow) throw new Error('CARACTERISTICA_VALOR_NO_INSERTADO');
+              createdValues.push({
+                valorId: String(valRow.id),
+                nombre: String(valRow.nombre),
+                estado: valRow.estado as 'ACTIVO' | 'INACTIVO',
+                version: Number(valRow.taxonomy_version),
+              });
+            }
+            createdValues.sort(
+              (a, b) =>
+                a.nombre.localeCompare(b.nombre) ||
+                a.valorId.localeCompare(b.valorId),
+            );
+          }
+          return dto({
+            ...createdRow,
+            valores: createdValues,
+          });
         });
       } catch (error) {
         if (

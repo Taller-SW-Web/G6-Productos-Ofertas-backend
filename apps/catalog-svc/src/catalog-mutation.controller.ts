@@ -7,9 +7,15 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
-import { CatalogAuthGuard, RequireCatalogIdentity } from './catalog-auth.js';
+import type { Request } from 'express';
+import {
+  CatalogAuthGuard,
+  RequireCatalogIdentity,
+  type CatalogPrincipal,
+} from './catalog-auth.js';
 import { CatalogMutationService } from './catalog-mutation.service.js';
 import { correlationId, isCorrelationId } from './correlation.js';
 
@@ -22,30 +28,40 @@ import { correlationId, isCorrelationId } from './correlation.js';
 })
 export class CatalogMutationController {
   constructor(private readonly service: CatalogMutationService) {}
-  private actor(authorization?: string, id?: string) {
+  private actor(
+    authorization?: string,
+    id?: string,
+    request?: Request & { catalogPrincipal?: CatalogPrincipal },
+  ) {
     if (id !== undefined && !isCorrelationId(id))
       throw new BadRequestException();
     return {
       authorization: authorization ?? '',
       correlationId: correlationId(id),
+      subject:
+        request?.catalogPrincipal?.kind === 'user'
+          ? request.catalogPrincipal.subject
+          : undefined,
     };
   }
   @Post()
   createProduct(
     @Body() body: unknown,
+    @Req() req?: Request & { catalogPrincipal?: CatalogPrincipal },
     @Headers('authorization') auth?: string,
     @Headers('x-correlation-id') id?: string,
   ) {
-    return this.service.createProduct(body, this.actor(auth, id));
+    return this.service.createProduct(body, this.actor(auth, id, req));
   }
   @Patch(':productoId')
   updateProduct(
     @Param('productoId') p: string,
     @Body() body: unknown,
+    @Req() req?: Request & { catalogPrincipal?: CatalogPrincipal },
     @Headers('authorization') auth?: string,
     @Headers('x-correlation-id') id?: string,
   ) {
-    return this.service.update(p, undefined, body, this.actor(auth, id));
+    return this.service.update(p, undefined, body, this.actor(auth, id, req));
   }
   @Post(':productoId/activar')
   @HttpCode(200)
@@ -109,20 +125,22 @@ export class CatalogMutationController {
   createVariant(
     @Param('productoId') p: string,
     @Body() body: unknown,
+    @Req() req?: Request & { catalogPrincipal?: CatalogPrincipal },
     @Headers('authorization') auth?: string,
     @Headers('x-correlation-id') id?: string,
   ) {
-    return this.service.createVariant(p, body, this.actor(auth, id));
+    return this.service.createVariant(p, body, this.actor(auth, id, req));
   }
   @Patch(':productoId/variantes/:variantId')
   updateVariant(
     @Param('productoId') p: string,
     @Param('variantId') v: string,
     @Body() body: unknown,
+    @Req() req?: Request & { catalogPrincipal?: CatalogPrincipal },
     @Headers('authorization') auth?: string,
     @Headers('x-correlation-id') id?: string,
   ) {
-    return this.service.update(p, v, body, this.actor(auth, id));
+    return this.service.update(p, v, body, this.actor(auth, id, req));
   }
   @Post(':productoId/variantes/:variantId/activar')
   @HttpCode(200)

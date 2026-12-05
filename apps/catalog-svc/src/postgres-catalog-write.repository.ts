@@ -119,12 +119,15 @@ export class PostgresCatalogWriteRepository {
     }
     if (input.imagenes !== undefined) {
       await tx.delete(productImages).where(eq(productImages.product_id, id));
-      for (const [posicion, image] of input.imagenes.entries())
+      for (const [posicion, image] of input.imagenes.entries()) {
+        if (!image.url) throw new Error('IMAGE_URL_NOT_RESOLVED');
         await this.insertProductImage(tx, {
           product_id: id,
           posicion,
-          ...image,
+          url: image.url,
+          principal: image.principal,
         });
+      }
     }
   }
   async replaceVariantCollections(

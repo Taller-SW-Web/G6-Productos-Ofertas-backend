@@ -58,6 +58,7 @@ import {
   type MutationInput,
   type MutationKind,
 } from './catalog-mutation.input.js';
+import { CatalogImageService } from './catalog-image.service.js';
 
 export const CATALOG_PRODUCT_CREATION_POLICY = Symbol(
   'CATALOG_PRODUCT_CREATION_POLICY',
@@ -70,7 +71,7 @@ export interface CatalogProductCreationPolicy {
   ): Promise<{ slug: string; moneda: string }>;
 }
 type Action = 'activate' | 'deactivate' | 'reactivate';
-type Actor = { authorization: string; correlationId: string };
+type Actor = { authorization: string; correlationId: string; subject?: string };
 function transitionVersion(version: bigint): number {
   if (version < 1n || version > BigInt(Number.MAX_SAFE_INTEGER))
     throw new ServiceUnavailableException();
@@ -94,6 +95,8 @@ export class CatalogMutationService {
     private readonly preparation: CatalogPreparationConfig = {
       timeoutMs: preparationTimeout(),
     },
+    @Optional()
+    private readonly managedImages?: CatalogImageService,
   ) {}
 
   private async run<T>(
@@ -407,9 +410,23 @@ export class CatalogMutationService {
           publicado_alguna_vez: false,
         });
         if (!product) throw new Error('PRODUCT_INSERT_FAILED');
+        const resolvedImages = input.imagenes
+          ? this.managedImages
+            ? await this.managedImages.resolveProductImages(
+                tx,
+                actor.subject,
+                id,
+                input.imagenes,
+              )
+            : input.imagenes.map((img) => {
+                if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
+                return { url: img.url, principal: img.principal };
+              })
+          : undefined;
         await this.repository.replaceProductCollections(tx, id, {
           ...input,
           atributos: attrs,
+          ...(resolvedImages !== undefined ? { imagenes: resolvedImages } : {}),
         });
         if (input.perfilFisico !== undefined && !input.tieneVariantes)
           await this.repository.replaceProfile(
@@ -569,8 +586,20 @@ export class CatalogMutationService {
               (i) => i.caracteristica_id === a.caracteristica_id,
             ),
           });
+        const resolvedVariantUrl =
+          input.imageId !== undefined || input.imagenUrl !== undefined
+            ? this.managedImages
+              ? await this.managedImages.resolveVariantImage(
+                  tx,
+                  actor.subject,
+                  aggregate.id,
+                  id,
+                  { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                )
+              : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
+            : undefined;
         await this.repository.replaceVariantCollections(tx, id, {
-          imagenUrl: input.imagenUrl,
+          imagenUrl: resolvedVariantUrl,
         });
         if (input.perfilFisico !== undefined)
           await this.repository.replaceProfile(
@@ -747,8 +776,23 @@ export class CatalogMutationService {
             )
           )
             catalogError(409, 'CAMBIO_ESTRUCTURAL_NO_PERMITIDO');
+          const resolvedVariantUrl =
+            input.imageId !== undefined || input.imagenUrl !== undefined
+              ? this.managedImages
+                ? await this.managedImages.resolveVariantImage(
+                    tx,
+                    actor.subject,
+                    aggregate.id,
+                    child.id,
+                    { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                  )
+                : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
+              : undefined;
           await this.repository.replaceVariantCollections(tx, child.id, {
             ...input,
+            ...(resolvedVariantUrl !== undefined
+              ? { imagenUrl: resolvedVariantUrl }
+              : {}),
             atributosNoIdentificadores: canonicalAttrs,
           });
           if (input.perfilFisico !== undefined)
@@ -769,8 +813,24 @@ export class CatalogMutationService {
             input.perfilFisico !== null
           )
             catalogError(422, 'PERFIL_FISICO_INVALIDO');
+          const resolvedProductImages = input.imagenes
+            ? this.managedImages
+              ? await this.managedImages.resolveProductImages(
+                  tx,
+                  actor.subject,
+                  aggregate.id,
+                  input.imagenes,
+                )
+              : input.imagenes.map((img) => {
+                  if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
+                  return { url: img.url, principal: img.principal };
+                })
+            : undefined;
           await this.repository.replaceProductCollections(tx, aggregate.id, {
             ...input,
+            ...(resolvedProductImages !== undefined
+              ? { imagenes: resolvedProductImages }
+              : {}),
             atributos: canonicalAttrs,
           });
           if (input.perfilFisico !== undefined && !aggregate.tiene_variantes)

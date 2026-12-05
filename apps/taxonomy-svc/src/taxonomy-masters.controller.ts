@@ -148,11 +148,46 @@ export class TaxonomyMastersController {
       (typeof v.unidadMedida !== 'string' || !v.unidadMedida.trim())
     )
       throw valorNumericoInvalido();
+    let valoresNormalizados: string[] | undefined;
+    if (v.valores !== undefined) {
+      if (v.tipo !== 'LISTA')
+        throw ProblemDetailsException.validacion(
+          'Solo las características de tipo LISTA admiten valores iniciales.',
+        );
+      if (!Array.isArray(v.valores) || v.valores.length < 1)
+        throw ProblemDetailsException.validacion(
+          'Los valores iniciales deben ser una lista no vacía.',
+        );
+      const seen = new Set<string>();
+      valoresNormalizados = [];
+      for (const item of v.valores) {
+        if (
+          typeof item !== 'string' ||
+          !item.trim() ||
+          item.trim().length > 120
+        )
+          throw ProblemDetailsException.validacion(
+            'Cada valor inicial debe ser una cadena no vacía de hasta 120 caracteres.',
+          );
+        const trimmed = item.trim();
+        const key = trimmed.toLowerCase();
+        if (seen.has(key))
+          throw ProblemDetailsException.validacion(
+            'Los valores iniciales no pueden estar duplicados.',
+          );
+        seen.add(key);
+        valoresNormalizados.push(trimmed);
+      }
+    }
     const creada = await this.caracteristicas.crear({
       nombre: v.nombre,
       tipo: String(v.tipo),
       unidadMedida: v.unidadMedida as string | null | undefined,
+      ...(valoresNormalizados !== undefined
+        ? { valores: valoresNormalizados }
+        : {}),
     });
+    if (creada === 'LIMITE') throw problema(422, 'VALOR_LISTA_LIMITE_EXCEDIDO');
     if (!creada)
       throw ProblemDetailsException.validacion(
         'Característica fuera de los límites configurados.',

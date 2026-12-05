@@ -30,6 +30,8 @@ import { BulkContentService } from './bulk-content.service.js';
 import { BulkServiceBearerGuard } from './auth/bulk-service-bearer.guard.js';
 import {
   createBulkTemplateCsv,
+  createBulkTemplateExampleCsv,
+  createBulkTemplateExampleXlsx,
   createBulkTemplateXlsx,
   parseBulkTemplate,
 } from './domain/bulk-template-v2.js';
@@ -104,21 +106,33 @@ export class BulkSvcController {
   @Get('api/v1/carga-masiva/productos/plantilla')
   descargarPlantillaProductos(
     @Query('formato') format: string,
+    @Query('tipo') tipo: string | undefined,
     @Res() response: Response,
   ) {
     if (format !== 'CSV' && format !== 'XLSX')
       throw new BadRequestException('VALIDACION');
-    const bytes =
-      format === 'CSV' ? createBulkTemplateCsv() : createBulkTemplateXlsx();
+    if (tipo !== undefined && tipo !== 'vacia' && tipo !== 'ejemplo')
+      throw new BadRequestException('VALIDACION');
+    const isExample = tipo === 'ejemplo';
+    const bytes = isExample
+      ? format === 'CSV'
+        ? createBulkTemplateExampleCsv()
+        : createBulkTemplateExampleXlsx()
+      : format === 'CSV'
+        ? createBulkTemplateCsv()
+        : createBulkTemplateXlsx();
     response.setHeader(
       'Content-Type',
       format === 'CSV'
         ? 'text/csv; charset=utf-8'
         : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     );
+    const filename = isExample
+      ? `plantilla-productos-ejemplo.${format.toLowerCase()}`
+      : `plantilla-productos-v2.${format.toLowerCase()}`;
     response.setHeader(
       'Content-Disposition',
-      `attachment; filename="plantilla-productos-v2.${format.toLowerCase()}"`,
+      `attachment; filename="${filename}"`,
     );
     return response.status(200).send(bytes);
   }
@@ -384,16 +398,34 @@ export class BulkSvcController {
   @Post('api/v1/carga-masiva/productos/exportaciones')
   @HttpCode(202)
   async crearExportacionGeneralProductos(
-    @Body() body: { formato?: unknown },
+    @Body()
+    body: {
+      formato?: unknown;
+      alcance?: unknown;
+      filtros?: unknown;
+    },
     @Req() request: BulkAuthenticatedRequest,
     @Headers('x-correlation-id') correlationId?: string,
   ) {
+    if (
+      body &&
+      typeof body === 'object' &&
+      !Array.isArray(body) &&
+      Object.keys(body).some(
+        (key) => key !== 'formato' && key !== 'alcance' && key !== 'filtros',
+      )
+    ) {
+      throw new BadRequestException('VALIDACION');
+    }
     return this.exports.create(
       body?.formato as 'CSV' | 'XLSX',
       requireActorSub(request),
       correlationId === undefined
         ? undefined
         : validateExportCorrelation(correlationId),
+      body?.alcance !== undefined || body?.filtros !== undefined
+        ? { alcance: body.alcance, filtros: body.filtros }
+        : undefined,
     );
   }
 

@@ -101,6 +101,74 @@ describe('Serialización del canal efectivo comercial', () => {
     expect(response.channel_id).toBeNull();
     expect(readCandidates).toHaveBeenCalledWith('product', 'sku', channel, at);
   });
+  it('resuelve histórico exactamente en T, T2-1ms, T2 y con fallback de canal e incluso SKU inactivo (G6-08)', async () => {
+    const t1 = new Date('2026-05-01T12:00:00.000Z');
+    const t2 = new Date('2026-05-10T15:30:00.000Z');
+    const v1 = {
+      id: randomUUID(),
+      precioRegular: '100.00',
+      precioOferta: null,
+      currency: 'PEN',
+      motivoCambio: 'Inicial',
+      usuarioId: null,
+      validFrom: t1,
+      validUntil: t2,
+      priceVersion: 1n,
+      isCancelled: false,
+    };
+    const v2 = {
+      ...v1,
+      id: randomUUID(),
+      precioRegular: '120.00',
+      validFrom: t2,
+      validUntil: null,
+      priceVersion: 2n,
+    };
+    const definition = {
+      target: { productId: 'product', sku: null },
+      channelId: null,
+      priceVersion: 2n,
+      validities: [v1, v2],
+    };
+    const resolve = vi.fn().mockResolvedValue({
+      sku: 'SKU-HIST',
+      productId: 'product',
+      isVariant: false,
+      active: false,
+      eligible: true,
+    });
+    const service = new CommercialPrices(
+      {
+        readCandidates: vi.fn().mockResolvedValue([definition]),
+      } as unknown as PricingRepository,
+      { resolve },
+    );
+
+    // T1 - 1ms -> 404
+    await expect(
+      service.sku('SKU-HIST', undefined, new Date(t1.getTime() - 1), true),
+    ).rejects.toMatchObject({ code: 'PRECIO_NO_ENCONTRADO' });
+    // T1 exacto (inclusive) -> 100.00, v1
+    await expect(
+      service.sku('SKU-HIST', 'RETAIL', t1, true),
+    ).resolves.toMatchObject({
+      precio_regular: 100,
+      price_version: 1,
+      channel_id: null,
+    });
+    // T2 - 1ms -> 100.00, v1
+    await expect(
+      service.sku('SKU-HIST', undefined, new Date(t2.getTime() - 1), true),
+    ).resolves.toMatchObject({ precio_regular: 100, price_version: 1 });
+    // T2 exacto -> 120.00, v2 (incluso con active=false si historical=true)
+    await expect(
+      service.sku('SKU-HIST', 'RETAIL', t2, true),
+    ).resolves.toMatchObject({ precio_regular: 120, price_version: 2 });
+    // Consulta actual (historical=false) con SKU inactivo sigue rechazando con 404
+    await expect(
+      service.sku('SKU-HIST', 'RETAIL', t2, false),
+    ).rejects.toMatchObject({ status: 404, code: 'PRECIO_NO_ENCONTRADO' });
+  });
   it.each([undefined, 'RETAIL'] as const)(
     'no publica UUID ni convierte inconsistencias en vacío (canal %s)',
     async (channel) => {

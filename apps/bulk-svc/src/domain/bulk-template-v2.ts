@@ -1091,6 +1091,41 @@ export function createBulkTemplateCsv(): Buffer {
   return Buffer.from(`${headers.join(',')}\r\n`, 'utf8');
 }
 
+function exampleBulkTemplateRow(): string[] {
+  return [
+    'ALTA',
+    '',
+    '',
+    'EJEMPLO-001',
+    '',
+    'Producto de ejemplo',
+    'Descripción de ejemplo del producto',
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+    '00000000-0000-4000-8000-000000000003',
+    'false',
+    '49.90',
+    '[]',
+    '',
+    '',
+    process.env.BULK_DEFAULT_LOCATION_ID ? '10' : '0',
+  ];
+}
+
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) return `"${value.replaceAll('"', '""')}"`;
+  return value;
+}
+
+export function createBulkTemplateExampleCsv(): Buffer {
+  const row = exampleBulkTemplateRow().map(escapeCsvCell).join(',');
+  return Buffer.from(`${headers.join(',')}\r\n${row}\r\n`, 'utf8');
+}
+
+export function createBulkTemplateExampleXlsx(): Buffer {
+  return createBulkTemplateXlsx([exampleBulkTemplateRow()]);
+}
+
 function zipStored(entries: Array<{ name: string; content: Buffer }>): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];

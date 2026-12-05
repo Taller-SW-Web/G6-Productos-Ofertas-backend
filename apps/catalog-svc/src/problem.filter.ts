@@ -75,11 +75,21 @@ export class ProblemFilter implements ExceptionFilter {
                     'IMAGEN_INVALIDA',
                   ].includes(String(supplied))
                 ? String(supplied)
-                : status === 400 || status === 413
-                  ? 'VALIDACION'
-                  : status === 503
-                    ? 'SERVICIO_NO_DISPONIBLE'
-                    : 'ERROR_INTERNO';
+                : status === 415
+                  ? String(supplied) === 'TIPO_ARCHIVO_NO_SOPORTADO'
+                    ? 'TIPO_ARCHIVO_NO_SOPORTADO'
+                    : 'VALIDACION'
+                  : status === 413
+                    ? String(supplied) === 'ARCHIVO_EXCEDE_LIMITE'
+                      ? 'ARCHIVO_EXCEDE_LIMITE'
+                      : 'VALIDACION'
+                    : status === 400
+                      ? String(supplied) === 'ARCHIVO_INVALIDO'
+                        ? 'ARCHIVO_INVALIDO'
+                        : 'VALIDACION'
+                      : status === 503
+                        ? 'SERVICIO_NO_DISPONIBLE'
+                        : 'ERROR_INTERNO';
     const established = response.getHeader('X-Correlation-Id');
     const id = correlationId(
       isCorrelationId(established)

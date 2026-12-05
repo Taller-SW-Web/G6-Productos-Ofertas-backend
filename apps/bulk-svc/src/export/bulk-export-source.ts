@@ -37,12 +37,31 @@ export interface ExportPage<T> {
   version: string | null;
 }
 
+export type BulkExportScope =
+  | 'RESULTADOS_FILTRADOS'
+  | 'CATALOGO_COMPLETO_AUTORIZADO';
+
+export interface BulkExportFilters {
+  q?: string;
+  estado?: 'BORRADOR' | 'ACTIVO' | 'INACTIVO';
+  categoriaId?: string;
+  marcaId?: string;
+  tipoProductoIdsIncluidos?: string[];
+  tipoProductoIdsExcluidos?: string[];
+}
+
+export interface BulkExportCatalogOptions {
+  scope?: BulkExportScope;
+  filters?: BulkExportFilters;
+}
+
 /** Internal application port. Production must bind a contract-approved adapter. */
 export interface BulkExportSource {
   catalog(
     cursor: string | null,
     limit: number,
     signal: AbortSignal,
+    options?: BulkExportCatalogOptions,
   ): Promise<ExportPage<ExportCatalogRecord>>;
   pricing(
     cursor: string | null,
