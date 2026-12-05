@@ -184,6 +184,7 @@ describe('catalog Drizzle schema', () => {
         'variant_id',
         'created_at',
         'associated_at',
+        'cleanup_claimed_at',
       ],
       product_attribute_values: [
         'id',
