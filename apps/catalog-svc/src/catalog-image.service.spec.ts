@@ -500,4 +500,48 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       response: { code: 'IMAGEN_INVALIDA' },
     });
   });
+
+  it('bloquea nuevas URLs externas y activación cuando falta 0006 pero el entorno H6 exige almacenamiento administrado', async () => {
+    const prev = process.env.CATALOG_MANAGED_IMAGES_REQUIRED;
+    process.env.CATALOG_MANAGED_IMAGES_REQUIRED = 'true';
+    try {
+      const storage = {
+        putObject: vi.fn(),
+        removeObject: vi.fn(),
+      } as unknown as CatalogImageStorageService;
+      const service = new CatalogImageService(
+        { run: vi.fn() } as unknown as CatalogTransactionManager,
+        storage,
+      );
+      const txWithout0006 = {
+        execute: vi.fn(async () => ({ rows: [{ present: null }] })),
+      };
+
+      await expect(
+        service.resolveProductImages(
+          txWithout0006 as never,
+          'gestor-h6',
+          '11111111-1111-4111-8111-111111111111',
+          [{ url: 'https://external.example/new.png', principal: true }],
+        ),
+      ).rejects.toMatchObject({
+        status: 422,
+        response: { code: 'IMAGEN_INVALIDA' },
+      });
+
+      await expect(
+        service.areImagesVerified(
+          txWithout0006 as never,
+          { productId: '11111111-1111-4111-8111-111111111111' },
+          ['https://external.example/new.png'],
+        ),
+      ).resolves.toBe(false);
+    } finally {
+      if (prev === undefined) {
+        delete process.env.CATALOG_MANAGED_IMAGES_REQUIRED;
+      } else {
+        process.env.CATALOG_MANAGED_IMAGES_REQUIRED = prev;
+      }
+    }
+  });
 });

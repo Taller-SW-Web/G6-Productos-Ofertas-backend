@@ -482,5 +482,19 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
     ).resolves.toMatchObject({ variant_id: variantId, status: 'ACTIVA' });
 
     expect(managedImages.areImagesVerified).not.toHaveBeenCalled();
+
+    // Idempotente sobre estados ya ACTIVOS históricos no debe fallar ni exigir 0006
+    await expect(
+      service.state(
+        validProductId,
+        undefined,
+        'activate',
+        { catalogVersion: 1 },
+        actor,
+      ),
+    ).resolves.toMatchObject({ product_id: validProductId, status: 'ACTIVO' });
+    await expect(
+      service.state(validProductId, variantId, 'activate', {}, actor),
+    ).resolves.toMatchObject({ variant_id: variantId, status: 'ACTIVA' });
   });
 });

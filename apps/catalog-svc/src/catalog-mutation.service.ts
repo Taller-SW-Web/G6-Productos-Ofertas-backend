@@ -983,7 +983,24 @@ export class CatalogMutationService {
               ...aggregate.attributes,
               ...aggregate.children.flatMap((c) => c.attributes),
             ]);
-            await this.validate(tx, aggregate, actor, variantId);
+            const historicalActive = {
+              productUrls:
+                aggregate.estado === 'ACTIVO'
+                  ? new Set(aggregate.images.map((img) => img.url))
+                  : undefined,
+              variantUrls: new Map(
+                aggregate.children
+                  .filter((c) => c.estado === 'ACTIVA')
+                  .map((c) => [c.id, new Set(c.images.map((img) => img.url))]),
+              ),
+            };
+            await this.validate(
+              tx,
+              aggregate,
+              actor,
+              variantId,
+              historicalActive,
+            );
           }
           return child ? presentVariant(child) : presentProduct(aggregate);
         }
