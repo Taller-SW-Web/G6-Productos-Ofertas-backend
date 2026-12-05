@@ -29,6 +29,7 @@ export class CatalogBulkExportController {
       'modo',
       'q',
       'estado',
+      'tieneVariantes',
       'categoriaId',
       'marcaId',
       'tipoProductoIdsIncluidos',

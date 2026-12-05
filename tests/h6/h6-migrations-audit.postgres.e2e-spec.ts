@@ -502,4 +502,111 @@ describe('H6: ejecución real de migraciones y rollbacks en PostgreSQL 17 descar
       ),
     ).toBe(true);
   }, 120_000);
+
+  it('aplica, valida RLS/permisos/constraints, revierte y reaplica las nuevas migraciones H6 de Catalog (0006) y Bulk (0013)', () => {
+    const h6NewSteps = [
+      {
+        owner: 'po_catalog_owner',
+        up: 'apps/catalog-svc/migrations/0006_catalog_managed_images.sql',
+        down: 'apps/catalog-svc/migrations/rollback/0006_catalog_managed_images.sql',
+      },
+      {
+        owner: 'po_bulk_owner',
+        up: 'apps/bulk-svc/migrations/0013_export_scope_filters.sql',
+        down: 'apps/bulk-svc/migrations/rollback/0013_export_scope_filters.sql',
+      },
+    ] as const;
+
+    for (const step of h6NewSteps) {
+      runAsOwner(step.owner, step.up, true);
+    }
+
+    // 1. Verificar RLS y tabla catalog.catalog_managed_images + permisos mínimos catalog_app (SELECT, INSERT, UPDATE; NO DELETE)
+    const tableRls = psql(
+      `SELECT c.relrowsecurity::text || '|' || string_agg(p.policyname, ',')
+       FROM pg_class c
+       JOIN pg_namespace n ON n.oid = c.relnamespace
+       LEFT JOIN pg_policies p ON p.schemaname = n.nspname AND p.tablename = c.relname
+       WHERE n.nspname = 'catalog' AND c.relname = 'catalog_managed_images'
+       GROUP BY c.relrowsecurity;`,
+    );
+    expect(tableRls).toBe('true|catalog_managed_images_runtime');
+
+    // Otorgar USAGE de esquema catalog a catalog_app como en runtime y verificar permisos DML
+    psql(`GRANT USAGE ON SCHEMA catalog TO catalog_app;`);
+    const privs = psql(
+      `SELECT string_agg(privilege_type, ',' ORDER BY privilege_type)
+       FROM information_schema.role_table_grants
+       WHERE grantee = 'catalog_app'
+         AND table_schema = 'catalog'
+         AND table_name = 'catalog_managed_images';`,
+    );
+    expect(privs).toBe('INSERT,SELECT,UPDATE');
+
+    const imgId = '60000000-0000-4000-8000-000000000001';
+    const h64 = 'b'.repeat(64);
+    psql(`SET ROLE catalog_app;
+      INSERT INTO catalog.catalog_managed_images
+        (id, object_path, public_url, mime_type, size_bytes, sha256, actor_sub, idempotency_key)
+      VALUES
+        ('${imgId}', 'products/actor1/${imgId}.png', 'https://assets.local.test/catalog/products/actor1/${imgId}.png', 'image/png', 128, '${h64}', 'actor-1', 'idem-pg17-1');
+      UPDATE catalog.catalog_managed_images SET status = 'ASOCIADA', associated_at = now() WHERE id = '${imgId}';
+      DO $neg$ BEGIN
+        BEGIN
+          DELETE FROM catalog.catalog_managed_images WHERE id = '${imgId}';
+          RAISE EXCEPTION 'expected DELETE on catalog_managed_images to be denied for catalog_app';
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+      END $neg$;`);
+    expect(
+      psql(
+        `SELECT status FROM catalog.catalog_managed_images WHERE id = '${imgId}';`,
+      ),
+    ).toBe('ASOCIADA');
+
+    // 2. Verificar scope/filters y chk_export_jobs_scope en bulk.export_jobs
+    psql(`SET ROLE po_bulk_owner;
+      INSERT INTO bulk.export_jobs
+        (export_id, format, status, owner_sub, correlation_id, scope, filters)
+      VALUES
+        ('60000000-0000-4000-8000-000000000010', 'CSV', 'QUEUED', 'gestor-1', '60000000-0000-4000-8000-000000000011',
+         'RESULTADOS_FILTRADOS', '{"tieneVariantes":false}'::jsonb);
+      DO $neg$ BEGIN
+        BEGIN
+          INSERT INTO bulk.export_jobs
+            (export_id, format, status, owner_sub, correlation_id, scope)
+          VALUES
+            ('60000000-0000-4000-8000-000000000012', 'CSV', 'QUEUED', 'gestor-1', '60000000-0000-4000-8000-000000000013',
+             'ALCANCE_NO_PERMITIDO');
+          RAISE EXCEPTION 'expected chk_export_jobs_scope to reject invalid scope';
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+      END $neg$;`);
+
+    // 3. Rollback completo de 0006 y 0013
+    for (const step of [...h6NewSteps].reverse()) {
+      runAsOwner(step.owner, step.down, true);
+    }
+    expect(
+      psql(`SELECT coalesce(to_regclass('catalog.catalog_managed_images')::text, 'NONE');`),
+    ).toBe('NONE');
+    expect(
+      psql(
+        `SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'bulk' AND table_name = 'export_jobs' AND column_name IN ('scope', 'filters');`,
+      ),
+    ).toBe('0');
+
+    // 4. Reaplicación limpia tras rollback
+    for (const step of h6NewSteps) {
+      runAsOwner(step.owner, step.up, true);
+    }
+    expect(
+      psql(`SELECT to_regclass('catalog.catalog_managed_images')::text;`),
+    ).toBe('catalog.catalog_managed_images');
+    expect(
+      psql(
+        `SELECT count(*)::text FROM information_schema.columns WHERE table_schema = 'bulk' AND table_name = 'export_jobs' AND column_name IN ('scope', 'filters');`,
+      ),
+    ).toBe('2');
+  }, 120_000);
 });

@@ -1092,6 +1092,15 @@ export function createBulkTemplateCsv(): Buffer {
 }
 
 function exampleBulkTemplateRow(): string[] {
+  const categoryId =
+    process.env.BULK_TEMPLATE_EXAMPLE_CATEGORY_ID ??
+    '00000000-0000-4000-8000-000000000001';
+  const brandId =
+    process.env.BULK_TEMPLATE_EXAMPLE_BRAND_ID ??
+    '00000000-0000-4000-8000-000000000002';
+  const productTypeId =
+    process.env.BULK_TEMPLATE_EXAMPLE_TYPE_ID ??
+    '00000000-0000-4000-8000-000000000003';
   return [
     'ALTA',
     '',
@@ -1099,10 +1108,10 @@ function exampleBulkTemplateRow(): string[] {
     'EJEMPLO-001',
     '',
     'Producto de ejemplo',
-    'Descripción de ejemplo del producto',
-    '00000000-0000-4000-8000-000000000001',
-    '00000000-0000-4000-8000-000000000002',
-    '00000000-0000-4000-8000-000000000003',
+    'Producto de ejemplo — sustituir categoria_id, marca_id y tipo_producto_id por UUIDs activos de Taxonomia',
+    categoryId,
+    brandId,
+    productTypeId,
     'false',
     '49.90',
     '[]',

@@ -499,3 +499,200 @@ describe('JWT técnico solo para operationIds comerciales autorizados', () => {
     },
   );
 });
+
+describe('G6-08: actualizar precio -> consultar vigencia histórica refleja nuevo precio', () => {
+  it('persiste nueva vigencia via PricingMutations.update y CommercialPrices.sku(..., at, true) devuelve la vigencia correspondiente a cada instante', async () => {
+    const { PricingMutations } = await import(
+      '../application/pricing-mutations.js'
+    );
+    const { prices, priceValidities } = await import(
+      '../persistence/pricing.schema.js'
+    );
+
+    const productId = randomUUID();
+    const sku = 'SKU-HIST-G608';
+    const tCreate = new Date('2026-01-01T00:00:00.000Z');
+    const tBeforeUpdate = new Date('2026-01-15T00:00:00.000Z');
+    const tUpdate = new Date('2026-02-01T00:00:00.000Z');
+    const tAfterUpdate = new Date('2026-02-10T00:00:00.000Z');
+
+    type StoredPrice = {
+      id: string;
+      productId: string | null;
+      sku: string | null;
+      channelId: string | null;
+      priceVersion: bigint;
+    };
+    type StoredValidity = {
+      id: string;
+      priceId: string;
+      precioRegular: string;
+      precioOferta: string | null;
+      currency: string;
+      motivoCambio: string;
+      usuarioId: string | null;
+      validFrom: Date;
+      validUntil: Date | null;
+      priceVersion: bigint;
+      isCancelled: boolean;
+    };
+
+    const storedPrices: StoredPrice[] = [];
+    const storedValidities: StoredValidity[] = [];
+
+    const tx = {
+      execute: vi.fn(async () => ({ rows: [{ accepted: false }] })),
+      select: vi.fn(() => ({
+        from: vi.fn((table: unknown) => ({
+          where: vi.fn((_whereClause: unknown) => {
+            if (table === prices) {
+              return {
+                for: vi.fn(async () => [...storedPrices]),
+              };
+            }
+            if (table === priceValidities) {
+              const targetPriceId = storedPrices[0]?.id;
+              return Promise.resolve(
+                storedValidities.filter((v) => v.priceId === targetPriceId),
+              );
+            }
+            return Promise.resolve([]);
+          }),
+        })),
+      })),
+      insert: vi.fn((table: unknown) => ({
+        values: vi.fn((vals: Record<string, unknown>) => {
+          const runInsert = () => {
+            if (table === prices) {
+              const row: StoredPrice = {
+                id: randomUUID(),
+                productId: (vals.productId as string | null) ?? null,
+                sku: (vals.sku as string | null) ?? null,
+                channelId: (vals.channelId as string | null) ?? null,
+                priceVersion: 1n,
+              };
+              storedPrices.push(row);
+              return [row];
+            }
+            if (table === priceValidities) {
+              const row: StoredValidity = {
+                id: randomUUID(),
+                priceId: String(vals.priceId),
+                precioRegular: String(vals.precioRegular),
+                precioOferta:
+                  vals.precioOferta == null ? null : String(vals.precioOferta),
+                currency: String(vals.currency),
+                motivoCambio: String(vals.motivoCambio),
+                usuarioId:
+                  vals.usuarioId == null ? null : String(vals.usuarioId),
+                validFrom: vals.validFrom as Date,
+                validUntil: (vals.validUntil as Date | null) ?? null,
+                priceVersion: vals.priceVersion as bigint,
+                isCancelled: Boolean(vals.isCancelled),
+              };
+              storedValidities.push(row);
+              return [row];
+            }
+            return [vals];
+          };
+          return {
+            onConflictDoNothing: vi.fn(() => ({
+              returning: vi.fn(async () => runInsert()),
+            })),
+            returning: vi.fn(async () => runInsert()),
+          };
+        }),
+      })),
+      update: vi.fn((table: unknown) => ({
+        set: vi.fn((patch: Record<string, unknown>) => ({
+          where: vi.fn((_whereClause: unknown) => {
+            if (table === prices) {
+              return {
+                returning: vi.fn(async () => {
+                  const row = storedPrices[0];
+                  if (!row) return [];
+                  row.priceVersion = patch.priceVersion as bigint;
+                  return [row];
+                }),
+              };
+            }
+            if (table === priceValidities) {
+              // Cerrar únicamente vigencias anteriores abiertas
+              for (const v of storedValidities) {
+                if (v.validUntil === null && patch.validUntil instanceof Date) {
+                  v.validUntil = patch.validUntil;
+                }
+              }
+              return Promise.resolve([]);
+            }
+            return Promise.resolve([]);
+          }),
+        })),
+      })),
+    };
+
+    const repository = {
+      transaction: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+      readCandidates: vi.fn(async () => {
+        const header = storedPrices[0];
+        if (!header) return [];
+        return [
+          {
+            target: { productId, sku: null },
+            channelId: header.channelId,
+            priceVersion: header.priceVersion,
+            validities: storedValidities.map((v) => ({ ...v })),
+          },
+        ];
+      }),
+    };
+
+    const mutations = new PricingMutations(repository as never);
+    const commercial = new CommercialPrices(repository as never, {
+      resolve: vi.fn(async () => ({
+        sku,
+        productId,
+        isVariant: false,
+        active: true,
+        eligible: true,
+      })),
+    });
+
+    await mutations.update(
+      { productId },
+      null,
+      {
+        precioRegular: '15.00',
+        accionPrecioOferta: 'CONSERVAR',
+        currency: 'PEN',
+        motivoCambio: 'Precio inicial',
+        usuarioId: 'gestor-1',
+      },
+      0n,
+      tCreate,
+      [],
+    );
+
+    await mutations.update(
+      { productId },
+      null,
+      {
+        precioRegular: '24.90',
+        accionPrecioOferta: 'CONSERVAR',
+        currency: 'PEN',
+        motivoCambio: 'Actualizacion de precio G6-08',
+        usuarioId: 'gestor-1',
+      },
+      1n,
+      tUpdate,
+      [],
+    );
+
+    const historicalBefore = await commercial.sku(sku, undefined, tBeforeUpdate, true);
+    const historicalAfter = await commercial.sku(sku, undefined, tAfterUpdate, true);
+    expect(historicalBefore.precio_regular).toBe(15);
+    expect(historicalAfter.precio_regular).toBe(24.9);
+    expect(historicalAfter.valid_from).toBe(tUpdate.toISOString());
+    expect(historicalAfter.price_version).toBe(2);
+  });
+});

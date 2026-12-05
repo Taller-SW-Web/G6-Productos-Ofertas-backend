@@ -310,6 +310,7 @@ export class CatalogQueryRepository {
       pagina,
       tamanio,
       estado,
+      tieneVariantes,
       categoriaId,
       marcaId,
       q,
@@ -324,6 +325,9 @@ export class CatalogQueryRepository {
           '%';
     const condition = and(
       estado === undefined ? undefined : eq(products.estado, estado),
+      tieneVariantes === undefined
+        ? undefined
+        : eq(products.tiene_variantes, tieneVariantes),
       categoriaId === undefined
         ? undefined
         : eq(products.categoria_id, categoriaId),

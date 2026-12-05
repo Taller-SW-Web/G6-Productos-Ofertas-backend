@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -15,7 +15,7 @@ function crc32(data: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function makeTinyPng(): Buffer {
+function makeTinyPng(rgb: readonly [number, number, number] = [255, 0, 0]): Buffer {
   const chunk = (type: string, body: Buffer) => {
     const len = Buffer.alloc(4);
     len.writeUInt32BE(body.length, 0);
@@ -30,7 +30,7 @@ function makeTinyPng(): Buffer {
   ihdr.writeUInt32BE(1, 4);
   ihdr[8] = 8;
   ihdr[9] = 2;
-  const idat = deflateSync(Buffer.from([0, 255, 0, 0]));
+  const idat = deflateSync(Buffer.from([0, rgb[0], rgb[1], rgb[2]]));
   return Buffer.concat([
     sig,
     chunk('IHDR', ihdr),
@@ -126,19 +126,155 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     });
     expect(replay.imageId).toBe(first.imageId);
 
-    // Conflicto mismo key con otro contenido -> 409 IDEMPOTENCY_CONFLICT
-    const altPng = makeTinyPng();
-    altPng[altPng.length - 1] ^= 0; // misma carga? modifiquemos solo si sha difiere:
+    // Conflicto: misma key y actor con contenido diferente -> 409 IDEMPOTENCY_CONFLICT sin objeto extra
+    const otherPng = makeTinyPng([0, 255, 0]);
     await expect(
       service.upload({
         file: {
-          buffer: Buffer.concat([png]),
+          buffer: otherPng,
           mimetype: 'image/png',
         },
         actorSub: 'gestor-1',
-        idempotencyKey: 'img-idem-2',
+        idempotencyKey: 'img-idem-1',
       }),
-    ).resolves.toBeDefined();
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+
+    const actorDir = first.objectPath.split('/').slice(0, 2).join('/');
+    expect(await readdir(join(tempDir, actorDir))).toHaveLength(1);
+  });
+
+  it('resuelve carrera concurrente con misma key/contenido eliminando objeto duplicado', async () => {
+    const png = makeTinyPng([10, 20, 30]);
+    const storage = new CatalogImageStorageService();
+    const removeSpy = vi.spyOn(storage, 'removeObject');
+    const storedRows: Array<Record<string, unknown>> = [];
+    let initialReads = 0;
+
+    const tx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(async () => {
+              // Simula dos solicitudes leyendo antes de cualquier commit inicial
+              if (initialReads < 2) {
+                initialReads += 1;
+                return [];
+              }
+              return storedRows.slice(0, 1);
+            }),
+          })),
+        })),
+      })),
+      insert: vi.fn(() => ({
+        values: vi.fn((vals: Record<string, unknown>) => ({
+          onConflictDoNothing: vi.fn(() => ({
+            returning: vi.fn(async () => {
+              if (storedRows.length === 0) {
+                storedRows.push(vals);
+                return [vals];
+              }
+              return [];
+            }),
+          })),
+        })),
+      })),
+    };
+    const transactions = {
+      run: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    } as unknown as CatalogTransactionManager;
+
+    const service = new CatalogImageService(transactions, storage);
+    const [a, b] = await Promise.all([
+      service.upload({
+        file: { buffer: png, mimetype: 'image/png' },
+        actorSub: 'gestor-race-1',
+        idempotencyKey: 'img-race-same',
+      }),
+      service.upload({
+        file: { buffer: png, mimetype: 'image/png' },
+        actorSub: 'gestor-race-1',
+        idempotencyKey: 'img-race-same',
+      }),
+    ]);
+
+    expect(a.imageId).toBe(b.imageId);
+    expect(a.objectPath).toBe(b.objectPath);
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    const actorDir = a.objectPath.split('/').slice(0, 2).join('/');
+    expect(await readdir(join(tempDir, actorDir))).toEqual([
+      a.objectPath.split('/').pop(),
+    ]);
+  });
+
+  it('rechaza con 409 carrera concurrente de misma key y contenido diferente limpiando objeto sobrante', async () => {
+    const redPng = makeTinyPng([255, 0, 0]);
+    const bluePng = makeTinyPng([0, 0, 255]);
+    const storage = new CatalogImageStorageService();
+    const removeSpy = vi.spyOn(storage, 'removeObject');
+    const storedRows: Array<Record<string, unknown>> = [];
+    let initialReads = 0;
+
+    const tx = {
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(async () => {
+              if (initialReads < 2) {
+                initialReads += 1;
+                return [];
+              }
+              return storedRows.slice(0, 1);
+            }),
+          })),
+        })),
+      })),
+      insert: vi.fn(() => ({
+        values: vi.fn((vals: Record<string, unknown>) => ({
+          onConflictDoNothing: vi.fn(() => ({
+            returning: vi.fn(async () => {
+              if (storedRows.length === 0) {
+                storedRows.push(vals);
+                return [vals];
+              }
+              return [];
+            }),
+          })),
+        })),
+      })),
+    };
+    const transactions = {
+      run: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    } as unknown as CatalogTransactionManager;
+
+    const service = new CatalogImageService(transactions, storage);
+    const results = await Promise.allSettled([
+      service.upload({
+        file: { buffer: redPng, mimetype: 'image/png' },
+        actorSub: 'gestor-race-2',
+        idempotencyKey: 'img-race-diff',
+      }),
+      service.upload({
+        file: { buffer: bluePng, mimetype: 'image/png' },
+        actorSub: 'gestor-race-2',
+        idempotencyKey: 'img-race-diff',
+      }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      status: 409,
+      response: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    const winner = (fulfilled[0] as PromiseFulfilledResult<{ objectPath: string }>).value;
+    const actorDir = winner.objectPath.split('/').slice(0, 2).join('/');
+    expect(await readdir(join(tempDir, actorDir))).toHaveLength(1);
   });
 
   it('limpia únicamente huérfanas PENDIENTE expiradas sin tocar ASOCIADA', async () => {

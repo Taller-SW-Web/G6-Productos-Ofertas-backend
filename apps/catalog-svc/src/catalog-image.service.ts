@@ -129,11 +129,11 @@ export class CatalogImageService {
         });
       });
       if (row.id !== imageId) {
-        // An idempotent concurrent request already stored the canonical object.
-        await this.storage.removeObject(objectPath);
         if (row.sha256 !== sha256) {
           catalogError(409, 'IDEMPOTENCY_CONFLICT');
         }
+        // An idempotent concurrent request already stored the canonical object.
+        await this.storage.removeObject(objectPath);
       }
       return {
         imageId: row.id,
@@ -162,6 +162,7 @@ export class CatalogImageService {
     actorSub: string | undefined,
     productId: string,
     items: readonly { imageId?: string; url?: string; principal: boolean }[],
+    existingUrls: ReadonlySet<string> = new Set(),
   ): Promise<Array<{ url: string; principal: boolean }>> {
     if (!items.length) return [];
     const hasTable = await this.hasManagedImagesTable(tx);
@@ -203,24 +204,20 @@ export class CatalogImageService {
           .limit(1);
         if (byUrl) {
           if (
-            byUrl.status === 'HUERFANA_ELIMINADA' ||
-            (actorSub && byUrl.actor_sub !== actorSub && byUrl.status === 'PENDIENTE') ||
-            (byUrl.product_id !== null && byUrl.product_id !== productId) ||
-            byUrl.variant_id !== null
+            byUrl.status === 'ASOCIADA' &&
+            byUrl.product_id === productId &&
+            byUrl.variant_id === null
           ) {
-            catalogError(422, 'IMAGEN_INVALIDA');
+            resolved.push({ url: byUrl.public_url, principal: item.principal });
+            continue;
           }
-          if (byUrl.status === 'PENDIENTE') {
-            await tx
-              .update(catalogManagedImages)
-              .set({
-                status: 'ASOCIADA',
-                product_id: productId,
-                associated_at: new Date(),
-              })
-              .where(eq(catalogManagedImages.id, byUrl.id));
-          }
+          // Unassociated PENDIENTE, deleted, or foreign-owned objects must be linked by imageId.
+          catalogError(422, 'IMAGEN_INVALIDA');
         }
+      }
+      // Preserve existing historical image references on edits only; reject new arbitrary URLs.
+      if (!existingUrls.has(item.url)) {
+        catalogError(422, 'IMAGEN_INVALIDA');
       }
       resolved.push({ url: item.url, principal: item.principal });
     }
@@ -233,6 +230,7 @@ export class CatalogImageService {
     productId: string,
     variantId: string,
     input: { imageId?: string; imagenUrl?: string },
+    existingUrls: ReadonlySet<string> = new Set(),
   ): Promise<string | undefined> {
     if (!input.imageId && !input.imagenUrl) return undefined;
     const hasTable = await this.hasManagedImagesTable(tx);
@@ -270,26 +268,51 @@ export class CatalogImageService {
         .limit(1);
       if (byUrl) {
         if (
-          byUrl.status === 'HUERFANA_ELIMINADA' ||
-          (actorSub && byUrl.actor_sub !== actorSub && byUrl.status === 'PENDIENTE') ||
-          (byUrl.variant_id !== null && byUrl.variant_id !== variantId)
+          byUrl.status === 'ASOCIADA' &&
+          byUrl.product_id === productId &&
+          byUrl.variant_id === variantId
         ) {
-          catalogError(422, 'IMAGEN_INVALIDA');
+          return byUrl.public_url;
         }
-        if (byUrl.status === 'PENDIENTE') {
-          await tx
-            .update(catalogManagedImages)
-            .set({
-              status: 'ASOCIADA',
-              product_id: productId,
-              variant_id: variantId,
-              associated_at: new Date(),
-            })
-            .where(eq(catalogManagedImages.id, byUrl.id));
-        }
+        catalogError(422, 'IMAGEN_INVALIDA');
       }
     }
+    if (!input.imagenUrl || !existingUrls.has(input.imagenUrl)) {
+      catalogError(422, 'IMAGEN_INVALIDA');
+    }
     return input.imagenUrl;
+  }
+
+  async areImagesVerified(
+    tx: CatalogTransaction,
+    scope: { productId: string; variantId?: string | null },
+    urls: readonly string[],
+  ): Promise<boolean> {
+    if (!urls.length) return false;
+    if (!(await this.hasManagedImagesTable(tx))) return false;
+    const rows = await tx
+      .select({
+        public_url: catalogManagedImages.public_url,
+        variant_id: catalogManagedImages.variant_id,
+      })
+      .from(catalogManagedImages)
+      .where(
+        and(
+          eq(catalogManagedImages.product_id, scope.productId),
+          eq(catalogManagedImages.status, 'ASOCIADA'),
+          inArray(catalogManagedImages.public_url, [...urls]),
+        ),
+      );
+    const verifiedUrls = new Set(
+      rows
+        .filter((row) =>
+          scope.variantId
+            ? row.variant_id === scope.variantId
+            : row.variant_id === null,
+        )
+        .map((row) => row.public_url),
+    );
+    return urls.every((url) => verifiedUrls.has(url));
   }
 
   /** Removes only confirmed unassociated PENDIENTE uploads older than ttlMs. */

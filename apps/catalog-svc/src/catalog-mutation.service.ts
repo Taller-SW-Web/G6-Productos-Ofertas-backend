@@ -53,7 +53,6 @@ import {
 } from './catalog-messages.js';
 import {
   catalogError,
-  isUri,
   parseMutation,
   type MutationInput,
   type MutationKind,
@@ -278,7 +277,24 @@ export class CatalogMutationService {
       (c) => c.dependency === dependency && c.sku === sku,
     )?.state ?? 'PENDING') as PreparationStatus;
   }
+  private async hasVerifiedImages(
+    tx: CatalogTransaction,
+    scope: { productId: string; variantId?: string | null },
+    images: ReadonlyArray<{ url: string; verified?: boolean }>,
+  ): Promise<boolean> {
+    if (!images.length) return false;
+    if (this.managedImages) {
+      return this.managedImages.areImagesVerified(
+        tx,
+        scope,
+        images.map((i) => i.url),
+      );
+    }
+    return images.every((i) => Boolean(i.verified));
+  }
+
   private async validate(
+    tx: CatalogTransaction,
     aggregate: CatalogAggregate,
     actor: Actor,
     onlyVariant?: string,
@@ -296,12 +312,15 @@ export class CatalogMutationService {
         actor.authorization,
         actor.correlationId,
       );
+      const imageVerified = await this.hasVerifiedImages(
+        tx,
+        { productId: aggregate.id, variantId: child.id },
+        child.images,
+      );
       return canActivateVariant(aggregate.tiene_variantes, {
         skuAndCombinationValid: child.sku.length > 0,
         attributesAndImageValid:
-          child.attributes.some((a) => a.es_identificador) &&
-          child.images.length > 0 &&
-          child.images.every((i) => isUri(i.url)),
+          child.attributes.some((a) => a.es_identificador) && imageVerified,
         physicalProfile: domainProfile(child.profile),
         inventoryStatus: this.status(aggregate, 'INVENTORY', child.sku),
       });
@@ -322,14 +341,17 @@ export class CatalogMutationService {
         actor.authorization,
         actor.correlationId,
       );
+    const productImageVerified = await this.hasVerifiedImages(
+      tx,
+      { productId: aggregate.id },
+      aggregate.images,
+    );
     if (
       !canActivateProduct({
         minimumDataValid: !!aggregate.nombre && !!aggregate.descripcion,
         mastersValid: true,
         requiredAttributesComplete: true,
-        imageValid:
-          aggregate.images.length > 0 &&
-          aggregate.images.every((i) => isUri(i.url)),
+        imageValid: productImageVerified,
         pricingStatus: this.status(aggregate, 'PRICING', aggregate.sku_base),
         hasVariants: aggregate.tiene_variantes,
         ...(aggregate.tiene_variantes
@@ -785,6 +807,7 @@ export class CatalogMutationService {
                     aggregate.id,
                     child.id,
                     { imageId: input.imageId, imagenUrl: input.imagenUrl },
+                    new Set(child.images.map((img) => img.url)),
                   )
                 : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
               : undefined;
@@ -820,6 +843,7 @@ export class CatalogMutationService {
                   actor.subject,
                   aggregate.id,
                   input.imagenes,
+                  new Set(aggregate.images.map((img) => img.url)),
                 )
               : input.imagenes.map((img) => {
                   if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');
@@ -858,8 +882,8 @@ export class CatalogMutationService {
             )[0];
         const final = await this.repository.aggregate(tx, parent!);
         if (child?.estado === 'ACTIVA')
-          await this.validate(final, actor, child.id);
-        if (final.estado === 'ACTIVO') await this.validate(final, actor);
+          await this.validate(tx, final, actor, child.id);
+        if (final.estado === 'ACTIVO') await this.validate(tx, final, actor);
         return variantId
           ? presentVariant(this.child(final, variantId))
           : presentProduct(final);
@@ -901,7 +925,7 @@ export class CatalogMutationService {
               ...aggregate.attributes,
               ...aggregate.children.flatMap((c) => c.attributes),
             ]);
-            await this.validate(aggregate, actor, variantId);
+            await this.validate(tx, aggregate, actor, variantId);
           }
           return child ? presentVariant(child) : presentProduct(aggregate);
         }
@@ -916,7 +940,7 @@ export class CatalogMutationService {
             ...aggregate.attributes,
             ...aggregate.children.flatMap((c) => c.attributes),
           ]);
-          await this.validate(aggregate, actor, variantId);
+          await this.validate(tx, aggregate, actor, variantId);
         }
         let parentState = aggregate.estado;
         if (child) {

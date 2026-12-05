@@ -44,6 +44,7 @@ export type BulkExportScope =
 export interface BulkExportFilters {
   q?: string;
   estado?: 'BORRADOR' | 'ACTIVO' | 'INACTIVO';
+  tieneVariantes?: boolean;
   categoriaId?: string;
   marcaId?: string;
   tipoProductoIdsIncluidos?: string[];

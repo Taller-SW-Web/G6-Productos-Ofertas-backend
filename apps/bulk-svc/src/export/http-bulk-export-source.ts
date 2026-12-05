@@ -226,6 +226,8 @@ export class HttpBulkExportSource implements BulkExportSource {
       const filters = options?.filters;
       if (filters?.q) params.set('q', filters.q);
       if (filters?.estado) params.set('estado', filters.estado);
+      if (filters?.tieneVariantes !== undefined)
+        params.set('tieneVariantes', String(filters.tieneVariantes));
       if (filters?.categoriaId) params.set('categoriaId', filters.categoriaId);
       if (filters?.marcaId) params.set('marcaId', filters.marcaId);
       if (filters?.tipoProductoIdsIncluidos?.length) {

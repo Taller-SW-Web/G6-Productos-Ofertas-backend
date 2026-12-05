@@ -3,6 +3,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { CatalogTransaction } from './database.js';
 import {
   activationChecks,
+  catalogManagedImages,
   inbox,
   masterBarriers,
   outbox,
@@ -43,11 +44,42 @@ export class PostgresCatalogWriteRepository {
       .select()
       .from(productAttributes)
       .where(eq(productAttributes.product_id, product.id));
-    const images = await tx
+    const rawImages = await tx
       .select()
       .from(productImages)
       .where(eq(productImages.product_id, product.id))
       .orderBy(asc(productImages.posicion), asc(productImages.id));
+    const managedTable = await tx.execute<{ present: string | null }>(
+      sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+    );
+    const managedRows = managedTable.rows[0]?.present
+      ? await tx
+          .select({
+            id: catalogManagedImages.id,
+            public_url: catalogManagedImages.public_url,
+            variant_id: catalogManagedImages.variant_id,
+          })
+          .from(catalogManagedImages)
+          .where(
+            and(
+              eq(catalogManagedImages.product_id, product.id),
+              eq(catalogManagedImages.status, 'ASOCIADA'),
+            ),
+          )
+      : [];
+    const managedProductByUrl = new Map(
+      managedRows
+        .filter((row) => row.variant_id === null)
+        .map((row) => [row.public_url, row.id]),
+    );
+    const images = rawImages.map((img) => {
+      const imageId = managedProductByUrl.get(img.url) ?? null;
+      return {
+        ...img,
+        imageId,
+        verified: imageId !== null,
+      };
+    });
     const profiles = async (
       column: 'product_id' | 'variant_id',
       id: string,
@@ -75,20 +107,34 @@ export class PostgresCatalogWriteRepository {
       .orderBy(asc(activationChecks.id))
       .for('update');
     const childData = [];
-    for (const child of children)
+    for (const child of children) {
+      const rawChildImages = await tx
+        .select()
+        .from(variantImages)
+        .where(eq(variantImages.variant_id, child.id))
+        .orderBy(asc(variantImages.posicion), asc(variantImages.id));
+      const managedVariantByUrl = new Map(
+        managedRows
+          .filter((row) => row.variant_id === child.id)
+          .map((row) => [row.public_url, row.id]),
+      );
       childData.push({
         ...child,
         attributes: await tx
           .select()
           .from(variantAttributes)
           .where(eq(variantAttributes.variant_id, child.id)),
-        images: await tx
-          .select()
-          .from(variantImages)
-          .where(eq(variantImages.variant_id, child.id))
-          .orderBy(asc(variantImages.posicion), asc(variantImages.id)),
+        images: rawChildImages.map((img) => {
+          const imageId = managedVariantByUrl.get(img.url) ?? null;
+          return {
+            ...img,
+            imageId,
+            verified: imageId !== null,
+          };
+        }),
         profile: await profiles('variant_id', child.id),
       });
+    }
     return {
       ...product,
       attributes,

@@ -700,6 +700,7 @@ function normalizeExportOptions(
   const allowedKeys = new Set([
     'q',
     'estado',
+    'tieneVariantes',
     'categoriaId',
     'marcaId',
     'tipoProductoIdsIncluidos',
@@ -712,6 +713,15 @@ function normalizeExportOptions(
     );
   }
   const filters: BulkExportFilters = {};
+  if (raw.tieneVariantes !== undefined) {
+    if (typeof raw.tieneVariantes !== 'boolean') {
+      throw new BulkDomainError(
+        'INVALID_INPUT',
+        'filtros.tieneVariantes debe ser booleano.',
+      );
+    }
+    filters.tieneVariantes = raw.tieneVariantes;
+  }
   if (raw.q !== undefined) {
     if (
       typeof raw.q !== 'string' ||

@@ -98,6 +98,7 @@ export class CatalogQueryService {
       'pagina',
       'tamanio',
       'estado',
+      'tieneVariantes',
       'q',
       'categoriaId',
       'marcaId',
