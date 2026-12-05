@@ -119,3 +119,15 @@ export const H6_ROUTES: readonly ContractRoute[] = [
     },
   },
 ];
+
+/** Extensiones de códigos Problem H6 aplicadas en runtime sin alterar CONTRACT_ROUTES H5 congelado. */
+export const H6_RUNTIME_RESPONSE_CODE_EXTENSIONS: Readonly<
+  Record<string, Readonly<Record<string, readonly string[]>>>
+> = {
+  crearProducto: { '422': ['IMAGEN_INVALIDA'] },
+  actualizarProducto: { '422': ['IMAGEN_INVALIDA'] },
+  crearVariante: { '422': ['IMAGEN_INVALIDA'] },
+  actualizarVariante: { '422': ['IMAGEN_INVALIDA'] },
+  crearCaracteristica: { '422': ['VALOR_LISTA_LIMITE_EXCEDIDO'] },
+  actualizarCaracteristica: { '422': ['VALOR_LISTA_LIMITE_EXCEDIDO'] },
+};

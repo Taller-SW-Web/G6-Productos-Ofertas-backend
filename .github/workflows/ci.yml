@@ -1002,7 +1002,7 @@ jobs:
       run: |
         set -euo pipefail
         npx vitest run apps/api-gateway/test/h6-contract-parity.spec.ts
-        node scripts/ci/check-combos-contract.mjs .ci/G6-Productos-Ofertas-docs-h6/contratos/http/openapi.yaml
+        node scripts/ci/check-combos-contract.mjs .ci/G6-Productos-Ofertas-docs-h6/contratos/http/openapi.yaml --include-h6
         python scripts/ci/check-bulk-export-contract.py .ci/G6-Productos-Ofertas-docs-h6
   seguridad_secretos:
     if: >-

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { CONTRACT_ROUTES } from '../src/routing/contract-routes.js';
 import { G5_H5_ROUTES } from '../src/routing/g5-h5-routes.js';
 import { H6_ROUTES } from '../src/routing/h6-routes.js';
+import { matchContractRoute } from '../src/routing/gateway-proxy.js';
 
 interface ParsedOpenApiOp {
   method: string;
@@ -34,6 +35,15 @@ describe('Gateway parity with coordinated H6 OpenAPI operations', () => {
       (route) => `${route.method} ${route.path.replace(/\{[^}]+\}/g, '{}')}`,
     );
     expect(new Set(patternKeys).size).toBe(patternKeys.length);
+  });
+
+  it('enriches runtime Gateway route matching with H6 422 problem codes (IMAGEN_INVALIDA) without mutating frozen CONTRACT_ROUTES', () => {
+    const matched = matchContractRoute('POST', '/api/v1/productos');
+    expect(matched?.responses['422']?.codes).toContain('IMAGEN_INVALIDA');
+    const frozen = CONTRACT_ROUTES.find(
+      (route) => route.operationId === 'crearProducto',
+    );
+    expect(frozen?.responses['422']?.codes).not.toContain('IMAGEN_INVALIDA');
   });
 
   it('matches the coordinated H6 OpenAPI specification when G6_H6_DOCS_ROOT is provided', () => {

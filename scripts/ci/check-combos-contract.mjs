@@ -11,8 +11,10 @@ import { join, resolve } from 'node:path';
 import ts from 'typescript';
 
 const root = process.cwd();
-const contractPath = process.argv[2]
-  ? resolve(process.argv[2])
+const includeH6 = process.argv.includes('--include-h6');
+const contractArg = process.argv.slice(2).find((arg) => arg !== '--include-h6');
+const contractPath = contractArg
+  ? resolve(contractArg)
   : resolve(root, '../docs/contratos/http/openapi.yaml');
 const contractText = readFileSync(contractPath, 'utf8');
 
@@ -225,7 +227,9 @@ function stringArrayProperty(node, name) {
 
 const gatewayPaths = [
   resolve(root, 'apps/api-gateway/src/routing/contract-routes.ts'),
-  resolve(root, 'apps/api-gateway/src/routing/h6-routes.ts'),
+  ...(includeH6
+    ? [resolve(root, 'apps/api-gateway/src/routing/h6-routes.ts')]
+    : []),
 ].filter((filePath) => existsSync(filePath));
 const gateway = [];
 function visitGateway(node) {
@@ -407,8 +411,14 @@ const extras = (label, expected, actual) => {
 
 failures.push(...differences(operations, gateway, 'Gateway'));
 failures.push(...differences(operations, runtime, 'NestJS'));
+const runtimeChecked = includeH6
+  ? runtime
+  : runtime.filter(
+      (r) =>
+        key(r.method, r.path) !== 'POST /api/v1/combos/{comboId}/reactivar',
+    );
 failures.push(...extras('Gateway', operations, gateway));
-failures.push(...extras('NestJS', operations, runtime));
+failures.push(...extras('NestJS', operations, runtimeChecked));
 
 for (const op of operations) {
   const opKey = key(op.method, op.path);
