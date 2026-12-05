@@ -66,15 +66,7 @@ export class CatalogImageService {
         if (existing.sha256 !== sha256) {
           catalogError(409, 'IDEMPOTENCY_CONFLICT');
         }
-        return {
-          imageId: existing.id,
-          objectPath: existing.object_path,
-          url: existing.public_url,
-          mimeType: existing.mime_type,
-          sizeBytes: existing.size_bytes,
-          status: existing.status === 'ASOCIADA' ? 'ASOCIADA' : 'PENDIENTE',
-          verified: true,
-        };
+        return this.toActiveReceipt(existing);
       }
     }
 
@@ -129,22 +121,33 @@ export class CatalogImageService {
         if (row.sha256 !== sha256) {
           catalogError(409, 'IDEMPOTENCY_CONFLICT');
         }
+        const receipt = this.toActiveReceipt(row);
         // An idempotent concurrent request already stored the canonical object.
         await this.storage.removeObject(objectPath);
+        return receipt;
       }
-      return {
-        imageId: row.id,
-        objectPath: row.object_path,
-        url: row.public_url,
-        mimeType: row.mime_type,
-        sizeBytes: row.size_bytes,
-        status: row.status === 'ASOCIADA' ? 'ASOCIADA' : 'PENDIENTE',
-        verified: true,
-      };
+      return this.toActiveReceipt(row);
     } catch (error) {
       await this.storage.removeObject(objectPath);
       throw error;
     }
+  }
+
+  private toActiveReceipt(
+    row: typeof catalogManagedImages.$inferSelect,
+  ): UploadedCatalogImageReceipt {
+    if (row.status !== 'PENDIENTE' && row.status !== 'ASOCIADA') {
+      catalogError(409, 'IDEMPOTENCY_CONFLICT');
+    }
+    return {
+      imageId: row.id,
+      objectPath: row.object_path,
+      url: row.public_url,
+      mimeType: row.mime_type,
+      sizeBytes: row.size_bytes,
+      status: row.status,
+      verified: true,
+    };
   }
 
   private isManagedStorageConfigured(): boolean {
@@ -387,8 +390,8 @@ export class CatalogImageService {
   /** Removes only confirmed unassociated PENDIENTE uploads older than ttlMs. */
   async cleanupConfirmedOrphans(ttlMs = 24 * 60 * 60 * 1000): Promise<number> {
     const cutoff = new Date(Date.now() - ttlMs);
-    const expired = await this.transactions.run(async (tx) => {
-      if (!(await this.hasManagedImagesTable(tx))) return [];
+    return this.transactions.run(async (tx) => {
+      if (!(await this.hasManagedImagesTable(tx))) return 0;
       const rows = await tx
         .select()
         .from(catalogManagedImages)
@@ -400,21 +403,21 @@ export class CatalogImageService {
         )
         .limit(100)
         .for('update', { skipLocked: true });
-      if (!rows.length) return [];
+      if (!rows.length) return 0;
+
+      const deletedIds: string[] = [];
+      for (const row of rows) {
+        if (await this.storage.removeObject(row.object_path)) {
+          deletedIds.push(row.id);
+        }
+      }
+      if (!deletedIds.length) return 0;
+
       await tx
         .update(catalogManagedImages)
         .set({ status: 'HUERFANA_ELIMINADA' })
-        .where(
-          inArray(
-            catalogManagedImages.id,
-            rows.map((r) => r.id),
-          ),
-        );
-      return rows;
+        .where(inArray(catalogManagedImages.id, deletedIds));
+      return deletedIds.length;
     });
-    for (const row of expired) {
-      await this.storage.removeObject(row.object_path);
-    }
-    return expired.length;
   }
 }

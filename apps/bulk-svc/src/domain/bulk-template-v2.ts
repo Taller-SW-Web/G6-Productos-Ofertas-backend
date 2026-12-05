@@ -1091,24 +1091,48 @@ export function createBulkTemplateCsv(): Buffer {
   return Buffer.from(`${headers.join(',')}\r\n`, 'utf8');
 }
 
-function exampleBulkTemplateRow(): string[] {
+export interface BulkTemplateExampleRefs {
+  categoriaId: string;
+  marcaId: string;
+  tipoProductoId: string;
+  stockInicial?: number;
+}
+
+function exampleBulkTemplateRow(refs?: BulkTemplateExampleRefs): string[] {
+  const envCategoryId = process.env.BULK_TEMPLATE_EXAMPLE_CATEGORY_ID?.trim();
+  const envBrandId = process.env.BULK_TEMPLATE_EXAMPLE_BRAND_ID?.trim();
+  const envTypeId = process.env.BULK_TEMPLATE_EXAMPLE_TYPE_ID?.trim();
+  const hasRealRefs = Boolean(
+    refs || (envCategoryId && envBrandId && envTypeId),
+  );
   const categoryId =
-    process.env.BULK_TEMPLATE_EXAMPLE_CATEGORY_ID ??
+    refs?.categoriaId ??
+    envCategoryId ??
     '00000000-0000-4000-8000-000000000001';
   const brandId =
-    process.env.BULK_TEMPLATE_EXAMPLE_BRAND_ID ??
-    '00000000-0000-4000-8000-000000000002';
+    refs?.marcaId ?? envBrandId ?? '00000000-0000-4000-8000-000000000002';
   const productTypeId =
-    process.env.BULK_TEMPLATE_EXAMPLE_TYPE_ID ??
+    refs?.tipoProductoId ??
+    envTypeId ??
     '00000000-0000-4000-8000-000000000003';
+  const stockInicial =
+    refs?.stockInicial !== undefined
+      ? String(refs.stockInicial)
+      : process.env.BULK_DEFAULT_LOCATION_ID
+        ? '10'
+        : '0';
   return [
     'ALTA',
     '',
     '',
-    'EJEMPLO-001',
+    hasRealRefs ? 'EJEMPLO-001' : 'EJEMPLO-ILUSTRATIVO-001',
     '',
-    'Producto de ejemplo',
-    'Producto de ejemplo — sustituir categoria_id, marca_id y tipo_producto_id por UUIDs activos de Taxonomia',
+    hasRealRefs
+      ? 'Producto de ejemplo'
+      : 'Producto ilustrativo (completar maestros)',
+    hasRealRefs
+      ? 'Producto de ejemplo generado con maestros activos configurados'
+      : 'Plantilla ilustrativa: sustituir categoria_id, marca_id y tipo_producto_id por UUIDs activos de Taxonomia antes de importar',
     categoryId,
     brandId,
     productTypeId,
@@ -1117,7 +1141,7 @@ function exampleBulkTemplateRow(): string[] {
     '[]',
     '',
     '',
-    process.env.BULK_DEFAULT_LOCATION_ID ? '10' : '0',
+    stockInicial,
   ];
 }
 
@@ -1126,13 +1150,17 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
-export function createBulkTemplateExampleCsv(): Buffer {
-  const row = exampleBulkTemplateRow().map(escapeCsvCell).join(',');
+export function createBulkTemplateExampleCsv(
+  refs?: BulkTemplateExampleRefs,
+): Buffer {
+  const row = exampleBulkTemplateRow(refs).map(escapeCsvCell).join(',');
   return Buffer.from(`${headers.join(',')}\r\n${row}\r\n`, 'utf8');
 }
 
-export function createBulkTemplateExampleXlsx(): Buffer {
-  return createBulkTemplateXlsx([exampleBulkTemplateRow()]);
+export function createBulkTemplateExampleXlsx(
+  refs?: BulkTemplateExampleRefs,
+): Buffer {
+  return createBulkTemplateXlsx([exampleBulkTemplateRow(refs)]);
 }
 
 function zipStored(entries: Array<{ name: string; content: Buffer }>): Buffer {

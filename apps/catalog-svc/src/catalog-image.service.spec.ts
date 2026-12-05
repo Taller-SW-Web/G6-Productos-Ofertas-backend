@@ -287,7 +287,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     const expiredPath = `products/0123456789abcdef/${expiredId}.png`;
     const storage = {
       putObject: vi.fn(),
-      removeObject: vi.fn().mockResolvedValue(undefined),
+      removeObject: vi.fn().mockResolvedValue(true),
     } as unknown as CatalogImageStorageService;
 
     const updateWhere = vi.fn().mockResolvedValue(undefined);
@@ -542,6 +542,136 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       } else {
         process.env.CATALOG_MANAGED_IMAGES_REQUIRED = prev;
       }
+    }
+  });
+
+  it('rechaza con 409 IDEMPOTENCY_CONFLICT el replay de una imagen huérfana ya expirada y limpiada', async () => {
+    const png = makeTinyPng([10, 20, 30]);
+    const storage = new CatalogImageStorageService();
+    const rows: Array<Record<string, unknown>> = [];
+
+    const tx = {
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(() =>
+              Object.assign(Promise.resolve(rows.slice(0, 1)), {
+                for: vi.fn(async () =>
+                  rows.filter((r) => r.status === 'PENDIENTE'),
+                ),
+              }),
+            ),
+          })),
+        })),
+      })),
+      insert: vi.fn(() => ({
+        values: vi.fn((vals: Record<string, unknown>) => ({
+          onConflictDoNothing: vi.fn(() => ({
+            returning: vi.fn(async () => {
+              rows.push(vals);
+              return [vals];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn((patch: Record<string, unknown>) => ({
+          where: vi.fn(async () => {
+            for (const row of rows) {
+              Object.assign(row, patch);
+            }
+          }),
+        })),
+      })),
+    };
+    const transactions = {
+      run: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    } as unknown as CatalogTransactionManager;
+
+    const service = new CatalogImageService(transactions, storage);
+    const first = await service.upload({
+      file: { buffer: png, mimetype: 'image/png' },
+      actorSub: 'gestor-orphan',
+      idempotencyKey: 'orphan-replay-key',
+    });
+    expect(first.status).toBe('PENDIENTE');
+    expect(await storage.exists(first.objectPath)).toBe(true);
+
+    const cleaned = await service.cleanupConfirmedOrphans(0);
+    expect(cleaned).toBe(1);
+    expect(rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+    expect(await storage.exists(first.objectPath)).toBe(false);
+
+    await expect(
+      service.upload({
+        file: { buffer: png, mimetype: 'image/png' },
+        actorSub: 'gestor-orphan',
+        idempotencyKey: 'orphan-replay-key',
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+  });
+
+  it('verifica la respuesta HTTP de DELETE en Supabase y no marca HUERFANA_ELIMINADA si falla', async () => {
+    delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+    delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+    process.env.SUPABASE_URL = 'https://sb.local.test';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+    process.env.CATALOG_IMAGE_BUCKET = 'catalog-products';
+
+    const storage = new CatalogImageStorageService();
+    const row: Record<string, unknown> = {
+      id: '99999999-9999-4999-8999-999999999999',
+      object_path: 'products/0123456789abcdef/99999999-9999-4999-8999-999999999999.png',
+      status: 'PENDIENTE',
+    };
+    const updateWhere = vi.fn(async () => {
+      row.status = 'HUERFANA_ELIMINADA';
+    });
+    const tx = {
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({
+        from: vi.fn(() => ({
+          where: vi.fn(() => ({
+            limit: vi.fn(() => ({
+              for: vi.fn(async () => [row]),
+            })),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn(() => ({
+          where: updateWhere,
+        })),
+      })),
+    };
+    const transactions = {
+      run: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
+    } as unknown as CatalogTransactionManager;
+    const service = new CatalogImageService(transactions, storage);
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+
+    try {
+      expect(await service.cleanupConfirmedOrphans(0)).toBe(0);
+      expect(row.status).toBe('PENDIENTE');
+      expect(updateWhere).not.toHaveBeenCalled();
+
+      expect(await service.cleanupConfirmedOrphans(0)).toBe(1);
+      expect(row.status).toBe('HUERFANA_ELIMINADA');
+      expect(updateWhere).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
     }
   });
 });

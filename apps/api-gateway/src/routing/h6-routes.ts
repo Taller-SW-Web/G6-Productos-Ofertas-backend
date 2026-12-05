@@ -37,6 +37,11 @@ export const H6_ROUTES: readonly ContractRoute[] = [
         codes: ['SCOPE_INSUFICIENTE'],
         headers: [],
       },
+      '409': {
+        types: ['application/problem+json'],
+        codes: ['IDEMPOTENCY_CONFLICT'],
+        headers: [],
+      },
       '413': {
         types: ['application/problem+json'],
         codes: ['ARCHIVO_EXCEDE_LIMITE'],

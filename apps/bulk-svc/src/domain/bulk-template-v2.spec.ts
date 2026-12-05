@@ -272,17 +272,29 @@ describe('Bulk template v2 parser', () => {
     expect(result.rows[0]?.skuBase).toBe('SKU-XLSX');
   });
 
-  it('genera plantillas CSV y XLSX con ejemplo válido que pasan parseBulkTemplate (G6-06)', () => {
+  it('genera plantillas CSV y XLSX ilustrativas por defecto o con maestros reales configurados (G6-06)', () => {
     const csv = createBulkTemplateExampleCsv();
     const xlsx = createBulkTemplateExampleXlsx();
     const parsedCsv = parseBulkTemplate(csv, 'CSV');
     const parsedXlsx = parseBulkTemplate(xlsx, 'XLSX');
     expect(parsedCsv.mode).toBe('ALTA');
     expect(parsedCsv.rows).toHaveLength(1);
-    expect(parsedCsv.rows[0]?.skuBase).toBe('EJEMPLO-001');
+    expect(parsedCsv.rows[0]?.skuBase).toBe('EJEMPLO-ILUSTRATIVO-001');
+    expect(String(parsedCsv.rows[0]?.product.descripcion)).toMatch(
+      /Plantilla ilustrativa: sustituir categoria_id, marca_id y tipo_producto_id/i,
+    );
     expect(parsedXlsx.mode).toBe('ALTA');
     expect(parsedXlsx.rows).toHaveLength(1);
-    expect(parsedXlsx.rows[0]?.skuBase).toBe('EJEMPLO-001');
+    expect(parsedXlsx.rows[0]?.skuBase).toBe('EJEMPLO-ILUSTRATIVO-001');
+
+    const withRefsCsv = createBulkTemplateExampleCsv({
+      categoriaId: 'aaaa1111-1111-4111-8111-111111111111',
+      marcaId: 'bbbb2222-2222-4222-8222-222222222222',
+      tipoProductoId: 'cccc3333-3333-4333-8333-333333333333',
+    });
+    expect(parseBulkTemplate(withRefsCsv, 'CSV').rows[0]?.skuBase).toBe(
+      'EJEMPLO-001',
+    );
   });
 
   it('prevalida la plantilla de ejemplo mediante prepareBulkUpload + validateBulkImport + comando y advierte/valida IDs de Taxonomía (P1)', async () => {
@@ -299,8 +311,9 @@ describe('Bulk template v2 parser', () => {
     try {
       const defaultExampleCsv = createBulkTemplateExampleCsv();
       const defaultParsed = parseBulkTemplate(defaultExampleCsv, 'CSV');
+      expect(defaultParsed.rows[0]?.skuBase).toBe('EJEMPLO-ILUSTRATIVO-001');
       expect(String(defaultParsed.rows[0]?.product.descripcion)).toMatch(
-        /sustituir categoria_id, marca_id y tipo_producto_id por UUIDs activos/i,
+        /Plantilla ilustrativa: sustituir categoria_id, marca_id y tipo_producto_id por UUIDs activos/i,
       );
 
       process.env.BULK_TEMPLATE_EXAMPLE_CATEGORY_ID = activeCategoryId;

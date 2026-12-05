@@ -166,25 +166,35 @@ export class CatalogImageStorageService {
     }
   }
 
-  async removeObject(objectPath: string): Promise<void> {
+  async removeObject(objectPath: string): Promise<boolean> {
     this.assertSafeObjectPath(objectPath);
     const config = this.resolveConfig();
     if (config.mode === 'local') {
       const target = resolve(config.dir, objectPath);
-      if (target.startsWith(config.dir)) {
-        await rm(target, { force: true }).catch(() => undefined);
+      if (!target.startsWith(config.dir)) {
+        return false;
       }
-      return;
+      try {
+        await rm(target);
+        return true;
+      } catch (error) {
+        return (error as NodeJS.ErrnoException)?.code === 'ENOENT';
+      }
     }
     const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
     const objectUrl = `${config.url}/storage/v1/object/${encodeURIComponent(config.bucket)}/${encodedPath}`;
-    await fetch(objectUrl, {
-      method: 'DELETE',
-      headers: {
-        apikey: config.key,
-        authorization: `Bearer ${config.key}`,
-      },
-      signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
-    }).catch(() => undefined);
+    try {
+      const response = await fetch(objectUrl, {
+        method: 'DELETE',
+        headers: {
+          apikey: config.key,
+          authorization: `Bearer ${config.key}`,
+        },
+        signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
+      });
+      return response.ok || response.status === 404;
+    } catch {
+      return false;
+    }
   }
 }
