@@ -1112,9 +1112,7 @@ function exampleBulkTemplateRow(refs?: BulkTemplateExampleRefs): string[] {
   const brandId =
     refs?.marcaId ?? envBrandId ?? '00000000-0000-4000-8000-000000000002';
   const productTypeId =
-    refs?.tipoProductoId ??
-    envTypeId ??
-    '00000000-0000-4000-8000-000000000003';
+    refs?.tipoProductoId ?? envTypeId ?? '00000000-0000-4000-8000-000000000003';
   const stockInicial =
     refs?.stockInicial !== undefined
       ? String(refs.stockInicial)

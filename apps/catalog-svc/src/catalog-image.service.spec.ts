@@ -627,7 +627,8 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     const storage = new CatalogImageStorageService();
     const row: Record<string, unknown> = {
       id: '99999999-9999-4999-8999-999999999999',
-      object_path: 'products/0123456789abcdef/99999999-9999-4999-8999-999999999999.png',
+      object_path:
+        'products/0123456789abcdef/99999999-9999-4999-8999-999999999999.png',
       status: 'PENDIENTE',
     };
     const updateWhere = vi.fn(async () => {
