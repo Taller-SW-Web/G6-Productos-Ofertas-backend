@@ -368,6 +368,13 @@ describe.skipIf(!dockerAvailable)(
               'apps/catalog-svc/migrations-candidate/h5/0003_bulk_retry_receipts.sql',
             ),
             'utf8',
+          ) +
+          '\n' +
+          readFileSync(
+            resolve(
+              'apps/catalog-svc/migrations/0006_catalog_managed_images.sql',
+            ),
+            'utf8',
           ),
       );
       port = command('docker', ['port', container, '5432/tcp'])
@@ -1129,7 +1136,23 @@ describe.skipIf(!dockerAvailable)(
               .where(eq(activationChecks.product_id, historical)),
           ),
         ).toEqual([]);
-        const created = await http.call('POST', '/productos', createRequest());
+        const blockA1ImageId = randomUUID();
+        await database.write((db) =>
+          db.insert(catalogSchema.catalogManagedImages).values({
+            id: blockA1ImageId,
+            object_path: `products/0000000000000050/${blockA1ImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${blockA1ImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'a'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
+        const created = await http.call('POST', '/productos', {
+          ...createRequest(),
+          imagenes: [{ imageId: blockA1ImageId, principal: true }],
+        });
         expect(created.status).toBe(201);
         const id = String(created.body.product_id);
         expect(created.body.status).toBe('BORRADOR');
@@ -5305,8 +5328,24 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           if (code) expect(response.body.code).toBe(code);
           return response.body as Record<string, unknown>;
         };
-        const input = createRequest();
-        input.nombre = 'HTTP-50-' + randomUUID();
+        const http50ImageId = randomUUID();
+        await database.write((db) =>
+          db.insert(catalogSchema.catalogManagedImages).values({
+            id: http50ImageId,
+            object_path: `products/0000000000000050/${http50ImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'b'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
+        const input = {
+          ...createRequest(),
+          nombre: 'HTTP-50-' + randomUUID(),
+          imagenes: [{ imageId: http50ImageId, principal: true }],
+        };
         const product = await call('POST', '/productos', input, 201);
         const id = String(product.product_id),
           path = '/productos/' + id;
