@@ -1,8 +1,9 @@
 import { execFile, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { setTimeout as pause } from 'node:timers/promises';
+import { deflateSync } from 'node:zlib';
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { CatalogImageStorageService } from '../src/catalog-image-storage.service.js';
@@ -237,35 +238,119 @@ describe.skipIf(!dockerAvailable)(
       expect(final.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
     });
 
-    it('reversión transitoria a PENDIENTE cuando falla Storage DELETE permite reintento posterior', async () => {
+    it('DELETE ambiguo o con respuesta perdida mantiene ELIMINANDO, bloquea replay/asociación y reintenta tras expirar el lease hasta confirmar con 404', async () => {
       const row = await insertManagedRow({ ageSeconds: 7200 });
-      const removeSpy = vi
-        .fn()
-        .mockResolvedValueOnce(false)
-        .mockResolvedValueOnce(true);
-      const storage = {
-        putObject: vi.fn(),
-        removeObject: removeSpy,
-      } as unknown as CatalogImageStorageService;
+      const idempotencyKey = randomUUID();
+      const crc32 = (data: Buffer): number => {
+        let crc = 0xffffffff;
+        for (const byte of data) {
+          crc ^= byte;
+          for (let i = 0; i < 8; i++) {
+            crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+          }
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+      };
+      const pngChunk = (type: string, body: Buffer) => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(body.length, 0);
+        const typeBuf = Buffer.from(type, 'ascii');
+        const crcBuf = Buffer.alloc(4);
+        crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, body])), 0);
+        return Buffer.concat([len, typeBuf, body, crcBuf]);
+      };
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(1, 0);
+      ihdr.writeUInt32BE(1, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const pngBuffer = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', deflateSync(Buffer.from([0, 255, 0, 0]))),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+      const sha256 = createHash('sha256').update(pngBuffer).digest('hex');
+      await adminPool.query(
+        'UPDATE catalog.catalog_managed_images SET idempotency_key = $1, sha256 = $2 WHERE id = $3',
+        [idempotencyKey, sha256, row.id],
+      );
+      const productId = randomUUID();
+      await adminPool.query('INSERT INTO catalog.products (id) VALUES ($1)', [
+        productId,
+      ]);
+
+      delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+      delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+      process.env.SUPABASE_URL = 'https://sb.local.test';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+      process.env.CATALOG_IMAGE_BUCKET = 'catalog-products';
+
+      const storage = new CatalogImageStorageService();
       const service = new CatalogImageService(transactions, storage);
+      let deletedOnRemote = false;
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementationOnce(async () => {
+          // Storage deletes the object, but the HTTP response is lost/timed out.
+          deletedOnRemote = true;
+          throw new Error('socket hang up');
+        })
+        .mockImplementationOnce(
+          async () =>
+            new Response(null, { status: deletedOnRemote ? 404 : 200 }),
+        );
 
-      expect(await service.cleanupConfirmedOrphans(1000, 60_000)).toBe(0);
-      const afterFail = await adminPool.query<{
-        status: string;
-        cleanup_claimed_at: Date | null;
-      }>(
-        'SELECT status, cleanup_claimed_at FROM catalog.catalog_managed_images WHERE id = $1',
-        [row.id],
-      );
-      expect(afterFail.rows[0]?.status).toBe('PENDIENTE');
-      expect(afterFail.rows[0]?.cleanup_claimed_at).toBeNull();
+      try {
+        expect(await service.cleanupConfirmedOrphans(1000, 60)).toBe(0);
+        const afterLostResponse = await adminPool.query<{
+          status: string;
+          cleanup_claimed_at: Date | null;
+          cleanup_lease_id: string | null;
+        }>(
+          'SELECT status, cleanup_claimed_at, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+          [row.id],
+        );
+        expect(afterLostResponse.rows[0]?.status).toBe('ELIMINANDO');
+        expect(afterLostResponse.rows[0]?.cleanup_claimed_at).not.toBeNull();
+        expect(afterLostResponse.rows[0]?.cleanup_lease_id).not.toBeNull();
 
-      expect(await service.cleanupConfirmedOrphans(1000, 60_000)).toBe(1);
-      const afterRetry = await adminPool.query<{ status: string }>(
-        'SELECT status FROM catalog.catalog_managed_images WHERE id = $1',
-        [row.id],
-      );
-      expect(afterRetry.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+        // Neither idempotent replay nor product association may accept the receipt while ELIMINANDO.
+        await expect(
+          service.upload({
+            actorSub: 'gestor-pg17',
+            idempotencyKey,
+            file: { buffer: pngBuffer, mimetype: 'image/png' },
+          }),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: { code: 'IDEMPOTENCY_CONFLICT' },
+        });
+        await expect(
+          transactions.run((tx) =>
+            service.resolveProductImages(tx, 'gestor-pg17', productId, [
+              { imageId: row.id, principal: true },
+            ]),
+          ),
+        ).rejects.toMatchObject({
+          status: 422,
+          response: { code: 'IMAGEN_INVALIDA' },
+        });
+
+        await pause(90);
+        expect(await service.cleanupConfirmedOrphans(1000, 60)).toBe(1);
+        const afterRetry = await adminPool.query<{
+          status: string;
+          cleanup_lease_id: string | null;
+        }>(
+          'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+          [row.id],
+        );
+        expect(afterRetry.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+        expect(afterRetry.rows[0]?.cleanup_lease_id).toBeNull();
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
 
     it('rechaza asociación si limpieza ya reclamó ELIMINANDO y omite limpieza si ya pasó a ASOCIADA', async () => {
@@ -341,7 +426,7 @@ describe.skipIf(!dockerAvailable)(
     });
 
     it('fencing por cleanup_lease_id impide que un worker A obsoleto pise el takeover de B sin importar el orden de término del DELETE', async () => {
-      // Case 1: A stalls until lease expires, B claims and finishes completely, then A wakes up returning false (would revert to PENDIENTE without fencing).
+      // Case 1: A stalls until lease expires, B claims and finishes completely, then A wakes up returning true.
       const row1 = await insertManagedRow({ ageSeconds: 7200 });
       const aStarted1 = Promise.withResolvers<void>();
       const aRelease1 = Promise.withResolvers<void>();
@@ -350,7 +435,7 @@ describe.skipIf(!dockerAvailable)(
         removeObject: vi.fn(async () => {
           aStarted1.resolve();
           await aRelease1.promise;
-          return false;
+          return true;
         }),
       } as unknown as CatalogImageStorageService);
       const cleanerB1 = new CatalogImageService(transactions, {
@@ -359,24 +444,29 @@ describe.skipIf(!dockerAvailable)(
       } as unknown as CatalogImageStorageService);
 
       const promiseA1 = cleanerA1.cleanupConfirmedOrphans(1000, 50);
-      await aStarted1.promise;
-      await pause(80);
+      try {
+        await aStarted1.promise;
+        await pause(80);
 
-      expect(await cleanerB1.cleanupConfirmedOrphans(1000, 50)).toBe(1);
-      aRelease1.resolve();
-      expect(await promiseA1).toBe(0);
+        expect(await cleanerB1.cleanupConfirmedOrphans(1000, 50)).toBe(1);
+        aRelease1.resolve();
+        expect(await promiseA1).toBe(0);
 
-      const res1 = await adminPool.query<{
-        status: string;
-        cleanup_lease_id: string | null;
-      }>(
-        'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
-        [row1.id],
-      );
-      expect(res1.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
-      expect(res1.rows[0]?.cleanup_lease_id).toBeNull();
+        const res1 = await adminPool.query<{
+          status: string;
+          cleanup_lease_id: string | null;
+        }>(
+          'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+          [row1.id],
+        );
+        expect(res1.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+        expect(res1.rows[0]?.cleanup_lease_id).toBeNull();
+      } finally {
+        aRelease1.resolve();
+        await Promise.allSettled([promiseA1]);
+      }
 
-      // Case 2: Out-of-order DELETE completion — B takes over lease, A finishes first (returning false), THEN B finishes DELETE and confirms.
+      // Case 2: Out-of-order DELETE completion — B takes over lease, A finishes first (returning true), THEN B finishes DELETE and confirms.
       const row2 = await insertManagedRow({ ageSeconds: 7200 });
       const aStarted2 = Promise.withResolvers<void>();
       const aRelease2 = Promise.withResolvers<void>();
@@ -388,7 +478,7 @@ describe.skipIf(!dockerAvailable)(
         removeObject: vi.fn(async () => {
           aStarted2.resolve();
           await aRelease2.promise;
-          return false;
+          return true;
         }),
       } as unknown as CatalogImageStorageService);
       const cleanerB2 = new CatalogImageService(transactions, {
@@ -401,33 +491,46 @@ describe.skipIf(!dockerAvailable)(
       } as unknown as CatalogImageStorageService);
 
       const promiseA2 = cleanerA2.cleanupConfirmedOrphans(1000, 50);
-      await aStarted2.promise;
-      await pause(80);
+      let promiseB2: Promise<number> | undefined;
+      try {
+        await aStarted2.promise;
+        await pause(80);
 
-      const promiseB2 = cleanerB2.cleanupConfirmedOrphans(1000, 50);
-      await bStarted2.promise;
+        promiseB2 = cleanerB2.cleanupConfirmedOrphans(1000, 50);
+        await bStarted2.promise;
 
-      // A's Phase 3 runs while B holds the lease — fencing must prevent A from reverting row2 to PENDIENTE.
-      aRelease2.resolve();
-      expect(await promiseA2).toBe(0);
+        // A's Phase 3 runs while B holds the lease — fencing must prevent A from marking HUERFANA_ELIMINADA or clearing B's lease.
+        aRelease2.resolve();
+        expect(await promiseA2).toBe(0);
 
-      const mid2 = await adminPool.query<{ status: string }>(
-        'SELECT status FROM catalog.catalog_managed_images WHERE id = $1',
-        [row2.id],
-      );
-      expect(mid2.rows[0]?.status).toBe('ELIMINANDO');
+        const mid2 = await adminPool.query<{
+          status: string;
+          cleanup_lease_id: string | null;
+        }>(
+          'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+          [row2.id],
+        );
+        expect(mid2.rows[0]?.status).toBe('ELIMINANDO');
+        expect(mid2.rows[0]?.cleanup_lease_id).not.toBeNull();
 
-      bRelease2.resolve();
-      expect(await promiseB2).toBe(1);
-      const final2 = await adminPool.query<{
-        status: string;
-        cleanup_lease_id: string | null;
-      }>(
-        'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
-        [row2.id],
-      );
-      expect(final2.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
-      expect(final2.rows[0]?.cleanup_lease_id).toBeNull();
+        bRelease2.resolve();
+        expect(await promiseB2).toBe(1);
+        const final2 = await adminPool.query<{
+          status: string;
+          cleanup_lease_id: string | null;
+        }>(
+          'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+          [row2.id],
+        );
+        expect(final2.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+        expect(final2.rows[0]?.cleanup_lease_id).toBeNull();
+      } finally {
+        aRelease2.resolve();
+        bRelease2.resolve();
+        await Promise.allSettled(
+          promiseB2 ? [promiseA2, promiseB2] : [promiseA2],
+        );
+      }
     });
   },
 );

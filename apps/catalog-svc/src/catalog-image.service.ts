@@ -498,51 +498,30 @@ export class CatalogImageService
     if (!claimed.length) return 0;
 
     const deletedIds: string[] = [];
-    const failedIds: string[] = [];
     for (const row of claimed) {
       if (await this.storage.removeObject(row.object_path)) {
         deletedIds.push(row.id);
-      } else {
-        failedIds.push(row.id);
       }
     }
 
+    if (!deletedIds.length) return 0;
+
     return this.transactions.run(async (tx) => {
-      let confirmedCount = 0;
-      if (deletedIds.length) {
-        const confirmed = await tx
-          .update(catalogManagedImages)
-          .set({
-            status: 'HUERFANA_ELIMINADA',
-            cleanup_lease_id: null,
-          })
-          .where(
-            and(
-              inArray(catalogManagedImages.id, deletedIds),
-              eq(catalogManagedImages.status, 'ELIMINANDO'),
-              eq(catalogManagedImages.cleanup_lease_id, leaseId),
-            ),
-          )
-          .returning({ id: catalogManagedImages.id });
-        confirmedCount = confirmed.length;
-      }
-      if (failedIds.length) {
-        await tx
-          .update(catalogManagedImages)
-          .set({
-            status: 'PENDIENTE',
-            cleanup_claimed_at: null,
-            cleanup_lease_id: null,
-          })
-          .where(
-            and(
-              inArray(catalogManagedImages.id, failedIds),
-              eq(catalogManagedImages.status, 'ELIMINANDO'),
-              eq(catalogManagedImages.cleanup_lease_id, leaseId),
-            ),
-          );
-      }
-      return confirmedCount;
+      const confirmed = await tx
+        .update(catalogManagedImages)
+        .set({
+          status: 'HUERFANA_ELIMINADA',
+          cleanup_lease_id: null,
+        })
+        .where(
+          and(
+            inArray(catalogManagedImages.id, deletedIds),
+            eq(catalogManagedImages.status, 'ELIMINANDO'),
+            eq(catalogManagedImages.cleanup_lease_id, leaseId),
+          ),
+        )
+        .returning({ id: catalogManagedImages.id });
+      return confirmed.length;
     });
   }
 }

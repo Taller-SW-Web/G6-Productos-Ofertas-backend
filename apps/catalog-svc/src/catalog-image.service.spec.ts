@@ -628,7 +628,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     });
   });
 
-  it('verifica la respuesta HTTP de DELETE en Supabase y no marca HUERFANA_ELIMINADA si falla', async () => {
+  it('mantiene ELIMINANDO ante fallo ambiguo o timeout de DELETE en Supabase y confirma con 404 tras expirar el lease', async () => {
     delete process.env.CATALOG_IMAGE_LOCAL_DIR;
     delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
     process.env.SUPABASE_URL = 'https://sb.local.test';
@@ -651,7 +651,11 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
         from: vi.fn(() => ({
           where: vi.fn(() => ({
             limit: vi.fn(() => ({
-              for: vi.fn(async () => (row.status === 'PENDIENTE' ? [row] : [])),
+              for: vi.fn(async () =>
+                row.status === 'PENDIENTE' || row.status === 'ELIMINANDO'
+                  ? [row]
+                  : [],
+              ),
             })),
           })),
         })),
@@ -675,20 +679,21 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
 
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockRejectedValueOnce(new Error('ETIMEDOUT'))
       .mockResolvedValueOnce(new Response(null, { status: 404 }));
 
     try {
-      expect(await service.cleanupConfirmedOrphans(0)).toBe(0);
-      expect(row.status).toBe('PENDIENTE');
-      expect(row.cleanup_claimed_at).toBeNull();
-      expect(statusUpdates).toEqual(['ELIMINANDO', 'PENDIENTE']);
+      expect(await service.cleanupConfirmedOrphans(0, 0)).toBe(0);
+      expect(row.status).toBe('ELIMINANDO');
+      expect(row.cleanup_claimed_at).toBeInstanceOf(Date);
+      expect(typeof row.cleanup_lease_id).toBe('string');
+      expect(statusUpdates).toEqual(['ELIMINANDO']);
 
-      expect(await service.cleanupConfirmedOrphans(0)).toBe(1);
+      expect(await service.cleanupConfirmedOrphans(0, 0)).toBe(1);
       expect(row.status).toBe('HUERFANA_ELIMINADA');
+      expect(row.cleanup_lease_id).toBeNull();
       expect(statusUpdates).toEqual([
         'ELIMINANDO',
-        'PENDIENTE',
         'ELIMINANDO',
         'HUERFANA_ELIMINADA',
       ]);
