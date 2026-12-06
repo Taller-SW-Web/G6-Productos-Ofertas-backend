@@ -260,7 +260,6 @@ export class CatalogImageService
   ): Promise<Array<{ url: string; principal: boolean }>> {
     if (!items.length) return [];
     const hasTable = await this.hasManagedImagesTable(tx);
-    const managedRequired = this.isManagedStorageConfigured();
     const resolved: Array<{ url: string; principal: boolean }> = [];
     for (const item of items) {
       if (item.imageId) {
@@ -330,8 +329,8 @@ export class CatalogImageService
           catalogError(422, 'IMAGEN_INVALIDA');
         }
       }
-      // Preserve existing historical image references on edits; reject new arbitrary URLs when managed storage/0006 is active.
-      if ((hasTable || managedRequired) && !existingUrls.has(item.url)) {
+      // Preserve existing historical image references on edits; always reject new arbitrary external URLs.
+      if (!existingUrls.has(item.url)) {
         catalogError(422, 'IMAGEN_INVALIDA');
       }
       resolved.push({ url: item.url, principal: item.principal });
@@ -350,7 +349,6 @@ export class CatalogImageService
   ): Promise<string | undefined> {
     if (!input.imageId && !input.imagenUrl) return undefined;
     const hasTable = await this.hasManagedImagesTable(tx);
-    const managedRequired = this.isManagedStorageConfigured();
     if (input.imageId) {
       if (!hasTable) catalogError(422, 'IMAGEN_INVALIDA');
       const [record] = await tx
@@ -416,10 +414,7 @@ export class CatalogImageService
         catalogError(422, 'IMAGEN_INVALIDA');
       }
     }
-    if (
-      !input.imagenUrl ||
-      ((hasTable || managedRequired) && !existingUrls.has(input.imagenUrl))
-    ) {
+    if (!input.imagenUrl || !existingUrls.has(input.imagenUrl)) {
       catalogError(422, 'IMAGEN_INVALIDA');
     }
     return input.imagenUrl;
@@ -432,10 +427,7 @@ export class CatalogImageService
   ): Promise<boolean> {
     if (!urls.length) return false;
     if (!(await this.hasManagedImagesTable(tx))) {
-      if (this.isManagedStorageConfigured()) {
-        return false;
-      }
-      return urls.every((url) => /^https?:\/\/\S+$/i.test(url));
+      return false;
     }
     const rows = await tx
       .select({

@@ -341,6 +341,51 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
     expect(tx.update).not.toHaveBeenCalled();
   });
 
+  it('rechaza activar borrador con URL externa cuando falta migración 0006 y la configuración de Storage está incompleta', async () => {
+    const { CatalogImageService } = await import('./catalog-image.service.js');
+    const { CatalogImageStorageService } =
+      await import('./catalog-image-storage.service.js');
+    const savedEnv = { ...process.env };
+    delete process.env.CATALOG_MANAGED_IMAGES_REQUIRED;
+    delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+    delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    try {
+      const realImageService = new CatalogImageService(
+        {} as never,
+        new CatalogImageStorageService(),
+      );
+      const { service, tx } = makeService(
+        realImageService as never,
+        makeAggregate({
+          estado: 'BORRADOR',
+          images: [
+            { url: 'https://legacy.external.example/old.png', position: 0 },
+          ],
+        }),
+      );
+      tx.execute.mockResolvedValueOnce({ rows: [{ present: null }] });
+
+      await expect(
+        service.state(
+          validProductId,
+          undefined,
+          'activate',
+          { catalogVersion: 1 },
+          actor,
+        ),
+      ).rejects.toMatchObject({
+        status: 422,
+        response: { code: 'DATOS_INCOMPLETOS' },
+      });
+      expect(tx.update).not.toHaveBeenCalled();
+    } finally {
+      process.env = savedEnv;
+    }
+  });
+
   it('permite activar producto cuando areImagesVerified acredita imagen administrada ASOCIADA', async () => {
     const managedUrl = `https://assets.local.test/catalog/products/abc/${validImageId}.png`;
     const managedImages = {

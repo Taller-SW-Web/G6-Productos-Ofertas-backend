@@ -601,6 +601,70 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     }
   });
 
+  it('falla cerrado sin migración 0006 ni configuración de Storage para areImagesVerified y URLs externas nuevas, conservando URLs históricas existentes en edición', async () => {
+    delete process.env.CATALOG_MANAGED_IMAGES_REQUIRED;
+    delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+    delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    const txWithout0006 = {
+      execute: vi.fn(async () => ({ rows: [{ present: null }] })),
+    };
+    const service = new CatalogImageService(
+      {} as CatalogTransactionManager,
+      new CatalogImageStorageService(),
+    );
+
+    // Nunca considerar verificada una URL solo por formato HTTP/HTTPS.
+    await expect(
+      service.areImagesVerified(
+        txWithout0006 as never,
+        { productId: '11111111-1111-4111-8111-111111111111' },
+        ['https://external.example/new.png'],
+      ),
+    ).resolves.toBe(false);
+
+    // Rechazar nuevas URLs externas incluso sin 0006 ni Storage configurado.
+    await expect(
+      service.resolveProductImages(
+        txWithout0006 as never,
+        'gestor-1',
+        '11111111-1111-4111-8111-111111111111',
+        [{ url: 'https://external.example/new.png', principal: true }],
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'IMAGEN_INVALIDA' },
+    });
+
+    await expect(
+      service.resolveVariantImage(
+        txWithout0006 as never,
+        'gestor-1',
+        '11111111-1111-4111-8111-111111111111',
+        '22222222-2222-4222-8222-222222222222',
+        { imagenUrl: 'https://external.example/new-var.png' },
+      ),
+    ).rejects.toMatchObject({
+      status: 422,
+      response: { code: 'IMAGEN_INVALIDA' },
+    });
+
+    // Conservar compatibilidad de edición legítima de URLs históricas existentes.
+    await expect(
+      service.resolveProductImages(
+        txWithout0006 as never,
+        'gestor-1',
+        '11111111-1111-4111-8111-111111111111',
+        [{ url: 'https://legacy.example/existing.png', principal: true }],
+        new Set(['https://legacy.example/existing.png']),
+      ),
+    ).resolves.toEqual([
+      { url: 'https://legacy.example/existing.png', principal: true },
+    ]);
+  });
+
   it('rechaza con 409 IDEMPOTENCY_CONFLICT el replay de una imagen huérfana ya expirada y limpiada', async () => {
     const png = makeTinyPng([10, 20, 30]);
     const storage = new CatalogImageStorageService();

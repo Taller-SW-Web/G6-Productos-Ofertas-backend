@@ -793,5 +793,147 @@ describe.skipIf(!dockerAvailable)(
       expect(byId.get(subiendo2.id)).toBe('HUERFANA_ELIMINADA');
       expect(byId.get(associated.id)).toBe('ASOCIADA');
     });
+
+    it('P2 integrado: primera subida con respuesta perdida, reintento manual con nueva clave, asociación de segunda imagen, limpieza de la primera y disponibilidad de la segunda', async () => {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(1, 0);
+      ihdr.writeUInt32BE(1, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const crc32 = (data: Buffer): number => {
+        let crc = 0xffffffff;
+        for (const byte of data) {
+          crc ^= byte;
+          for (let i = 0; i < 8; i++) {
+            crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+          }
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+      };
+      const pngChunk = (type: string, body: Buffer) => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(body.length, 0);
+        const typeBuf = Buffer.from(type, 'ascii');
+        const crcBuf = Buffer.alloc(4);
+        crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, body])), 0);
+        return Buffer.concat([len, typeBuf, body, crcBuf]);
+      };
+      const pngBuffer = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', deflateSync(Buffer.from([0, 128, 255, 0]))),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+
+      delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+      delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+      process.env.SUPABASE_URL = 'https://sb.local.test';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+      process.env.CATALOG_IMAGE_BUCKET = 'catalog-products';
+
+      const storage = new CatalogImageStorageService();
+      const service = new CatalogImageService(transactions, storage);
+      const productId = randomUUID();
+      await adminPool.query('INSERT INTO catalog.products (id) VALUES ($1)', [
+        productId,
+      ]);
+
+      const remoteObjects = new Set<string>();
+      let postCount = 0;
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (input, init) => {
+          const url = String(input);
+          const method = init?.method ?? 'GET';
+          if (method === 'POST') {
+            postCount += 1;
+            remoteObjects.add(url);
+            if (postCount === 1) {
+              // 1. First upload completes in Storage, but HTTP response is lost.
+              throw new Error('ETIMEDOUT after remote write');
+            }
+            return new Response(null, { status: 200 });
+          }
+          if (method === 'HEAD') {
+            const publicKey = url.replace(
+              '/storage/v1/object/public/',
+              '/storage/v1/object/',
+            );
+            return new Response(null, {
+              status: remoteObjects.has(publicKey) ? 200 : 404,
+            });
+          }
+          if (method === 'DELETE') {
+            const existed = remoteObjects.delete(url);
+            return new Response(null, { status: existed ? 200 : 404 });
+          }
+          return new Response(null, { status: 404 });
+        });
+
+      try {
+        const key1 = randomUUID();
+        const key2 = randomUUID();
+
+        // 1. First attempt fails after Storage write -> row stays SUBIENDO.
+        await expect(
+          service.upload({
+            actorSub: 'gestor-pg17',
+            idempotencyKey: key1,
+            file: { buffer: pngBuffer, mimetype: 'image/png' },
+          }),
+        ).rejects.toMatchObject({ status: 503 });
+
+        // 2. Manual retry of the SAME file with a NEW idempotency key succeeds.
+        const receipt2 = await service.upload({
+          actorSub: 'gestor-pg17',
+          idempotencyKey: key2,
+          file: { buffer: pngBuffer, mimetype: 'image/png' },
+        });
+        expect(receipt2.status).toBe('PENDIENTE');
+        expect(receipt2.verified).toBe(true);
+        expect(remoteObjects.size).toBe(2);
+
+        // 3. Associate second image with the product -> ASOCIADA.
+        const resolved = await transactions.run((tx) =>
+          service.resolveProductImages(tx, 'gestor-pg17', productId, [
+            { imageId: receipt2.imageId, principal: true },
+          ]),
+        );
+        expect(resolved).toEqual([{ url: receipt2.url, principal: true }]);
+
+        // Age only the first SUBIENDO row past TTL (keeping second ASOCIADA intact).
+        await adminPool.query(
+          "UPDATE catalog.catalog_managed_images SET created_at = now() - interval '25 hours' WHERE idempotency_key = $1",
+          [key1],
+        );
+
+        // 4. Cleanup eliminates ONLY the first uncertain upload.
+        expect(await service.cleanupConfirmedOrphans(1000, 60_000)).toBe(1);
+        expect(remoteObjects.size).toBe(1);
+
+        // 5. Second image remains ASOCIADA, verified, and available in Storage.
+        const rows = await adminPool.query<{
+          idempotency_key: string;
+          status: string;
+          product_id: string | null;
+        }>(
+          'SELECT idempotency_key, status, product_id FROM catalog.catalog_managed_images WHERE idempotency_key = ANY($1::text[])',
+          [[key1, key2]],
+        );
+        const byKey = new Map(rows.rows.map((r) => [r.idempotency_key, r]));
+        expect(byKey.get(key1)?.status).toBe('HUERFANA_ELIMINADA');
+        expect(byKey.get(key1)?.product_id).toBeNull();
+        expect(byKey.get(key2)?.status).toBe('ASOCIADA');
+        expect(byKey.get(key2)?.product_id).toBe(productId);
+
+        const stillVerified = await transactions.run((tx) =>
+          service.areImagesVerified(tx, { productId }, [receipt2.url]),
+        );
+        expect(stillVerified).toBe(true);
+        expect(await storage.exists(receipt2.objectPath)).toBe(true);
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
   },
 );
