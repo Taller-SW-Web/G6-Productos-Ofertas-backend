@@ -24,7 +24,8 @@ CREATE TABLE catalog.catalog_managed_images (
   variant_id uuid NULL REFERENCES catalog.variants(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   associated_at timestamptz NULL,
-  cleanup_claimed_at timestamptz NULL
+  cleanup_claimed_at timestamptz NULL,
+  cleanup_lease_id uuid NULL
 );
 
 CREATE UNIQUE INDEX uq_catalog_managed_images_actor_idempotency

@@ -127,6 +127,10 @@ describe.skipIf(!dockerAvailable)(
       }).catch(() => undefined);
     });
 
+    beforeEach(async () => {
+      await adminPool.query('TRUNCATE catalog.catalog_managed_images');
+    });
+
     async function insertManagedRow(params: {
       id?: string;
       status?: 'PENDIENTE' | 'ELIMINANDO' | 'ASOCIADA' | 'HUERFANA_ELIMINADA';
@@ -334,6 +338,96 @@ describe.skipIf(!dockerAvailable)(
         [row.id],
       );
       expect(final.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+    });
+
+    it('fencing por cleanup_lease_id impide que un worker A obsoleto pise el takeover de B sin importar el orden de término del DELETE', async () => {
+      // Case 1: A stalls until lease expires, B claims and finishes completely, then A wakes up returning false (would revert to PENDIENTE without fencing).
+      const row1 = await insertManagedRow({ ageSeconds: 7200 });
+      const aStarted1 = Promise.withResolvers<void>();
+      const aRelease1 = Promise.withResolvers<void>();
+      const cleanerA1 = new CatalogImageService(transactions, {
+        putObject: vi.fn(),
+        removeObject: vi.fn(async () => {
+          aStarted1.resolve();
+          await aRelease1.promise;
+          return false;
+        }),
+      } as unknown as CatalogImageStorageService);
+      const cleanerB1 = new CatalogImageService(transactions, {
+        putObject: vi.fn(),
+        removeObject: vi.fn(async () => true),
+      } as unknown as CatalogImageStorageService);
+
+      const promiseA1 = cleanerA1.cleanupConfirmedOrphans(1000, 50);
+      await aStarted1.promise;
+      await pause(80);
+
+      expect(await cleanerB1.cleanupConfirmedOrphans(1000, 50)).toBe(1);
+      aRelease1.resolve();
+      expect(await promiseA1).toBe(0);
+
+      const res1 = await adminPool.query<{
+        status: string;
+        cleanup_lease_id: string | null;
+      }>(
+        'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+        [row1.id],
+      );
+      expect(res1.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+      expect(res1.rows[0]?.cleanup_lease_id).toBeNull();
+
+      // Case 2: Out-of-order DELETE completion — B takes over lease, A finishes first (returning false), THEN B finishes DELETE and confirms.
+      const row2 = await insertManagedRow({ ageSeconds: 7200 });
+      const aStarted2 = Promise.withResolvers<void>();
+      const aRelease2 = Promise.withResolvers<void>();
+      const bStarted2 = Promise.withResolvers<void>();
+      const bRelease2 = Promise.withResolvers<void>();
+
+      const cleanerA2 = new CatalogImageService(transactions, {
+        putObject: vi.fn(),
+        removeObject: vi.fn(async () => {
+          aStarted2.resolve();
+          await aRelease2.promise;
+          return false;
+        }),
+      } as unknown as CatalogImageStorageService);
+      const cleanerB2 = new CatalogImageService(transactions, {
+        putObject: vi.fn(),
+        removeObject: vi.fn(async () => {
+          bStarted2.resolve();
+          await bRelease2.promise;
+          return true;
+        }),
+      } as unknown as CatalogImageStorageService);
+
+      const promiseA2 = cleanerA2.cleanupConfirmedOrphans(1000, 50);
+      await aStarted2.promise;
+      await pause(80);
+
+      const promiseB2 = cleanerB2.cleanupConfirmedOrphans(1000, 50);
+      await bStarted2.promise;
+
+      // A's Phase 3 runs while B holds the lease — fencing must prevent A from reverting row2 to PENDIENTE.
+      aRelease2.resolve();
+      expect(await promiseA2).toBe(0);
+
+      const mid2 = await adminPool.query<{ status: string }>(
+        'SELECT status FROM catalog.catalog_managed_images WHERE id = $1',
+        [row2.id],
+      );
+      expect(mid2.rows[0]?.status).toBe('ELIMINANDO');
+
+      bRelease2.resolve();
+      expect(await promiseB2).toBe(1);
+      const final2 = await adminPool.query<{
+        status: string;
+        cleanup_lease_id: string | null;
+      }>(
+        'SELECT status, cleanup_lease_id FROM catalog.catalog_managed_images WHERE id = $1',
+        [row2.id],
+      );
+      expect(final2.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+      expect(final2.rows[0]?.cleanup_lease_id).toBeNull();
     });
   },
 );

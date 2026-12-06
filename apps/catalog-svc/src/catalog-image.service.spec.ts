@@ -290,7 +290,11 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       removeObject: vi.fn().mockResolvedValue(true),
     } as unknown as CatalogImageStorageService;
 
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
+    const updateWhere = vi.fn(() =>
+      Object.assign(Promise.resolve(undefined), {
+        returning: vi.fn(async () => [{ id: expiredId }]),
+      }),
+    );
     const tx = {
       execute: vi.fn(async () => ({
         rows: [{ present: 'catalog.catalog_managed_images' }],
@@ -415,7 +419,11 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     const productId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     const variantId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 
-    const updateWhere = vi.fn().mockResolvedValue(undefined);
+    const updateWhere = vi.fn(() =>
+      Object.assign(Promise.resolve(undefined), {
+        returning: vi.fn(async () => [{ id: expiredId }]),
+      }),
+    );
     const txWithPending = {
       execute: vi.fn(async () => ({
         rows: [{ present: 'catalog.catalog_managed_images' }],
@@ -579,10 +587,13 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       })),
       update: vi.fn(() => ({
         set: vi.fn((patch: Record<string, unknown>) => ({
-          where: vi.fn(async () => {
+          where: vi.fn(() => {
             for (const row of rows) {
               Object.assign(row, patch);
             }
+            return Object.assign(Promise.resolve(undefined), {
+              returning: vi.fn(async () => rows.map((r) => ({ id: r.id }))),
+            });
           }),
         })),
       })),
@@ -647,9 +658,12 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       })),
       update: vi.fn(() => ({
         set: vi.fn((patch: Record<string, unknown>) => ({
-          where: vi.fn(async () => {
+          where: vi.fn(() => {
             Object.assign(row, patch);
             statusUpdates.push(patch.status);
+            return Object.assign(Promise.resolve(undefined), {
+              returning: vi.fn(async () => [{ id: row.id }]),
+            });
           }),
         })),
       })),

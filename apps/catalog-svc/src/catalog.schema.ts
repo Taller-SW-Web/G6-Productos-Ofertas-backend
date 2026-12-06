@@ -600,6 +600,7 @@ export const catalogManagedImages = catalog.table(
       withTimezone: true,
       mode: 'date',
     }),
+    cleanup_lease_id: uuid('cleanup_lease_id'),
   },
   (table) => [
     primaryKey({ name: 'pk_catalog_managed_images', columns: [table.id] }),

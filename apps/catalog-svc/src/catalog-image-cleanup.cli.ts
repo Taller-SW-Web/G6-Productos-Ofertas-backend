@@ -1,18 +1,21 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module.js';
+import { CatalogImageMaintenanceModule } from './catalog-image-maintenance.module.js';
 import { CatalogImageService } from './catalog-image.service.js';
 
 export async function runCatalogImageCleanupOnce(): Promise<number> {
-  const app = await NestFactory.createApplicationContext(AppModule, {
-    logger: ['error', 'warn'],
-  });
+  const app = await NestFactory.createApplicationContext(
+    CatalogImageMaintenanceModule,
+    {
+      logger: ['error', 'warn'],
+    },
+  );
   try {
     const images = app.get(CatalogImageService);
     let total = 0;
-    while (true) {
+    for (let batch = 0; batch < 100; batch++) {
       const cleaned = await images.cleanupConfirmedOrphans();
       total += cleaned;
-      if (cleaned < 100) break;
+      if (cleaned < 25) break;
     }
     return total;
   } finally {

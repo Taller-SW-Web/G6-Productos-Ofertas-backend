@@ -443,10 +443,11 @@ export class CatalogImageService
   }
 
   /**
-   * Two-phase lease-based cleanup:
+   * Two-phase lease-based cleanup with fencing token (cleanup_lease_id):
    * 1. Short SQL txn claims expired PENDIENTE or expired-lease ELIMINANDO rows.
    * 2. Remote Storage DELETE executes outside any SQL transaction.
-   * 3. Short SQL txn confirms HUERFANA_ELIMINADA or releases failed rows back to PENDIENTE.
+   * 3. Short SQL txn confirms HUERFANA_ELIMINADA or releases failed rows back to PENDIENTE
+   *    ONLY if status='ELIMINANDO' and cleanup_lease_id still matches this worker's leaseId.
    */
   async cleanupConfirmedOrphans(
     ttlMs = 24 * 60 * 60 * 1000,
@@ -455,6 +456,7 @@ export class CatalogImageService
     const now = new Date();
     const cutoff = new Date(now.getTime() - ttlMs);
     const leaseCutoff = new Date(now.getTime() - leaseMs);
+    const leaseId = randomUUID();
 
     const claimed = await this.transactions.run(async (tx) => {
       if (!(await this.hasManagedImagesTable(tx))) return [];
@@ -473,7 +475,7 @@ export class CatalogImageService
             ),
           ),
         )
-        .limit(100)
+        .limit(25)
         .for('update', { skipLocked: true });
       if (!rows.length) return [];
 
@@ -482,6 +484,7 @@ export class CatalogImageService
         .set({
           status: 'ELIMINANDO',
           cleanup_claimed_at: now,
+          cleanup_lease_id: leaseId,
         })
         .where(
           inArray(
@@ -504,17 +507,24 @@ export class CatalogImageService
       }
     }
 
-    await this.transactions.run(async (tx) => {
+    return this.transactions.run(async (tx) => {
+      let confirmedCount = 0;
       if (deletedIds.length) {
-        await tx
+        const confirmed = await tx
           .update(catalogManagedImages)
-          .set({ status: 'HUERFANA_ELIMINADA' })
+          .set({
+            status: 'HUERFANA_ELIMINADA',
+            cleanup_lease_id: null,
+          })
           .where(
             and(
               inArray(catalogManagedImages.id, deletedIds),
               eq(catalogManagedImages.status, 'ELIMINANDO'),
+              eq(catalogManagedImages.cleanup_lease_id, leaseId),
             ),
-          );
+          )
+          .returning({ id: catalogManagedImages.id });
+        confirmedCount = confirmed.length;
       }
       if (failedIds.length) {
         await tx
@@ -522,16 +532,17 @@ export class CatalogImageService
           .set({
             status: 'PENDIENTE',
             cleanup_claimed_at: null,
+            cleanup_lease_id: null,
           })
           .where(
             and(
               inArray(catalogManagedImages.id, failedIds),
               eq(catalogManagedImages.status, 'ELIMINANDO'),
+              eq(catalogManagedImages.cleanup_lease_id, leaseId),
             ),
           );
       }
+      return confirmedCount;
     });
-
-    return deletedIds.length;
   }
 }

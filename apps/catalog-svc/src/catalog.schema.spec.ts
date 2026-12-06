@@ -185,6 +185,7 @@ describe('catalog Drizzle schema', () => {
         'created_at',
         'associated_at',
         'cleanup_claimed_at',
+        'cleanup_lease_id',
       ],
       product_attribute_values: [
         'id',
