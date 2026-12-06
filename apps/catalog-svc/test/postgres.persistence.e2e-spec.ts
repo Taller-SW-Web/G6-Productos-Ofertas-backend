@@ -1847,10 +1847,26 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
         await startPeer('pricing', pricingSource);
         await startPeer('inventory', inventorySource);
         const simple = await call('POST', '/productos', createRequest(), 201);
+        const http50ParentImageId = randomUUID();
+        await database.transaction((db) =>
+          db.insert(catalogManagedImages).values({
+            id: http50ParentImageId,
+            object_path: `products/0000000000000050/${http50ParentImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ParentImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'c'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
         const parent = await call(
           'POST',
           '/productos',
-          createRequest(true),
+          {
+            ...createRequest(true),
+            imagenes: [{ imageId: http50ParentImageId, principal: true }],
+          },
           201,
         );
         const child = await call(
@@ -5545,10 +5561,26 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         await call('GET', path, undefined, 404, 'PRODUCTO_NO_ENCONTRADO');
         await call('POST', path + '/reactivar', {}, 200);
 
+        const http50ParentImageId = randomUUID();
+        await database.transaction((db) =>
+          db.insert(catalogManagedImages).values({
+            id: http50ParentImageId,
+            object_path: `products/0000000000000050/${http50ParentImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ParentImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'c'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
         const parent = await call(
           'POST',
           '/productos',
-          createRequest(true),
+          {
+            ...createRequest(true),
+            imagenes: [{ imageId: http50ParentImageId, principal: true }],
+          },
           201,
         );
         const parentId = String(parent.product_id),
