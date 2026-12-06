@@ -1,4 +1,8 @@
-import { productAttributes, variantAttributes } from '../src/catalog.schema.js';
+import {
+  catalogManagedImages,
+  productAttributes,
+  variantAttributes,
+} from '../src/catalog.schema.js';
 import { currentTaxonomyValue } from '../src/catalog-taxonomy-update.js';
 import {
   CatalogBulkService,
@@ -1138,7 +1142,7 @@ describe.skipIf(!dockerAvailable)(
         ).toEqual([]);
         const blockA1ImageId = randomUUID();
         await database.transaction((db) =>
-          db.insert(catalogSchema.catalogManagedImages).values({
+          db.insert(catalogManagedImages).values({
             id: blockA1ImageId,
             object_path: `products/0000000000000050/${blockA1ImageId}.png`,
             public_url: `https://assets.local.test/catalog/products/0000000000000050/${blockA1ImageId}.png`,
@@ -5330,7 +5334,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         };
         const http50ImageId = randomUUID();
         await database.transaction((db) =>
-          db.insert(catalogSchema.catalogManagedImages).values({
+          db.insert(catalogManagedImages).values({
             id: http50ImageId,
             object_path: `products/0000000000000050/${http50ImageId}.png`,
             public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ImageId}.png`,

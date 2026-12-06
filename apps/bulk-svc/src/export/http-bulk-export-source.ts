@@ -221,8 +221,12 @@ export class HttpBulkExportSource implements BulkExportSource {
       tamanio: String(size),
     });
     const isFiltered = options?.scope === 'RESULTADOS_FILTRADOS';
-    if (isFiltered) {
+    const isAdminScope =
+      isFiltered || options?.scope === 'CATALOGO_COMPLETO_AUTORIZADO';
+    if (isAdminScope) {
       params.set('modo', 'admin');
+    }
+    if (isFiltered) {
       const filters = options?.filters;
       if (filters?.q) params.set('q', filters.q);
       if (filters?.estado) params.set('estado', filters.estado);
@@ -265,7 +269,7 @@ export class HttpBulkExportSource implements BulkExportSource {
     const variantIds = products
       .filter((row) => row.hasVariants)
       .map((row) => row.productId);
-    const variants = await this.variants(variantIds, signal, isFiltered);
+    const variants = await this.variants(variantIds, signal, isAdminScope);
     for (const { hasVariants, ...record } of products) {
       if (!hasVariants) {
         records.push({ ...record, variantSku: null });
@@ -273,7 +277,7 @@ export class HttpBulkExportSource implements BulkExportSource {
       }
       const skus = variants.get(record.productId);
       if (!skus?.length) {
-        if (isFiltered) {
+        if (isAdminScope) {
           records.push({ ...record, variantSku: null });
           continue;
         }

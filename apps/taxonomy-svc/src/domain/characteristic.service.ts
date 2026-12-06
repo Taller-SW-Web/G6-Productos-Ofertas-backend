@@ -61,6 +61,19 @@ function dto(row: Fila): CaracteristicaAdmin {
 export class CharacteristicService {
   constructor(private readonly database: Database) {}
 
+  private async hasPositionColumn(runner: {
+    execute: (query: ReturnType<typeof sql>) => Promise<{ rows: unknown[] }>;
+  }): Promise<boolean> {
+    const res = await runner.execute(
+      sql`SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'taxonomy'
+            AND table_name = 'characteristic_values'
+            AND column_name = 'posicion'
+          LIMIT 1`,
+    );
+    return res.rows.length > 0;
+  }
+
   async listar(f: {
     pagina: number;
     tamanio: number;
@@ -69,13 +82,21 @@ export class CharacteristicService {
   }) {
     return this.database.read(async (db) =>
       db.transaction(async (tx) => {
+        const hasPosition = await this.hasPositionColumn(tx);
         const count =
           await tx.execute(sql`SELECT count(*)::int AS total FROM taxonomy.characteristics
         WHERE estado::text IN ('ACTIVO', 'INACTIVO')
         AND (${f.estado ?? null}::text IS NULL OR estado::text = ${f.estado ?? null}::text)
         AND (${f.tipo ?? null}::text IS NULL OR tipo::text = ${f.tipo ?? null}::text)`);
-        const rows =
-          await tx.execute(sql`SELECT c.id,c.nombre,c.tipo,c.unidad_medida,c.estado,c.taxonomy_version,
+        const rows = hasPosition
+          ? await tx.execute(sql`SELECT c.id,c.nombre,c.tipo,c.unidad_medida,c.estado,c.taxonomy_version,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('valorId',v.id,'nombre',v.nombre,'estado',v.estado,'version',v.taxonomy_version) ORDER BY (CASE WHEN v.posicion > 0 THEN 0 ELSE 1 END),v.posicion,v.nombre,v.id)
+          FROM taxonomy.characteristic_values v WHERE v.caracteristica_id=c.id AND v.estado::text IN ('ACTIVO','INACTIVO')),'[]'::jsonb) AS valores
+        FROM taxonomy.characteristics c WHERE c.estado::text IN ('ACTIVO', 'INACTIVO')
+        AND (${f.estado ?? null}::text IS NULL OR c.estado::text = ${f.estado ?? null}::text)
+        AND (${f.tipo ?? null}::text IS NULL OR c.tipo::text = ${f.tipo ?? null}::text)
+        ORDER BY c.nombre,c.id LIMIT ${f.tamanio} OFFSET ${(f.pagina - 1) * f.tamanio}`)
+          : await tx.execute(sql`SELECT c.id,c.nombre,c.tipo,c.unidad_medida,c.estado,c.taxonomy_version,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('valorId',v.id,'nombre',v.nombre,'estado',v.estado,'version',v.taxonomy_version) ORDER BY v.nombre,v.id)
           FROM taxonomy.characteristic_values v WHERE v.caracteristica_id=c.id AND v.estado::text IN ('ACTIVO','INACTIVO')),'[]'::jsonb) AS valores
         FROM taxonomy.characteristics c WHERE c.estado::text IN ('ACTIVO', 'INACTIVO')
@@ -99,8 +120,13 @@ export class CharacteristicService {
   async obtener(id: string): Promise<CaracteristicaAdmin | undefined> {
     if (!esUuid(id)) return undefined;
     return this.database.read(async (db) => {
-      const r =
-        await db.execute(sql`SELECT c.id,c.nombre,c.tipo,c.unidad_medida,c.estado,c.taxonomy_version,
+      const hasPosition = await this.hasPositionColumn(db);
+      const r = hasPosition
+        ? await db.execute(sql`SELECT c.id,c.nombre,c.tipo,c.unidad_medida,c.estado,c.taxonomy_version,
+        COALESCE((SELECT jsonb_agg(jsonb_build_object('valorId',v.id,'nombre',v.nombre,'estado',v.estado,'version',v.taxonomy_version) ORDER BY (CASE WHEN v.posicion > 0 THEN 0 ELSE 1 END),v.posicion,v.nombre,v.id)
+          FROM taxonomy.characteristic_values v WHERE v.caracteristica_id=c.id AND v.estado::text IN ('ACTIVO','INACTIVO')),'[]'::jsonb) AS valores
+        FROM taxonomy.characteristics c WHERE c.id=${id}::uuid AND c.estado::text IN ('ACTIVO', 'INACTIVO')`)
+        : await db.execute(sql`SELECT c.id,c.nombre,c.tipo,c.unidad_medida,c.estado,c.taxonomy_version,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('valorId',v.id,'nombre',v.nombre,'estado',v.estado,'version',v.taxonomy_version) ORDER BY v.nombre,v.id)
           FROM taxonomy.characteristic_values v WHERE v.caracteristica_id=c.id AND v.estado::text IN ('ACTIVO','INACTIVO')),'[]'::jsonb) AS valores
         FROM taxonomy.characteristics c WHERE c.id=${id}::uuid AND c.estado::text IN ('ACTIVO', 'INACTIVO')`);
@@ -141,12 +167,19 @@ export class CharacteristicService {
           if (!createdRow) return null;
           const createdValues: CaracteristicaAdmin['valores'] = [];
           if (input.valores?.length && typeof createdRow.id === 'string') {
-            for (const rawVal of input.valores) {
-              const insertedVal = await tx.execute(
-                sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre)
-                    VALUES (${createdRow.id}::uuid, ${rawVal.trim()})
-                    RETURNING id, nombre, estado, taxonomy_version`,
-              );
+            const hasPosition = await this.hasPositionColumn(tx);
+            for (const [idx, rawVal] of input.valores.entries()) {
+              const insertedVal = hasPosition
+                ? await tx.execute(
+                    sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre, posicion)
+                        VALUES (${createdRow.id}::uuid, ${rawVal.trim()}, ${idx + 1})
+                        RETURNING id, nombre, estado, taxonomy_version`,
+                  )
+                : await tx.execute(
+                    sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre)
+                        VALUES (${createdRow.id}::uuid, ${rawVal.trim()})
+                        RETURNING id, nombre, estado, taxonomy_version`,
+                  );
               const valRow = insertedVal.rows[0];
               if (!valRow) throw new Error('CARACTERISTICA_VALOR_NO_INSERTADO');
               createdValues.push({
@@ -156,11 +189,13 @@ export class CharacteristicService {
                 version: Number(valRow.taxonomy_version),
               });
             }
-            createdValues.sort(
-              (a, b) =>
-                a.nombre.localeCompare(b.nombre) ||
-                a.valorId.localeCompare(b.valorId),
-            );
+            if (!hasPosition) {
+              createdValues.sort(
+                (a, b) =>
+                  a.nombre.localeCompare(b.nombre) ||
+                  a.valorId.localeCompare(b.valorId),
+              );
+            }
           }
           return dto({
             ...createdRow,
