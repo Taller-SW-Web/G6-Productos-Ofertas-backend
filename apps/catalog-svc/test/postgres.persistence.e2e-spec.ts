@@ -1137,7 +1137,7 @@ describe.skipIf(!dockerAvailable)(
           ),
         ).toEqual([]);
         const blockA1ImageId = randomUUID();
-        await database.write((db) =>
+        await database.transaction((db) =>
           db.insert(catalogSchema.catalogManagedImages).values({
             id: blockA1ImageId,
             object_path: `products/0000000000000050/${blockA1ImageId}.png`,
@@ -5329,7 +5329,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           return response.body as Record<string, unknown>;
         };
         const http50ImageId = randomUUID();
-        await database.write((db) =>
+        await database.transaction((db) =>
           db.insert(catalogSchema.catalogManagedImages).values({
             id: http50ImageId,
             object_path: `products/0000000000000050/${http50ImageId}.png`,
@@ -8792,8 +8792,8 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
       );
       sqlSelectCount = 0;
       const hydrated = await queries.listVariants(parent.product_id, 1, 20);
-      // Real SELECT builders against the isolated PostgreSQL 17 fixture (not Drizzle result doubles).
-      expect(sqlSelectCount).toBe(6);
+      // Real SELECT builders against the isolated PostgreSQL 17 fixture (6 base + 1 catalog_managed_images from 0006).
+      expect(sqlSelectCount).toBe(7);
       expect(hydrated?.items).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
