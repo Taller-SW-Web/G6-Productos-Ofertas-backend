@@ -615,6 +615,10 @@ export const catalogManagedImages = catalog.table(
       columns: [table.variant_id],
       foreignColumns: [variants.id],
     }).onDelete('set null'),
+    check(
+      'ck_catalog_managed_images_status',
+      sql`${table.status} IN ('SUBIENDO', 'PENDIENTE', 'ELIMINANDO', 'ASOCIADA', 'HUERFANA_ELIMINADA')`,
+    ),
   ],
 );
 

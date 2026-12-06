@@ -103,9 +103,18 @@ export class CatalogImageService
     const validated = validateCatalogImageFile(input.file);
     const sha256 = createHash('sha256').update(validated.bytes).digest('hex');
 
-    if (key) {
-      const existing = await this.transactions.run(async (tx) => {
-        const [row] = await tx
+    const imageId = randomUUID();
+    const actorHash = createHash('sha256')
+      .update(input.actorSub)
+      .digest('hex')
+      .slice(0, 16);
+    const objectPath = `products/${actorHash}/${imageId}.${validated.extension}`;
+    const expectedPublicUrl = this.storage.buildPublicUrl(objectPath);
+
+    // Phase 1 (short SQL txn): persist durable SUBIENDO intent BEFORE remote POST.
+    const reservation = await this.transactions.run(async (tx) => {
+      if (key) {
+        const [existing] = await tx
           .select()
           .from(catalogManagedImages)
           .where(
@@ -115,77 +124,88 @@ export class CatalogImageService
             ),
           )
           .limit(1);
-        return row ?? null;
-      });
-      if (existing) {
-        if (existing.sha256 !== sha256) {
-          catalogError(409, 'IDEMPOTENCY_CONFLICT');
+        if (existing) {
+          return { kind: 'existing' as const, row: existing };
         }
-        return this.toActiveReceipt(existing);
       }
+
+      const [inserted] = await tx
+        .insert(catalogManagedImages)
+        .values({
+          id: imageId,
+          object_path: objectPath,
+          public_url: expectedPublicUrl,
+          mime_type: validated.mimeType,
+          size_bytes: validated.bytes.length,
+          sha256,
+          actor_sub: input.actorSub,
+          idempotency_key: key ?? null,
+          status: 'SUBIENDO',
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (inserted) {
+        return { kind: 'reserved' as const, row: inserted };
+      }
+
+      if (key) {
+        const [raceRow] = await tx
+          .select()
+          .from(catalogManagedImages)
+          .where(
+            and(
+              eq(catalogManagedImages.actor_sub, input.actorSub),
+              eq(catalogManagedImages.idempotency_key, key),
+            ),
+          )
+          .limit(1);
+        if (raceRow) {
+          return { kind: 'existing' as const, row: raceRow };
+        }
+      }
+
+      throw new ServiceUnavailableException({
+        code: 'SERVICIO_NO_DISPONIBLE',
+      });
+    });
+
+    if (reservation.kind === 'existing') {
+      if (reservation.row.sha256 !== sha256) {
+        catalogError(409, 'IDEMPOTENCY_CONFLICT');
+      }
+      return this.toActiveReceipt(reservation.row);
     }
 
-    const imageId = randomUUID();
-    const actorHash = createHash('sha256')
-      .update(input.actorSub)
-      .digest('hex')
-      .slice(0, 16);
-    const objectPath = `products/${actorHash}/${imageId}.${validated.extension}`;
+    // Phase 2 (outside SQL txn): upload object to remote Storage.
+    // On timeout/network failure, keep SUBIENDO row so maintenance reconciles/deletes safely.
     const { publicUrl } = await this.storage.putObject({
       objectPath,
       bytes: validated.bytes,
       mimeType: validated.mimeType,
     });
 
-    try {
-      const row = await this.transactions.run(async (tx) => {
-        const [inserted] = await tx
-          .insert(catalogManagedImages)
-          .values({
-            id: imageId,
-            object_path: objectPath,
-            public_url: publicUrl,
-            mime_type: validated.mimeType,
-            size_bytes: validated.bytes.length,
-            sha256,
-            actor_sub: input.actorSub,
-            idempotency_key: key ?? null,
-            status: 'PENDIENTE',
-          })
-          .onConflictDoNothing()
-          .returning();
-        if (inserted) return inserted;
-        if (key) {
-          const [raceRow] = await tx
-            .select()
-            .from(catalogManagedImages)
-            .where(
-              and(
-                eq(catalogManagedImages.actor_sub, input.actorSub),
-                eq(catalogManagedImages.idempotency_key, key),
-              ),
-            )
-            .limit(1);
-          if (raceRow) return raceRow;
-        }
-        throw new ServiceUnavailableException({
-          code: 'SERVICIO_NO_DISPONIBLE',
-        });
-      });
-      if (row.id !== imageId) {
-        if (row.sha256 !== sha256) {
-          catalogError(409, 'IDEMPOTENCY_CONFLICT');
-        }
-        const receipt = this.toActiveReceipt(row);
-        // An idempotent concurrent request already stored the canonical object.
-        await this.storage.removeObject(objectPath);
-        return receipt;
-      }
-      return this.toActiveReceipt(row);
-    } catch (error) {
-      await this.storage.removeObject(objectPath);
-      throw error;
+    // Phase 3 (short SQL txn): finalize SUBIENDO -> PENDIENTE only if still SUBIENDO.
+    const confirmedRow = await this.transactions.run(async (tx) => {
+      const [updated] = await tx
+        .update(catalogManagedImages)
+        .set({
+          status: 'PENDIENTE',
+          public_url: publicUrl,
+        })
+        .where(
+          and(
+            eq(catalogManagedImages.id, imageId),
+            eq(catalogManagedImages.status, 'SUBIENDO'),
+          ),
+        )
+        .returning();
+      return updated ?? null;
+    });
+
+    if (!confirmedRow) {
+      catalogError(409, 'IDEMPOTENCY_CONFLICT');
     }
+    return this.toActiveReceipt(confirmedRow);
   }
 
   private toActiveReceipt(
@@ -444,10 +464,10 @@ export class CatalogImageService
 
   /**
    * Two-phase lease-based cleanup with fencing token (cleanup_lease_id):
-   * 1. Short SQL txn claims expired PENDIENTE or expired-lease ELIMINANDO rows.
+   * 1. Short SQL txn claims expired SUBIENDO, expired PENDIENTE, or expired-lease ELIMINANDO rows.
    * 2. Remote Storage DELETE executes outside any SQL transaction.
-   * 3. Short SQL txn confirms HUERFANA_ELIMINADA or releases failed rows back to PENDIENTE
-   *    ONLY if status='ELIMINANDO' and cleanup_lease_id still matches this worker's leaseId.
+   * 3. Short SQL txn confirms HUERFANA_ELIMINADA ONLY if status='ELIMINANDO' and cleanup_lease_id
+   *    still matches this worker's leaseId (ambiguous DELETE failures remain ELIMINANDO for lease retry).
    */
   async cleanupConfirmedOrphans(
     ttlMs = 24 * 60 * 60 * 1000,
@@ -465,6 +485,10 @@ export class CatalogImageService
         .from(catalogManagedImages)
         .where(
           or(
+            and(
+              eq(catalogManagedImages.status, 'SUBIENDO'),
+              lt(catalogManagedImages.created_at, cutoff),
+            ),
             and(
               eq(catalogManagedImages.status, 'PENDIENTE'),
               lt(catalogManagedImages.created_at, cutoff),

@@ -19,7 +19,7 @@ CREATE TABLE catalog.catalog_managed_images (
   sha256 text NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
   actor_sub text NOT NULL CHECK (length(actor_sub) > 0),
   idempotency_key text NULL,
-  status text NOT NULL DEFAULT 'PENDIENTE' CHECK (status IN ('PENDIENTE', 'ELIMINANDO', 'ASOCIADA', 'HUERFANA_ELIMINADA')),
+  status text NOT NULL DEFAULT 'PENDIENTE' CHECK (status IN ('SUBIENDO', 'PENDIENTE', 'ELIMINANDO', 'ASOCIADA', 'HUERFANA_ELIMINADA')),
   product_id uuid NULL REFERENCES catalog.products(id) ON DELETE SET NULL,
   variant_id uuid NULL REFERENCES catalog.variants(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),

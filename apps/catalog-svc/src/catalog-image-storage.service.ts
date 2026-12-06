@@ -76,6 +76,16 @@ export class CatalogImageStorageService {
     }
   }
 
+  buildPublicUrl(objectPath: string): string {
+    this.assertSafeObjectPath(objectPath);
+    const config = this.resolveConfig();
+    if (config.mode === 'local') {
+      return new URL(objectPath, config.publicBaseUrl).href;
+    }
+    const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
+    return `${config.url}/storage/v1/object/public/${encodeURIComponent(config.bucket)}/${encodedPath}`;
+  }
+
   async putObject(input: {
     objectPath: string;
     bytes: Buffer;
@@ -83,6 +93,7 @@ export class CatalogImageStorageService {
   }): Promise<{ publicUrl: string }> {
     this.assertSafeObjectPath(input.objectPath);
     const config = this.resolveConfig();
+    const publicUrl = this.buildPublicUrl(input.objectPath);
     if (config.mode === 'local') {
       const target = resolve(config.dir, input.objectPath);
       if (!target.startsWith(config.dir)) {
@@ -101,9 +112,7 @@ export class CatalogImageStorageService {
           code: 'SERVICIO_NO_DISPONIBLE',
         });
       }
-      return {
-        publicUrl: new URL(input.objectPath, config.publicBaseUrl).href,
-      };
+      return { publicUrl };
     }
 
     const encodedPath = input.objectPath
@@ -129,9 +138,7 @@ export class CatalogImageStorageService {
           code: 'SERVICIO_NO_DISPONIBLE',
         });
       }
-      return {
-        publicUrl: `${config.url}/storage/v1/object/public/${encodeURIComponent(config.bucket)}/${encodedPath}`,
-      };
+      return { publicUrl };
     } catch (error) {
       if (error instanceof ServiceUnavailableException) throw error;
       throw new ServiceUnavailableException({

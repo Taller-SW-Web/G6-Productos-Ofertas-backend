@@ -532,5 +532,266 @@ describe.skipIf(!dockerAvailable)(
         );
       }
     });
+
+    it('POST exitoso con respuesta perdida deja SUBIENDO durable, bloquea asociación/replay/verified y mantenimiento reconcilia y borra el objeto remoto', async () => {
+      const makePng = () => {
+        const crc32 = (data: Buffer): number => {
+          let crc = 0xffffffff;
+          for (const byte of data) {
+            crc ^= byte;
+            for (let i = 0; i < 8; i++) {
+              crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+            }
+          }
+          return (crc ^ 0xffffffff) >>> 0;
+        };
+        const pngChunk = (type: string, body: Buffer) => {
+          const len = Buffer.alloc(4);
+          len.writeUInt32BE(body.length, 0);
+          const typeBuf = Buffer.from(type, 'ascii');
+          const crcBuf = Buffer.alloc(4);
+          crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, body])), 0);
+          return Buffer.concat([len, typeBuf, body, crcBuf]);
+        };
+        const ihdr = Buffer.alloc(13);
+        ihdr.writeUInt32BE(1, 0);
+        ihdr.writeUInt32BE(1, 4);
+        ihdr[8] = 8;
+        ihdr[9] = 2;
+        return Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          pngChunk('IHDR', ihdr),
+          pngChunk('IDAT', deflateSync(Buffer.from([0, 255, 0, 0]))),
+          pngChunk('IEND', Buffer.alloc(0)),
+        ]);
+      };
+
+      delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+      delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+      process.env.SUPABASE_URL = 'https://sb.local.test';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+      process.env.CATALOG_IMAGE_BUCKET = 'catalog-products';
+
+      const storage = new CatalogImageStorageService();
+      const service = new CatalogImageService(transactions, storage);
+      const pngBuffer = makePng();
+      const idempotencyKey = randomUUID();
+      const productId = randomUUID();
+      await adminPool.query('INSERT INTO catalog.products (id) VALUES ($1)', [
+        productId,
+      ]);
+
+      const remoteObjects = new Set<string>();
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (input, init) => {
+          const url = String(input);
+          const method = init?.method ?? 'GET';
+          if (method === 'POST') {
+            // Storage completes the upload, but HTTP response is lost due to timeout/disconnect.
+            remoteObjects.add(url);
+            throw new Error('ETIMEDOUT after remote write');
+          }
+          if (method === 'DELETE') {
+            const existed = remoteObjects.delete(url);
+            return new Response(null, { status: existed ? 200 : 404 });
+          }
+          return new Response(null, { status: 404 });
+        });
+
+      try {
+        await expect(
+          service.upload({
+            actorSub: 'gestor-pg17',
+            idempotencyKey,
+            file: { buffer: pngBuffer, mimetype: 'image/png' },
+          }),
+        ).rejects.toMatchObject({
+          status: 503,
+          response: { code: 'SERVICIO_NO_DISPONIBLE' },
+        });
+        expect(remoteObjects.size).toBe(1);
+
+        const rowRes = await adminPool.query<{
+          id: string;
+          status: string;
+          public_url: string;
+          object_path: string;
+        }>(
+          'SELECT id, status, public_url, object_path FROM catalog.catalog_managed_images WHERE actor_sub = $1 AND idempotency_key = $2',
+          ['gestor-pg17', idempotencyKey],
+        );
+        expect(rowRes.rows).toHaveLength(1);
+        const subiendoRow = rowRes.rows[0]!;
+        expect(subiendoRow.status).toBe('SUBIENDO');
+
+        // Must never be verified or associable while SUBIENDO.
+        const verified = await transactions.run((tx) =>
+          service.areImagesVerified(tx, { productId }, [
+            subiendoRow.public_url,
+          ]),
+        );
+        expect(verified).toBe(false);
+
+        await expect(
+          transactions.run((tx) =>
+            service.resolveProductImages(tx, 'gestor-pg17', productId, [
+              { imageId: subiendoRow.id, principal: true },
+            ]),
+          ),
+        ).rejects.toMatchObject({
+          status: 422,
+          response: { code: 'IMAGEN_INVALIDA' },
+        });
+
+        // Idempotent retry with the same key must reject with 409 IDEMPOTENCY_CONFLICT (never verified: true).
+        await expect(
+          service.upload({
+            actorSub: 'gestor-pg17',
+            idempotencyKey,
+            file: { buffer: pngBuffer, mimetype: 'image/png' },
+          }),
+        ).rejects.toMatchObject({
+          status: 409,
+          response: { code: 'IDEMPOTENCY_CONFLICT' },
+        });
+
+        await pause(60);
+        expect(await service.cleanupConfirmedOrphans(30, 60_000)).toBe(1);
+        expect(remoteObjects.size).toBe(0);
+
+        const final = await adminPool.query<{ status: string }>(
+          'SELECT status FROM catalog.catalog_managed_images WHERE id = $1',
+          [subiendoRow.id],
+        );
+        expect(final.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('timeout antes de que Storage cree el objeto deja SUBIENDO y mantenimiento confirma HUERFANA_ELIMINADA con 404', async () => {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(1, 0);
+      ihdr.writeUInt32BE(1, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const crc32 = (data: Buffer): number => {
+        let crc = 0xffffffff;
+        for (const byte of data) {
+          crc ^= byte;
+          for (let i = 0; i < 8; i++) {
+            crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+          }
+        }
+        return (crc ^ 0xffffffff) >>> 0;
+      };
+      const pngChunk = (type: string, body: Buffer) => {
+        const len = Buffer.alloc(4);
+        len.writeUInt32BE(body.length, 0);
+        const typeBuf = Buffer.from(type, 'ascii');
+        const crcBuf = Buffer.alloc(4);
+        crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, body])), 0);
+        return Buffer.concat([len, typeBuf, body, crcBuf]);
+      };
+      const pngBuffer = Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', deflateSync(Buffer.from([0, 0, 255, 0]))),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+
+      delete process.env.CATALOG_IMAGE_LOCAL_DIR;
+      delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
+      process.env.SUPABASE_URL = 'https://sb.local.test';
+      process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-secret';
+      process.env.CATALOG_IMAGE_BUCKET = 'catalog-products';
+
+      const storage = new CatalogImageStorageService();
+      const service = new CatalogImageService(transactions, storage);
+      const idempotencyKey = randomUUID();
+      const methodsCalled: string[] = [];
+
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async (_input, init) => {
+          const method = init?.method ?? 'GET';
+          methodsCalled.push(method);
+          if (method === 'POST') {
+            throw new Error('AbortError: timeout before object creation');
+          }
+          // Storage never created the object -> DELETE returns 404.
+          return new Response(null, { status: 404 });
+        });
+
+      try {
+        await expect(
+          service.upload({
+            actorSub: 'gestor-pg17',
+            idempotencyKey,
+            file: { buffer: pngBuffer, mimetype: 'image/png' },
+          }),
+        ).rejects.toMatchObject({ status: 503 });
+
+        await pause(60);
+        expect(await service.cleanupConfirmedOrphans(30, 60_000)).toBe(1);
+        expect(methodsCalled).toEqual(['POST', 'DELETE']);
+
+        const final = await adminPool.query<{ status: string }>(
+          'SELECT status FROM catalog.catalog_managed_images WHERE actor_sub = $1 AND idempotency_key = $2',
+          ['gestor-pg17', idempotencyKey],
+        );
+        expect(final.rows[0]?.status).toBe('HUERFANA_ELIMINADA');
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('recuperación tras caída del proceso en SUBIENDO con dos workers concurrentes procesa cada huérfana una vez sin tocar ASOCIADA', async () => {
+      const subiendo1 = await insertManagedRow({
+        status: 'SUBIENDO',
+        ageSeconds: 7200,
+      });
+      const subiendo2 = await insertManagedRow({
+        status: 'SUBIENDO',
+        ageSeconds: 7200,
+      });
+      const associated = await insertManagedRow({
+        status: 'ASOCIADA',
+        ageSeconds: 7200,
+      });
+
+      const deletedPaths: string[] = [];
+      const storage = {
+        putObject: vi.fn(),
+        removeObject: vi.fn(async (objectPath: string) => {
+          await pause(30);
+          deletedPaths.push(objectPath);
+          return true;
+        }),
+      } as unknown as CatalogImageStorageService;
+
+      const cleanerA = new CatalogImageService(transactions, storage);
+      const cleanerB = new CatalogImageService(transactions, storage);
+
+      const [cleanedA, cleanedB] = await Promise.all([
+        cleanerA.cleanupConfirmedOrphans(1000, 60_000),
+        cleanerB.cleanupConfirmedOrphans(1000, 60_000),
+      ]);
+
+      expect(cleanedA + cleanedB).toBe(2);
+      expect(deletedPaths.sort()).toEqual(
+        [subiendo1.objectPath, subiendo2.objectPath].sort(),
+      );
+
+      const statuses = await adminPool.query<{ id: string; status: string }>(
+        'SELECT id, status FROM catalog.catalog_managed_images WHERE id = ANY($1::uuid[])',
+        [[subiendo1.id, subiendo2.id, associated.id]],
+      );
+      const byId = new Map(statuses.rows.map((r) => [r.id, r.status]));
+      expect(byId.get(subiendo1.id)).toBe('HUERFANA_ELIMINADA');
+      expect(byId.get(subiendo2.id)).toBe('HUERFANA_ELIMINADA');
+      expect(byId.get(associated.id)).toBe('ASOCIADA');
+    });
   },
 );

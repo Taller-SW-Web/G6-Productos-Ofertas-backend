@@ -98,6 +98,19 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
           })),
         })),
       })),
+      update: vi.fn(() => ({
+        set: vi.fn((patch: Record<string, unknown>) => ({
+          where: vi.fn(() => ({
+            returning: vi.fn(async () => {
+              if (!storedRows.length || storedRows[0].status !== 'SUBIENDO') {
+                return [];
+              }
+              Object.assign(storedRows[0], patch);
+              return [storedRows[0]];
+            }),
+          })),
+        })),
+      })),
     };
     const transactions = {
       run: vi.fn(async (fn: (t: unknown) => Promise<unknown>) => fn(tx)),
@@ -149,10 +162,10 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     expect(await readdir(join(tempDir, actorDir))).toHaveLength(1);
   });
 
-  it('resuelve carrera concurrente con misma key/contenido eliminando objeto duplicado', async () => {
+  it('resuelve carrera concurrente con misma key/contenido sin duplicar objetos en Storage', async () => {
     const png = makeTinyPng([10, 20, 30]);
     const storage = new CatalogImageStorageService();
-    const removeSpy = vi.spyOn(storage, 'removeObject');
+    const putSpy = vi.spyOn(storage, 'putObject');
     const storedRows: Array<Record<string, unknown>> = [];
     let initialReads = 0;
 
@@ -161,7 +174,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
         from: vi.fn(() => ({
           where: vi.fn(() => ({
             limit: vi.fn(async () => {
-              // Simula dos solicitudes leyendo antes de cualquier commit inicial
+              // Simula dos solicitudes leyendo antes de cualquier reserva SUBIENDO
               if (initialReads < 2) {
                 initialReads += 1;
                 return [];
@@ -180,6 +193,19 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
                 return [vals];
               }
               return [];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn((patch: Record<string, unknown>) => ({
+          where: vi.fn(() => ({
+            returning: vi.fn(async () => {
+              if (!storedRows.length || storedRows[0].status !== 'SUBIENDO') {
+                return [];
+              }
+              Object.assign(storedRows[0], patch);
+              return [storedRows[0]];
             }),
           })),
         })),
@@ -190,7 +216,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     } as unknown as CatalogTransactionManager;
 
     const service = new CatalogImageService(transactions, storage);
-    const [a, b] = await Promise.all([
+    const results = await Promise.allSettled([
       service.upload({
         file: { buffer: png, mimetype: 'image/png' },
         actorSub: 'gestor-race-1',
@@ -203,20 +229,29 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       }),
     ]);
 
-    expect(a.imageId).toBe(b.imageId);
-    expect(a.objectPath).toBe(b.objectPath);
-    expect(removeSpy).toHaveBeenCalledTimes(1);
-    const actorDir = a.objectPath.split('/').slice(0, 2).join('/');
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      status: 409,
+      response: { code: 'IDEMPOTENCY_CONFLICT' },
+    });
+    expect(putSpy).toHaveBeenCalledTimes(1);
+    const winner = (
+      fulfilled[0] as PromiseFulfilledResult<{ objectPath: string }>
+    ).value;
+    const actorDir = winner.objectPath.split('/').slice(0, 2).join('/');
     expect(await readdir(join(tempDir, actorDir))).toEqual([
-      a.objectPath.split('/').pop(),
+      winner.objectPath.split('/').pop(),
     ]);
   });
 
-  it('rechaza con 409 carrera concurrente de misma key y contenido diferente limpiando objeto sobrante', async () => {
+  it('rechaza con 409 carrera concurrente de misma key y contenido diferente sin duplicar objeto', async () => {
     const redPng = makeTinyPng([255, 0, 0]);
     const bluePng = makeTinyPng([0, 0, 255]);
     const storage = new CatalogImageStorageService();
-    const removeSpy = vi.spyOn(storage, 'removeObject');
+    const putSpy = vi.spyOn(storage, 'putObject');
     const storedRows: Array<Record<string, unknown>> = [];
     let initialReads = 0;
 
@@ -243,6 +278,19 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
                 return [vals];
               }
               return [];
+            }),
+          })),
+        })),
+      })),
+      update: vi.fn(() => ({
+        set: vi.fn((patch: Record<string, unknown>) => ({
+          where: vi.fn(() => ({
+            returning: vi.fn(async () => {
+              if (!storedRows.length || storedRows[0].status !== 'SUBIENDO') {
+                return [];
+              }
+              Object.assign(storedRows[0], patch);
+              return [storedRows[0]];
             }),
           })),
         })),
@@ -274,7 +322,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
       status: 409,
       response: { code: 'IDEMPOTENCY_CONFLICT' },
     });
-    expect(removeSpy).toHaveBeenCalledTimes(1);
+    expect(putSpy).toHaveBeenCalledTimes(1);
     const winner = (
       fulfilled[0] as PromiseFulfilledResult<{ objectPath: string }>
     ).value;
@@ -592,7 +640,7 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
               Object.assign(row, patch);
             }
             return Object.assign(Promise.resolve(undefined), {
-              returning: vi.fn(async () => rows.map((r) => ({ id: r.id }))),
+              returning: vi.fn(async () => rows.map((r) => ({ ...r }))),
             });
           }),
         })),
