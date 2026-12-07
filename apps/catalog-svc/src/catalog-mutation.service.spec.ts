@@ -224,6 +224,9 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
         throw err;
       }),
       resolveVariantImage: vi.fn(),
+      checkAssociatedAvailability: vi.fn(
+        async () => new Map<string, boolean>(),
+      ),
       areImagesVerified: vi.fn(async () => false),
     };
     const { service } = makeService(managedImages);
@@ -285,6 +288,9 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
         },
       ),
       resolveVariantImage: vi.fn(),
+      checkAssociatedAvailability: vi.fn(
+        async () => new Map<string, boolean>(),
+      ),
       areImagesVerified: vi.fn(async () => false),
     };
     const { service, repository } = makeService(
@@ -310,6 +316,9 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
     const managedImages = {
       resolveProductImages: vi.fn(),
       resolveVariantImage: vi.fn(),
+      checkAssociatedAvailability: vi.fn(
+        async () => new Map<string, boolean>(),
+      ),
       areImagesVerified: vi.fn(async () => false),
     };
     const { service, tx } = makeService(
@@ -337,6 +346,7 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       expect.anything(),
       { productId: validProductId },
       ['https://legacy.external.example/old.png'],
+      new Map(),
     );
     expect(tx.update).not.toHaveBeenCalled();
   });
@@ -354,7 +364,10 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
 
     try {
       const realImageService = new CatalogImageService(
-        {} as never,
+        {
+          run: async (work: (tx: unknown) => Promise<unknown>) =>
+            work({ execute: async () => ({ rows: [{ present: null }] }) }),
+        } as never,
         new CatalogImageStorageService(),
       );
       const { service, tx } = makeService(
@@ -391,6 +404,9 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
     const managedImages = {
       resolveProductImages: vi.fn(),
       resolveVariantImage: vi.fn(),
+      checkAssociatedAvailability: vi.fn(
+        async () => new Map<string, boolean>(),
+      ),
       areImagesVerified: vi.fn(async () => true),
     };
     const { service, tx } = makeService(
@@ -457,6 +473,9 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
           expect(existingUrls?.has(legacyVariantUrl)).toBe(true);
           return input.imagenUrl;
         },
+      ),
+      checkAssociatedAvailability: vi.fn(
+        async () => new Map<string, boolean>(),
       ),
       areImagesVerified: vi.fn(async () => false),
     };

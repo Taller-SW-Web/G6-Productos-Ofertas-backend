@@ -59,6 +59,70 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     await rm(tempDir, { recursive: true, force: true });
   });
 
+  it('comprueba el objeto asociado fuera de la transacción y rechaza su eliminación física', async () => {
+    const storage = new CatalogImageStorageService();
+    const objectPath =
+      'products/0123456789abcdef/11111111-1111-4111-8111-111111111111.png';
+    const { publicUrl } = await storage.putObject({
+      objectPath,
+      bytes: makeTinyPng(),
+      mimeType: 'image/png',
+    });
+    const rows = [
+      { public_url: publicUrl, object_path: objectPath, variant_id: null },
+    ];
+    let inTransaction = false;
+    const tx = {
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({ from: () => ({ where: async () => rows }) })),
+    };
+    const transactions = {
+      run: async (work: (tx: unknown) => Promise<unknown>) => {
+        inTransaction = true;
+        try {
+          return await work(tx);
+        } finally {
+          inTransaction = false;
+        }
+      },
+    };
+    const exists = storage.exists.bind(storage);
+    vi.spyOn(storage, 'exists').mockImplementation(async (path) => {
+      expect(inTransaction).toBe(false);
+      return exists(path);
+    });
+    const service = new CatalogImageService(transactions as never, storage);
+    const available = await service.checkAssociatedAvailability('product-1');
+    expect(
+      await service.areImagesVerified(
+        tx as never,
+        { productId: 'product-1' },
+        [publicUrl],
+        available,
+      ),
+    ).toBe(true);
+    await storage.removeObject(objectPath);
+    const missing = await service.checkAssociatedAvailability('product-1');
+    expect(
+      await service.areImagesVerified(
+        tx as never,
+        { productId: 'product-1' },
+        [publicUrl],
+        missing,
+      ),
+    ).toBe(false);
+    expect(
+      await service.areImagesVerified(
+        tx as never,
+        { productId: 'product-1' },
+        [publicUrl],
+        new Map(),
+      ),
+    ).toBe(false);
+  });
+
   it('falla cerrado (503) cuando no hay configuración de storage', async () => {
     delete process.env.CATALOG_IMAGE_LOCAL_DIR;
     delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;

@@ -75,6 +75,7 @@ type Actor = {
   correlationId: string;
   subject?: string;
   allowCanonicalPendingUrl?: boolean;
+  imageAvailability?: ReadonlyMap<string, boolean>;
 };
 function transitionVersion(version: bigint): number {
   if (version < 1n || version > BigInt(Number.MAX_SAFE_INTEGER))
@@ -287,6 +288,7 @@ export class CatalogMutationService {
     scope: { productId: string; variantId?: string | null },
     images: ReadonlyArray<{ url: string; verified?: boolean }>,
     historicalAllowedUrls?: ReadonlySet<string>,
+    availability?: ReadonlyMap<string, boolean>,
   ): Promise<boolean> {
     if (!images.length) return false;
     if (this.managedImages) {
@@ -297,13 +299,23 @@ export class CatalogMutationService {
       const toVerify = historicalAllowedUrls
         ? urls.filter((url) => !historicalAllowedUrls.has(url))
         : urls;
-      if (!retained.every((url) => /^https?:\/\/\S+$/i.test(url))) {
+      if (
+        !retained.every(
+          (url) =>
+            /^https?:\/\/\S+$/i.test(url) && availability?.get(url) !== false,
+        )
+      ) {
         return false;
       }
       if (toVerify.length === 0) {
         return retained.length > 0;
       }
-      return this.managedImages.areImagesVerified(tx, scope, toVerify);
+      return this.managedImages.areImagesVerified(
+        tx,
+        scope,
+        toVerify,
+        availability,
+      );
     }
     return images.every((i) => /^https?:\/\/\S+$/i.test(i.url));
   }
@@ -336,6 +348,7 @@ export class CatalogMutationService {
         { productId: aggregate.id, variantId: child.id },
         child.images,
         historicalActive?.variantUrls?.get(child.id),
+        actor.imageAvailability,
       );
       return canActivateVariant(aggregate.tiene_variantes, {
         skuAndCombinationValid: child.sku.length > 0,
@@ -366,6 +379,7 @@ export class CatalogMutationService {
       { productId: aggregate.id },
       aggregate.images,
       historicalActive?.productUrls,
+      actor.imageAvailability,
     );
     if (
       !canActivateProduct({
@@ -957,6 +971,13 @@ export class CatalogMutationService {
     actor: Actor,
   ) {
     const input = parseMutation(variantId ? {} : body, 'state');
+    if (action !== 'deactivate' && this.managedImages) {
+      actor = {
+        ...actor,
+        imageAvailability:
+          await this.managedImages.checkAssociatedAvailability(productId),
+      };
+    }
     return this.run(
       action === 'deactivate'
         ? variantId

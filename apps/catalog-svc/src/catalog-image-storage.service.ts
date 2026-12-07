@@ -147,7 +147,8 @@ export class CatalogImageStorageService {
     }
   }
 
-  async exists(objectPath: string): Promise<boolean> {
+  async exists(objectPath: string, signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false;
     if (!SAFE_OBJECT_PATH.test(objectPath)) return false;
     const config = this.resolveConfig();
     if (config.mode === 'local') {
@@ -161,11 +162,17 @@ export class CatalogImageStorageService {
       }
     }
     const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
-    const publicUrl = `${config.url}/storage/v1/object/public/${encodeURIComponent(config.bucket)}/${encodedPath}`;
+    const objectUrl = `${config.url}/storage/v1/object/${encodeURIComponent(config.bucket)}/${encodedPath}`;
     try {
-      const response = await fetch(publicUrl, {
+      const response = await fetch(objectUrl, {
         method: 'HEAD',
-        signal: AbortSignal.timeout(STORAGE_TIMEOUT_MS),
+        headers: {
+          apikey: config.key,
+          authorization: `Bearer ${config.key}`,
+          'cache-control': 'no-cache',
+        },
+        redirect: 'error',
+        signal: signal ?? AbortSignal.timeout(STORAGE_TIMEOUT_MS),
       });
       return response.ok;
     } catch {

@@ -420,10 +420,47 @@ export class CatalogImageService
     return input.imagenUrl;
   }
 
+  /** Reads metadata in a short transaction, then checks controlled objects without SQL locks. */
+  async checkAssociatedAvailability(
+    productId: string,
+  ): Promise<ReadonlyMap<string, boolean>> {
+    const rows = await this.transactions.run(async (tx) => {
+      if (!(await this.hasManagedImagesTable(tx))) return [];
+      return tx
+        .select({
+          public_url: catalogManagedImages.public_url,
+          object_path: catalogManagedImages.object_path,
+        })
+        .from(catalogManagedImages)
+        .where(
+          and(
+            eq(catalogManagedImages.product_id, productId),
+            eq(catalogManagedImages.status, 'ASOCIADA'),
+          ),
+        );
+    });
+    const result = new Map<string, boolean>();
+    const deadline = AbortSignal.timeout(10_000);
+    // Bound concurrency and the entire availability check; absent entries fail closed.
+    for (let i = 0; i < rows.length; i += 4) {
+      if (deadline.aborted) break;
+      await Promise.all(
+        rows.slice(i, i + 4).map(async (row) => {
+          result.set(
+            row.public_url,
+            await this.storage.exists(row.object_path, deadline),
+          );
+        }),
+      );
+    }
+    return result;
+  }
+
   async areImagesVerified(
     tx: CatalogTransaction,
     scope: { productId: string; variantId?: string | null },
     urls: readonly string[],
+    availability?: ReadonlyMap<string, boolean>,
   ): Promise<boolean> {
     if (!urls.length) return false;
     if (!(await this.hasManagedImagesTable(tx))) {
@@ -451,7 +488,11 @@ export class CatalogImageService
         )
         .map((row) => row.public_url),
     );
-    return urls.every((url) => verifiedUrls.has(url));
+    return urls.every(
+      (url) =>
+        verifiedUrls.has(url) &&
+        (!availability || availability.get(url) === true),
+    );
   }
 
   /**
