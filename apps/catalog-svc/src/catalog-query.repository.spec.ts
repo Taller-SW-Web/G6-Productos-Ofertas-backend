@@ -397,6 +397,7 @@ describe('Catalog variant hydration query bounds', () => {
           'https://images.example.test/' + index + '-a.webp',
           'https://images.example.test/' + index + '-b.webp',
         ],
+        image_verified: false,
         imageVerified: false,
         physical_profile: {
           sku: row.sku,
@@ -420,4 +421,249 @@ describe('Catalog variant hydration query bounds', () => {
       expect(results).toHaveLength(count === 0 ? 3 : 0);
     },
   );
+});
+
+describe('G6-04 physical Storage verification on administrative detail reads', () => {
+  function makeQueryMock(
+    results: unknown[],
+    onTransaction?: (active: boolean) => void,
+  ) {
+    const select = vi.fn(() => {
+      const result = results.shift();
+      const query = {
+        from: () => query,
+        where: () => query,
+        innerJoin: () => query,
+        orderBy: () => query,
+        limit: () => query,
+        offset: () => query,
+      };
+      Object.defineProperty(query, ['th' + 'en'], {
+        value: (
+          resolve: (value: unknown) => unknown,
+          reject: (reason: unknown) => unknown,
+        ) => Promise.resolve(result).then(resolve, reject),
+      });
+      return query;
+    });
+    const tx = {
+      select,
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+    } as unknown as CatalogTransaction;
+    const db = {
+      transaction: async (
+        work: (transaction: CatalogTransaction) => unknown,
+      ) => {
+        onTransaction?.(true);
+        try {
+          return await work(tx);
+        } finally {
+          onTransaction?.(false);
+        }
+      },
+    } as unknown as CatalogDatabase;
+    const database = {
+      read: (work: (connection: CatalogDatabase) => unknown) => work(db),
+    } as unknown as Database;
+    return database;
+  }
+
+  it('findAdminProduct comprueba disponibilidad física fuera de la transacción SQL y marca verified=false si falta el objeto', async () => {
+    const now = new Date('2026-12-07T12:00:00.000Z');
+    const objectPath =
+      'products/0123456789abcdef/11111111-1111-4111-8111-111111111111.png';
+    const publicUrl = `https://assets.local.test/catalog/${objectPath}`;
+    const imageId = '11111111-1111-4111-8111-111111111111';
+    const makeResults = () => [
+      [
+        {
+          id: 'prod-1',
+          catalog_version: 2n,
+          estado: 'INACTIVO',
+          nombre: 'Producto G6-04',
+          descripcion: 'Detalle',
+          categoria_id: 'cat-1',
+          marca_id: 'brand-1',
+          tipo_producto_id: 'type-1',
+          sku_base: 'SKU-1',
+          slug: 'producto-g6-04',
+          tiene_variantes: false,
+          publicado_alguna_vez: true,
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+      [{ url: publicUrl, principal: true, posicion: 0 }],
+      [
+        {
+          id: imageId,
+          public_url: publicUrl,
+          object_path: objectPath,
+          status: 'ASOCIADA',
+        },
+      ],
+      [],
+      [],
+      [],
+    ];
+    let inTx = false;
+    const checkObjectsAvailability = vi.fn(
+      async (
+        rows: ReadonlyArray<{
+          id?: string | null;
+          object_path: string;
+          public_url: string;
+        }>,
+      ) => {
+        expect(inTx).toBe(false);
+        return new Map(
+          rows.map((r) => [
+            `${r.id ?? ''}\0${r.object_path}\0${r.public_url}`,
+            true,
+          ]),
+        );
+      },
+    );
+    const repoPresent = new CatalogQueryRepository(
+      makeQueryMock(makeResults(), (active) => {
+        inTx = active;
+      }),
+      { timeoutMs: undefined },
+      { checkObjectsAvailability } as never,
+    );
+    const detailPresent = await repoPresent.findAdminProduct('prod-1');
+    expect(detailPresent?.imagenes).toEqual([
+      {
+        url: publicUrl,
+        principal: true,
+        posicion: 0,
+        imageId,
+        verified: true,
+      },
+    ]);
+
+    const checkMissing = vi.fn(
+      async (
+        rows: ReadonlyArray<{
+          id?: string | null;
+          object_path: string;
+          public_url: string;
+        }>,
+      ) => {
+        expect(inTx).toBe(false);
+        return new Map(
+          rows.map((r) => [
+            `${r.id ?? ''}\0${r.object_path}\0${r.public_url}`,
+            false,
+          ]),
+        );
+      },
+    );
+    const repoMissing = new CatalogQueryRepository(
+      makeQueryMock(makeResults(), (active) => {
+        inTx = active;
+      }),
+      { timeoutMs: undefined },
+      { checkObjectsAvailability: checkMissing } as never,
+    );
+    const detailMissing = await repoMissing.findAdminProduct('prod-1');
+    expect(detailMissing?.imagenes).toEqual([
+      {
+        url: publicUrl,
+        principal: true,
+        posicion: 0,
+        imageId,
+        verified: false,
+      },
+    ]);
+  });
+
+  it('findVariant comprueba disponibilidad física fuera de la transacción y refleja image_verified/imageVerified', async () => {
+    const objectPath =
+      'products/0123456789abcdef/22222222-2222-4222-8222-222222222222.png';
+    const publicUrl = `https://assets.local.test/catalog/${objectPath}`;
+    const imageId = '22222222-2222-4222-8222-222222222222';
+    const makeResults = () => [
+      [
+        {
+          product_id: 'prod-1',
+          variant_id: 'var-1',
+          sku: 'SKU-VAR-1',
+          status: 'INACTIVA',
+          catalog_version: 2n,
+        },
+      ],
+      [],
+      [{ variant_id: 'var-1', url: publicUrl }],
+      [
+        {
+          id: imageId,
+          variant_id: 'var-1',
+          public_url: publicUrl,
+          object_path: objectPath,
+        },
+      ],
+      [],
+    ];
+    let inTx = false;
+    const repoPresent = new CatalogQueryRepository(
+      makeQueryMock(makeResults(), (active) => {
+        inTx = active;
+      }),
+      { timeoutMs: undefined },
+      {
+        checkObjectsAvailability: vi.fn(
+          async (
+            rows: ReadonlyArray<{
+              id?: string | null;
+              object_path: string;
+              public_url: string;
+            }>,
+          ) => {
+            expect(inTx).toBe(false);
+            return new Map(
+              rows.map((r) => [
+                `${r.id ?? ''}\0${r.object_path}\0${r.public_url}`,
+                true,
+              ]),
+            );
+          },
+        ),
+      } as never,
+    );
+    const present = await repoPresent.findVariant('prod-1', 'var-1');
+    expect(present?.image_verified).toBe(true);
+    expect(present?.imageVerified).toBe(true);
+
+    const repoMissing = new CatalogQueryRepository(
+      makeQueryMock(makeResults(), (active) => {
+        inTx = active;
+      }),
+      { timeoutMs: undefined },
+      {
+        checkObjectsAvailability: vi.fn(
+          async (
+            rows: ReadonlyArray<{
+              id?: string | null;
+              object_path: string;
+              public_url: string;
+            }>,
+          ) => {
+            expect(inTx).toBe(false);
+            return new Map(
+              rows.map((r) => [
+                `${r.id ?? ''}\0${r.object_path}\0${r.public_url}`,
+                false,
+              ]),
+            );
+          },
+        ),
+      } as never,
+    );
+    const missing = await repoMissing.findVariant('prod-1', 'var-1');
+    expect(missing?.image_verified).toBe(false);
+    expect(missing?.imageVerified).toBe(false);
+  });
 });

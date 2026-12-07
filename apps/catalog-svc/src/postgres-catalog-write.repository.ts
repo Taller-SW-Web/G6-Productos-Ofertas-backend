@@ -61,6 +61,7 @@ export class PostgresCatalogWriteRepository {
           .select({
             id: catalogManagedImages.id,
             public_url: catalogManagedImages.public_url,
+            object_path: catalogManagedImages.object_path,
             variant_id: catalogManagedImages.variant_id,
           })
           .from(catalogManagedImages)
@@ -74,13 +75,15 @@ export class PostgresCatalogWriteRepository {
     const managedProductByUrl = new Map(
       managedRows
         .filter((row) => row.variant_id === null)
-        .map((row) => [row.public_url, row.id]),
+        .map((row) => [row.public_url, row]),
     );
     const images = rawImages.map((img) => {
-      const imageId = managedProductByUrl.get(img.url) ?? null;
+      const managed = managedProductByUrl.get(img.url);
+      const imageId = managed?.id ?? null;
       return {
         ...img,
         imageId,
+        objectPath: managed?.object_path ?? null,
         verified: hasManagedTable ? imageId !== null : undefined,
       };
     });
@@ -120,7 +123,7 @@ export class PostgresCatalogWriteRepository {
       const managedVariantByUrl = new Map(
         managedRows
           .filter((row) => row.variant_id === child.id)
-          .map((row) => [row.public_url, row.id]),
+          .map((row) => [row.public_url, row]),
       );
       childData.push({
         ...child,
@@ -129,10 +132,12 @@ export class PostgresCatalogWriteRepository {
           .from(variantAttributes)
           .where(eq(variantAttributes.variant_id, child.id)),
         images: rawChildImages.map((img) => {
-          const imageId = managedVariantByUrl.get(img.url) ?? null;
+          const managed = managedVariantByUrl.get(img.url);
+          const imageId = managed?.id ?? null;
           return {
             ...img,
             imageId,
+            objectPath: managed?.object_path ?? null,
             verified: hasManagedTable ? imageId !== null : undefined,
           };
         }),

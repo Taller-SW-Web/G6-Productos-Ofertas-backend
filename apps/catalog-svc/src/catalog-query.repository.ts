@@ -3,6 +3,7 @@ import {
   Inject,
   HttpException,
   Injectable,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -49,6 +50,11 @@ import {
   UnresolvedCatalogAttempt,
 } from './catalog-messages.js';
 import { catalogSkuContext, catalogSkuRecords } from './catalog-sku-query.js';
+import {
+  CatalogImageService,
+  managedImageAvailabilityKey,
+  type ManagedImageReference,
+} from './catalog-image.service.js';
 
 type VariantRow = {
   variant_id: string;
@@ -100,6 +106,8 @@ export class CatalogQueryRepository {
     private readonly preparation: CatalogPreparationConfig = {
       timeoutMs: preparationTimeout(),
     },
+    @Optional()
+    private readonly managedImages?: CatalogImageService,
   ) {}
 
   resolveAdminSkus(skus: readonly string[]) {
@@ -375,8 +383,8 @@ export class CatalogQueryRepository {
     );
   }
 
-  findAdminProduct(productId: string) {
-    return this.database.read((db) =>
+  async findAdminProduct(productId: string) {
+    const snapshot = await this.database.read((db) =>
       db.transaction(
         async (tx) => {
           const [product] = await tx
@@ -413,27 +421,18 @@ export class CatalogQueryRepository {
                   .select({
                     id: catalogManagedImages.id,
                     public_url: catalogManagedImages.public_url,
+                    object_path: catalogManagedImages.object_path,
                     status: catalogManagedImages.status,
                   })
                   .from(catalogManagedImages)
                   .where(
                     and(
                       eq(catalogManagedImages.product_id, product.id),
+                      isNull(catalogManagedImages.variant_id),
                       eq(catalogManagedImages.status, 'ASOCIADA'),
                     ),
                   )
               : [];
-          const managedByUrl = new Map(
-            managedRows.map((m) => [m.public_url, m]),
-          );
-          const imagenes = rawImagenes.map((img) => {
-            const managed = managedByUrl.get(img.url);
-            return {
-              ...img,
-              imageId: managed?.id ?? null,
-              verified: Boolean(managed),
-            };
-          });
           const atributos = await tx
             .select({
               caracteristicaId: productAttributes.caracteristica_id,
@@ -464,9 +463,10 @@ export class CatalogQueryRepository {
             )
             .where(eq(skuIdentity.product_id, product.id));
           return {
-            ...adminProductSummary(product),
+            summary: adminProductSummary(product),
             elegibleCorreccionTipo: structurallyEligible && !child,
-            imagenes,
+            rawImagenes,
+            managedRows,
             atributos,
             caracteristicasIdentificadoras: identifying.map((row) => row.id),
             perfilFisico: profile
@@ -488,6 +488,36 @@ export class CatalogQueryRepository {
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       ),
     );
+    if (!snapshot) return null;
+    const managedByUrl = new Map(
+      snapshot.managedRows.map((m) => [m.public_url, m]),
+    );
+    const matchedManaged = snapshot.rawImagenes.flatMap((img) => {
+      const managed = managedByUrl.get(img.url);
+      return managed ? [managed] : [];
+    });
+    const availability =
+      matchedManaged.length && this.managedImages
+        ? await this.managedImages.checkObjectsAvailability(matchedManaged)
+        : new Map<string, boolean>();
+    const imagenes = snapshot.rawImagenes.map((img) => {
+      const managed = managedByUrl.get(img.url);
+      return {
+        ...img,
+        imageId: managed?.id ?? null,
+        verified:
+          Boolean(managed) &&
+          availability.get(managedImageAvailabilityKey(managed!)) === true,
+      };
+    });
+    return {
+      ...snapshot.summary,
+      elegibleCorreccionTipo: snapshot.elegibleCorreccionTipo,
+      imagenes,
+      atributos: snapshot.atributos,
+      caracteristicasIdentificadoras: snapshot.caracteristicasIdentificadoras,
+      perfilFisico: snapshot.perfilFisico,
+    };
   }
 
   exportVariantIdentities(
@@ -529,14 +559,14 @@ export class CatalogQueryRepository {
     );
   }
 
-  listVariants(
+  async listVariants(
     productId: string,
     page: number,
     pageSize: number,
     status?: 'BORRADOR' | 'ACTIVA' | 'INACTIVA',
     commercialOnly = false,
   ): Promise<VariantPage | null> {
-    return this.database.read((db) =>
+    const snapshot = await this.database.read((db) =>
       db.transaction(
         async (tx) => {
           const [product] = await tx
@@ -574,14 +604,14 @@ export class CatalogQueryRepository {
             .limit(pageSize)
             .offset((page - 1) * pageSize);
           const total = count?.total ?? 0;
-          const items = await this.adminVariants(tx, rows);
+          const hydrated = await this.adminVariantsSnapshot(
+            tx,
+            product.id,
+            rows,
+            !commercialOnly,
+          );
           return {
-            items: commercialOnly
-              ? items.map(
-                  ({ catalog_version: _cv, ...rest }) =>
-                    rest as (typeof items)[number],
-                )
-              : items,
+            hydrated,
             meta: {
               pagina: page,
               tamanio: pageSize,
@@ -593,17 +623,27 @@ export class CatalogQueryRepository {
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       ),
     );
+    if (!snapshot) return null;
+    const items = await this.materializeAdminVariants(
+      snapshot.hydrated,
+      commercialOnly,
+    );
+    return {
+      items,
+      meta: snapshot.meta,
+    };
   }
 
-  findVariant(
+  async findVariant(
     productId: string,
     variantId: string,
   ): Promise<AdminVariant | null> {
-    return this.database.read((db) =>
+    const snapshot = await this.database.read((db) =>
       db.transaction(
         async (tx) => {
           const [row] = await tx
             .select({
+              product_id: products.id,
               variant_id: variants.id,
               sku: variants.sku,
               status: variants.estado,
@@ -619,18 +659,29 @@ export class CatalogQueryRepository {
             )
             .limit(1);
           if (!row) return null;
-          return (await this.adminVariants(tx, [row]))[0] ?? null;
+          return this.adminVariantsSnapshot(tx, row.product_id, [row], true);
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       ),
     );
+    if (!snapshot) return null;
+    const items = await this.materializeAdminVariants(snapshot, false);
+    return items[0] ?? null;
   }
 
-  private async adminVariants(
+  private async adminVariantsSnapshot(
     tx: CatalogTransaction,
+    productId: string,
     rows: VariantRow[],
-  ): Promise<AdminVariant[]> {
-    if (!rows.length) return [];
+    includeManaged: boolean,
+  ): Promise<{
+    entries: Array<{
+      item: Omit<AdminVariant, 'image_verified' | 'imageVerified'>;
+      imageRefs: Array<{ url: string; managed?: ManagedImageReference }>;
+    }>;
+    matchedManaged: ManagedImageReference[];
+  }> {
+    if (!rows.length) return { entries: [], matchedManaged: [] };
     const ids = rows.map((row) => row.variant_id);
     const values = await tx
       .select({
@@ -657,7 +708,7 @@ export class CatalogQueryRepository {
         asc(variantImages.id),
       );
     const managedTable =
-      typeof tx.execute === 'function'
+      includeManaged && typeof tx.execute === 'function'
         ? await tx.execute<{ present: string | null }>(
             sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
           )
@@ -665,19 +716,29 @@ export class CatalogQueryRepository {
     const managedVariantRows = managedTable.rows[0]?.present
       ? await tx
           .select({
+            id: catalogManagedImages.id,
             variant_id: catalogManagedImages.variant_id,
             public_url: catalogManagedImages.public_url,
+            object_path: catalogManagedImages.object_path,
           })
           .from(catalogManagedImages)
           .where(
             and(
+              eq(catalogManagedImages.product_id, productId),
               inArray(catalogManagedImages.variant_id, ids),
               eq(catalogManagedImages.status, 'ASOCIADA'),
             ),
           )
       : [];
-    const verifiedVariantUrls = new Set(
-      managedVariantRows.map((m) => `${m.variant_id}:${m.public_url}`),
+    const managedByVariantUrl = new Map<string, ManagedImageReference>(
+      managedVariantRows.map((m) => [
+        `${m.variant_id}:${m.public_url}`,
+        {
+          id: m.id,
+          object_path: m.object_path,
+          public_url: m.public_url,
+        },
+      ]),
     );
     const profiles = await tx
       .select({
@@ -709,7 +770,11 @@ export class CatalogQueryRepository {
     const profileByVariant = new Map(
       profiles.map((profile) => [profile.variantId, profile]),
     );
-    const items: AdminVariant[] = [];
+    const entries: Array<{
+      item: Omit<AdminVariant, 'image_verified' | 'imageVerified'>;
+      imageRefs: Array<{ url: string; managed?: ManagedImageReference }>;
+    }> = [];
+    const matchedManaged: ManagedImageReference[] = [];
     for (const row of rows) {
       const rowValues = attributesByVariant.get(row.variant_id) ?? [];
       const rowImages = imagesByVariant.get(row.variant_id) ?? [];
@@ -752,21 +817,68 @@ export class CatalogQueryRepository {
               ...attribute
             }) => attribute,
           );
-      items.push({
-        variant_id: row.variant_id,
-        sku: row.sku,
-        status: row.status,
-        identifying_attributes: attributeProjection(true),
-        non_identifying_attributes: attributeProjection(false),
-        images: rowImages.map((image) => image.url),
-        imageVerified: rowImages.some((image) =>
-          verifiedVariantUrls.has(`${row.variant_id}:${image.url}`),
-        ),
-        physical_profile: physicalProfile,
-        catalog_version: version,
+      const imageRefs = rowImages.map((image) => {
+        const managed = managedByVariantUrl.get(
+          `${row.variant_id}:${image.url}`,
+        );
+        if (managed) matchedManaged.push(managed);
+        return { url: image.url, managed };
+      });
+      entries.push({
+        item: {
+          variant_id: row.variant_id,
+          sku: row.sku,
+          status: row.status,
+          identifying_attributes: attributeProjection(true),
+          non_identifying_attributes: attributeProjection(false),
+          images: rowImages.map((image) => image.url),
+          physical_profile: physicalProfile,
+          catalog_version: version,
+        },
+        imageRefs,
       });
     }
-    return items;
+    return { entries, matchedManaged };
+  }
+
+  private async materializeAdminVariants(
+    snapshot: {
+      entries: Array<{
+        item: Omit<AdminVariant, 'image_verified' | 'imageVerified'>;
+        imageRefs: Array<{ url: string; managed?: ManagedImageReference }>;
+      }>;
+      matchedManaged: ManagedImageReference[];
+    },
+    commercialOnly: boolean,
+  ): Promise<AdminVariant[]> {
+    const availability =
+      !commercialOnly && snapshot.matchedManaged.length && this.managedImages
+        ? await this.managedImages.checkObjectsAvailability(
+            snapshot.matchedManaged,
+          )
+        : new Map<string, boolean>();
+    return snapshot.entries.map(({ item, imageRefs }) => {
+      const isVerified =
+        !commercialOnly &&
+        imageRefs.length > 0 &&
+        imageRefs.every(
+          ({ managed }) =>
+            Boolean(managed) &&
+            availability.get(managedImageAvailabilityKey(managed!)) === true,
+        );
+      if (commercialOnly) {
+        const { catalog_version: _cv, ...commercialRest } = item;
+        return {
+          ...commercialRest,
+          imageVerified: false,
+        } as AdminVariant;
+      }
+      return {
+        ...item,
+        image_verified: isVerified,
+        imageVerified: isVerified,
+      };
+    });
   }
 
   productPreparation(productId: string): Promise<ProductPreparation | null> {

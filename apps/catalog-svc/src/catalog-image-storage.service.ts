@@ -162,7 +162,12 @@ export class CatalogImageStorageService {
   async exists(objectPath: string, signal?: AbortSignal): Promise<boolean> {
     if (signal?.aborted) return false;
     if (!SAFE_OBJECT_PATH.test(objectPath)) return false;
-    const config = this.resolveConfig();
+    let config: StorageConfig;
+    try {
+      config = this.resolveConfig();
+    } catch {
+      return false;
+    }
     if (config.mode === 'local') {
       const target = resolve(config.dir, objectPath);
       if (!target.startsWith(config.dir)) return false;

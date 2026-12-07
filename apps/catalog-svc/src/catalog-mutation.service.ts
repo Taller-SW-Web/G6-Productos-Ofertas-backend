@@ -57,7 +57,10 @@ import {
   type MutationInput,
   type MutationKind,
 } from './catalog-mutation.input.js';
-import { CatalogImageService } from './catalog-image.service.js';
+import {
+  CatalogImageService,
+  managedImageAvailabilityKey,
+} from './catalog-image.service.js';
 
 export const CATALOG_PRODUCT_CREATION_POLICY = Symbol(
   'CATALOG_PRODUCT_CREATION_POLICY',
@@ -283,6 +286,42 @@ export class CatalogMutationService {
       (c) => c.dependency === dependency && c.sku === sku,
     )?.state ?? 'PENDING') as PreparationStatus;
   }
+  private applyImageAvailability(
+    aggregate: CatalogAggregate,
+    availability?: ReadonlyMap<string, boolean>,
+  ): CatalogAggregate {
+    if (!availability) return aggregate;
+    const mark = <
+      T extends {
+        url: string;
+        imageId?: string | null;
+        objectPath?: string | null;
+        verified?: boolean;
+      },
+    >(
+      images: readonly T[],
+    ): T[] =>
+      images.map((image) => {
+        if (!image.objectPath) return image;
+        const key = managedImageAvailabilityKey({
+          id: image.imageId,
+          object_path: image.objectPath,
+          public_url: image.url,
+        });
+        return {
+          ...image,
+          verified: Boolean(image.verified) && availability.get(key) === true,
+        };
+      });
+    return {
+      ...aggregate,
+      images: mark(aggregate.images),
+      children: aggregate.children.map((child) => ({
+        ...child,
+        images: mark(child.images),
+      })),
+    };
+  }
   private async hasVerifiedImages(
     tx: CatalogTransaction,
     scope: { productId: string; variantId?: string | null },
@@ -305,10 +344,19 @@ export class CatalogMutationService {
             .map((image) => image.url)
         : [];
       const toVerify = urls.filter((url) => !retained.includes(url));
+      const unavailableUrls = availability
+        ? new Set(
+            [...availability.entries()]
+              .filter(([, ok]) => ok === false)
+              .map(([key]) => {
+                const parts = key.split('\0');
+                return parts.length === 3 ? parts[2]! : key;
+              }),
+          )
+        : undefined;
       if (
         !retained.every(
-          (url) =>
-            /^https?:\/\/\S+$/i.test(url) && availability?.get(url) !== false,
+          (url) => /^https?:\/\/\S+$/i.test(url) && !unavailableUrls?.has(url),
         )
       ) {
         return false;
@@ -739,6 +787,33 @@ export class CatalogMutationService {
       throw new ServiceUnavailableException();
     const kind = variantId ? 'updateVariant' : 'updateProduct',
       input = parseMutation(body, kind);
+    if (!transaction && this.managedImages && !actor.imageAvailability) {
+      const imageIds = variantId
+        ? input.imageId
+          ? [input.imageId]
+          : []
+        : (input.imagenes ?? []).flatMap((img) =>
+            img.imageId ? [img.imageId] : [],
+          );
+      const urls = actor.allowCanonicalPendingUrl
+        ? variantId
+          ? !input.imageId && input.imagenUrl
+            ? [input.imagenUrl]
+            : []
+          : (input.imagenes ?? []).flatMap((img) =>
+              !img.imageId && img.url ? [img.url] : [],
+            )
+        : [];
+      actor = {
+        ...actor,
+        imageAvailability: await this.managedImages.checkAssociatedAvailability(
+          productId,
+          imageIds.length || urls.length
+            ? { imageIds, urls, actorSub: actor.subject }
+            : undefined,
+        ),
+      };
+    }
     return this.run(
       kind,
       async (tx) => {
@@ -962,9 +1037,13 @@ export class CatalogMutationService {
           await this.validate(tx, final, actor, child.id, historicalActive);
         if (final.estado === 'ACTIVO')
           await this.validate(tx, final, actor, undefined, historicalActive);
+        const presented = this.applyImageAvailability(
+          final,
+          actor.imageAvailability,
+        );
         return variantId
-          ? presentVariant(this.child(final, variantId))
-          : presentProduct(final);
+          ? presentVariant(this.child(presented, variantId))
+          : presentProduct(presented);
       },
       transaction,
     );

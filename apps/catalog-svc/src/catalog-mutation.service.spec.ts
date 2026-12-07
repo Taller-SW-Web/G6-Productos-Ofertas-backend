@@ -561,4 +561,198 @@ describe('CatalogMutationService P0 managed image enforcement (G6-18)', () => {
       service.state(validProductId, variantId, 'activate', {}, actor),
     ).resolves.toMatchObject({ variant_id: variantId, status: 'ACTIVA' });
   });
+
+  it('update() en producto ACTIVO prepara imageAvailability fuera de la transacción y rechaza si el objeto falta físicamente', async () => {
+    const objectPath = `products/0123456789abcdef/${validImageId}.png`;
+    const managedUrl = `https://assets.local.test/catalog/${objectPath}`;
+    const key = `${validImageId}\0${objectPath}\0${managedUrl}`;
+    let inTx = false;
+    const availability = new Map<string, boolean>([[key, false]]);
+    const managedImages = {
+      resolveProductImages: vi.fn(),
+      resolveVariantImage: vi.fn(),
+      checkAssociatedAvailability: vi.fn(async () => {
+        expect(inTx).toBe(false);
+        return availability;
+      }),
+      areImagesVerified: vi.fn(
+        async (
+          _tx: unknown,
+          _scope: unknown,
+          _urls: readonly string[],
+          map?: ReadonlyMap<string, boolean>,
+        ) => map?.get(key) === true,
+      ),
+    };
+    const activeManaged = makeAggregate({
+      estado: 'ACTIVO',
+      images: [
+        {
+          url: managedUrl,
+          position: 0,
+          imageId: validImageId,
+          verified: true,
+        },
+      ],
+    });
+    const { service } = makeService(managedImages, activeManaged);
+    // Intercept transaction boundary
+    const transactions = (
+      service as unknown as {
+        transactions: {
+          run: (fn: (t: unknown) => Promise<unknown>) => Promise<unknown>;
+        };
+      }
+    ).transactions;
+    const origRun = transactions.run;
+    transactions.run = vi.fn(async (fn) => {
+      inTx = true;
+      try {
+        return await origRun(fn);
+      } finally {
+        inTx = false;
+      }
+    });
+
+    await expect(
+      service.update(
+        validProductId,
+        undefined,
+        { catalogVersion: 1, nombre: 'Edición con imagen borrada' },
+        actor,
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'VALIDACION' },
+    });
+    expect(managedImages.checkAssociatedAvailability).toHaveBeenCalledTimes(1);
+    expect(managedImages.areImagesVerified).toHaveBeenCalledWith(
+      expect.anything(),
+      { productId: validProductId },
+      [managedUrl],
+      availability,
+    );
+
+    // Con el objeto físico disponible, la misma edición es aceptada.
+    availability.set(key, true);
+    await expect(
+      service.update(
+        validProductId,
+        undefined,
+        { catalogVersion: 1, nombre: 'Edición con imagen disponible' },
+        actor,
+      ),
+    ).resolves.toMatchObject({ product_id: validProductId, status: 'ACTIVO' });
+  });
+
+  it('update() en variante ACTIVA prepara imageAvailability fuera de la transacción y rechaza si el objeto falta físicamente', async () => {
+    const variantId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const parentImgId = '22222222-2222-4222-8222-222222222222';
+    const variantImgId = '33333333-3333-4333-8333-333333333333';
+    const parentPath = `products/0123456789abcdef/${parentImgId}.png`;
+    const variantPath = `products/0123456789abcdef/${variantImgId}.png`;
+    const parentUrl = `https://assets.local.test/catalog/${parentPath}`;
+    const variantUrl = `https://assets.local.test/catalog/${variantPath}`;
+    const parentKey = `${parentImgId}\0${parentPath}\0${parentUrl}`;
+    const variantKey = `${variantImgId}\0${variantPath}\0${variantUrl}`;
+    const availability = new Map<string, boolean>([
+      [parentKey, true],
+      [variantKey, false],
+    ]);
+    const managedImages = {
+      resolveProductImages: vi.fn(),
+      resolveVariantImage: vi.fn(),
+      checkAssociatedAvailability: vi.fn(async () => availability),
+      areImagesVerified: vi.fn(
+        async (
+          _tx: unknown,
+          scope: { productId: string; variantId?: string | null },
+          _urls: readonly string[],
+          map?: ReadonlyMap<string, boolean>,
+        ) =>
+          scope.variantId
+            ? map?.get(variantKey) === true
+            : map?.get(parentKey) === true,
+      ),
+    };
+    const variantAggregate = makeAggregate({
+      estado: 'ACTIVO',
+      tiene_variantes: true,
+      images: [
+        { url: parentUrl, position: 0, imageId: parentImgId, verified: true },
+      ],
+      children: [
+        {
+          id: variantId,
+          product_id: validProductId,
+          sku: 'SKU-VAR-ACTIVA',
+          identifying_key: { c1: 'Azul' },
+          estado: 'ACTIVA',
+          catalog_version: 2n,
+          images: [
+            {
+              url: variantUrl,
+              position: 0,
+              imageId: variantImgId,
+              verified: true,
+            },
+          ],
+          attributes: [
+            {
+              caracteristica_id: 'c1',
+              nombre_snapshot: 'Color',
+              valor_id: 'v1',
+              valor: 'Azul',
+              es_identificador: true,
+            },
+          ],
+          profile: {
+            pesoKg: 1,
+            largo: 10,
+            ancho: 10,
+            alto: 10,
+            updatedAt: new Date('2026-01-01T00:00:00Z'),
+          },
+        },
+      ],
+      checks: [
+        { dependency: 'PRICING', sku: 'SKU-P0-01', state: 'COMPLETED' },
+        { dependency: 'INVENTORY', sku: 'SKU-VAR-ACTIVA', state: 'COMPLETED' },
+      ],
+    });
+    const { service } = makeService(managedImages, variantAggregate);
+    await expect(
+      service.update(
+        validProductId,
+        variantId,
+        {
+          catalogVersion: 2,
+          perfilFisico: {
+            pesoKg: 2,
+            dimensionesCm: { largo: 12, ancho: 12, alto: 12 },
+          },
+        },
+        actor,
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      response: { code: 'VALIDACION' },
+    });
+
+    availability.set(variantKey, true);
+    await expect(
+      service.update(
+        validProductId,
+        variantId,
+        {
+          catalogVersion: 2,
+          perfilFisico: {
+            pesoKg: 2,
+            dimensionesCm: { largo: 12, ancho: 12, alto: 12 },
+          },
+        },
+        actor,
+      ),
+    ).resolves.toMatchObject({ variant_id: variantId, status: 'ACTIVA' });
+  });
 });

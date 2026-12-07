@@ -35,6 +35,7 @@ export interface AdminVariant {
   identifying_attributes: Attribute[];
   non_identifying_attributes: Attribute[];
   images: string[];
+  image_verified?: boolean;
   imageVerified?: boolean;
   physical_profile: PhysicalSkuData | null;
   catalog_version: number;

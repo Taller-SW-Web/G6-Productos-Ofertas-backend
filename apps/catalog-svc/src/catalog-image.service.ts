@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
-import { and, eq, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { CatalogTransactionManager } from './catalog-transaction.js';
 import type { CatalogTransaction } from './database.js';
 import { catalogManagedImages } from './catalog.schema.js';
@@ -15,6 +15,20 @@ import { validateCatalogImageFile } from './catalog-image.validator.js';
 import { catalogError } from './catalog-mutation.input.js';
 
 const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const AVAILABILITY_TIMEOUT_MS = 10_000;
+const AVAILABILITY_CONCURRENCY = 4;
+
+export interface ManagedImageReference {
+  id?: string | null;
+  object_path: string;
+  public_url: string;
+}
+
+export function managedImageAvailabilityKey(
+  row: ManagedImageReference,
+): string {
+  return `${row.id ?? ''}\0${row.object_path}\0${row.public_url}`;
+}
 
 export interface UploadedCatalogImageReceipt {
   imageId: string;
@@ -420,40 +434,105 @@ export class CatalogImageService
     return input.imagenUrl;
   }
 
-  /** Reads metadata in a short transaction, then checks controlled objects without SQL locks. */
-  async checkAssociatedAvailability(
-    productId: string,
+  /** Checks physical availability of managed Storage objects outside any SQL transaction. */
+  async checkObjectsAvailability(
+    rows: ReadonlyArray<ManagedImageReference>,
+    timeoutMs = AVAILABILITY_TIMEOUT_MS,
   ): Promise<ReadonlyMap<string, boolean>> {
-    const rows = await this.transactions.run(async (tx) => {
-      if (!(await this.hasManagedImagesTable(tx))) return [];
-      return tx
-        .select({
-          public_url: catalogManagedImages.public_url,
-          object_path: catalogManagedImages.object_path,
-        })
-        .from(catalogManagedImages)
-        .where(
-          and(
-            eq(catalogManagedImages.product_id, productId),
-            eq(catalogManagedImages.status, 'ASOCIADA'),
-          ),
-        );
-    });
     const result = new Map<string, boolean>();
-    const deadline = AbortSignal.timeout(10_000);
+    if (!rows.length) return result;
+    const uniqueRows: ManagedImageReference[] = [];
+    const seenKeys = new Set<string>();
+    for (const row of rows) {
+      const key = managedImageAvailabilityKey(row);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      uniqueRows.push(row);
+    }
+    const deadline = AbortSignal.timeout(timeoutMs);
+    const byObjectPath = new Map<string, Promise<boolean>>();
+    const checkPath = (objectPath: string): Promise<boolean> => {
+      let pending = byObjectPath.get(objectPath);
+      if (!pending) {
+        pending = Promise.resolve()
+          .then(() => this.storage.exists(objectPath, deadline))
+          .catch(() => false);
+        byObjectPath.set(objectPath, pending);
+      }
+      return pending;
+    };
     // Bound concurrency and the entire availability check; absent entries fail closed.
-    for (let i = 0; i < rows.length; i += 4) {
+    for (let i = 0; i < uniqueRows.length; i += AVAILABILITY_CONCURRENCY) {
       if (deadline.aborted) break;
       await Promise.all(
-        rows.slice(i, i + 4).map(async (row) => {
+        uniqueRows.slice(i, i + AVAILABILITY_CONCURRENCY).map(async (row) => {
           result.set(
-            row.public_url,
-            await this.storage.exists(row.object_path, deadline),
+            managedImageAvailabilityKey(row),
+            await checkPath(row.object_path),
           );
         }),
       );
     }
     return result;
+  }
+
+  /** Reads metadata in a short transaction, then checks controlled objects without SQL locks. */
+  async checkAssociatedAvailability(
+    productId: string,
+    candidates?: {
+      imageIds?: readonly string[];
+      urls?: readonly string[];
+      actorSub?: string;
+    },
+  ): Promise<ReadonlyMap<string, boolean>> {
+    const imageIds = candidates?.imageIds?.length
+      ? [...new Set(candidates.imageIds)]
+      : [];
+    const candidateUrls =
+      candidates?.urls?.length && candidates.actorSub
+        ? [...new Set(candidates.urls)]
+        : [];
+    const rows = await this.transactions.run(async (tx) => {
+      if (!(await this.hasManagedImagesTable(tx))) return [];
+      const associatedPredicate = and(
+        eq(catalogManagedImages.product_id, productId),
+        eq(catalogManagedImages.status, 'ASOCIADA'),
+      );
+      const predicates = [associatedPredicate];
+      if (imageIds.length) {
+        predicates.push(
+          and(
+            inArray(catalogManagedImages.id, imageIds),
+            inArray(catalogManagedImages.status, ['PENDIENTE', 'ASOCIADA']),
+            ...(candidates?.actorSub
+              ? [eq(catalogManagedImages.actor_sub, candidates.actorSub)]
+              : []),
+          ),
+        );
+      }
+      if (candidateUrls.length && candidates?.actorSub) {
+        predicates.push(
+          and(
+            inArray(catalogManagedImages.public_url, candidateUrls),
+            eq(catalogManagedImages.status, 'PENDIENTE'),
+            eq(catalogManagedImages.actor_sub, candidates.actorSub),
+            isNull(catalogManagedImages.product_id),
+            isNull(catalogManagedImages.variant_id),
+          ),
+        );
+      }
+      return tx
+        .select({
+          id: catalogManagedImages.id,
+          public_url: catalogManagedImages.public_url,
+          object_path: catalogManagedImages.object_path,
+        })
+        .from(catalogManagedImages)
+        .where(
+          predicates.length === 1 ? associatedPredicate : or(...predicates),
+        );
+    });
+    return this.checkObjectsAvailability(rows);
   }
 
   async areImagesVerified(
@@ -468,7 +547,9 @@ export class CatalogImageService
     }
     const rows = await tx
       .select({
+        id: catalogManagedImages.id,
         public_url: catalogManagedImages.public_url,
+        object_path: catalogManagedImages.object_path,
         variant_id: catalogManagedImages.variant_id,
       })
       .from(catalogManagedImages)
@@ -479,20 +560,24 @@ export class CatalogImageService
           inArray(catalogManagedImages.public_url, [...urls]),
         ),
       );
-    const verifiedUrls = new Set(
-      rows
-        .filter((row) =>
-          scope.variantId
-            ? row.variant_id === scope.variantId
-            : row.variant_id === null,
-        )
-        .map((row) => row.public_url),
-    );
-    return urls.every(
-      (url) =>
-        verifiedUrls.has(url) &&
-        (!availability || availability.get(url) === true),
-    );
+    const rowsByUrl = new Map<string, ManagedImageReference[]>();
+    for (const row of rows) {
+      const inScope = scope.variantId
+        ? row.variant_id === scope.variantId
+        : row.variant_id === null;
+      if (!inScope) continue;
+      const list = rowsByUrl.get(row.public_url) ?? [];
+      list.push(row);
+      rowsByUrl.set(row.public_url, list);
+    }
+    return urls.every((url) => {
+      const matched = rowsByUrl.get(url);
+      if (!matched?.length) return false;
+      if (!availability) return true;
+      return matched.some(
+        (row) => availability.get(managedImageAvailabilityKey(row)) === true,
+      );
+    });
   }
 
   /**

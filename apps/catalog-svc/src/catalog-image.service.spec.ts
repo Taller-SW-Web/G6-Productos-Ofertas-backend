@@ -123,6 +123,59 @@ describe('CatalogImageService & CatalogImageStorageService (G6-18)', () => {
     ).toBe(false);
   });
 
+  it('evita reutilizar evidencia de disponibilidad si cambia el objeto asociado entre pre-check y validación', async () => {
+    const storage = new CatalogImageStorageService();
+    const pathA =
+      'products/0123456789abcdef/11111111-1111-4111-8111-111111111111.png';
+    const pathB =
+      'products/0123456789abcdef/22222222-2222-4222-8222-222222222222.png';
+    const { publicUrl: urlA } = await storage.putObject({
+      objectPath: pathA,
+      bytes: makeTinyPng(),
+      mimeType: 'image/png',
+    });
+    let activeRows = [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        public_url: urlA,
+        object_path: pathA,
+        variant_id: null,
+      },
+    ];
+    const tx = {
+      execute: vi.fn(async () => ({
+        rows: [{ present: 'catalog.catalog_managed_images' }],
+      })),
+      select: vi.fn(() => ({
+        from: () => ({ where: async () => activeRows }),
+      })),
+    };
+    const service = new CatalogImageService(
+      {
+        run: async (work: (t: unknown) => Promise<unknown>) => work(tx),
+      } as never,
+      storage,
+    );
+    const snapshot = await service.checkAssociatedAvailability('product-1');
+    // Simula que la referencia cambia a otro objeto/id entre la comprobación y la validación SQL.
+    activeRows = [
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        public_url: urlA,
+        object_path: pathB,
+        variant_id: null,
+      },
+    ];
+    expect(
+      await service.areImagesVerified(
+        tx as never,
+        { productId: 'product-1' },
+        [urlA],
+        snapshot,
+      ),
+    ).toBe(false);
+  });
+
   it('falla cerrado (503) cuando no hay configuración de storage', async () => {
     delete process.env.CATALOG_IMAGE_LOCAL_DIR;
     delete process.env.CATALOG_IMAGE_PUBLIC_BASE_URL;
