@@ -471,4 +471,25 @@ describe('autorización HTTP de escritura de maestros', () => {
       'application/problem+json',
     );
   });
+
+  it('rechaza valores LISTA duplicados por tildes, mayúsculas y espacios (P2-02)', async () => {
+    const gestor = {
+      kind: 'user',
+      subject: 'gestor-p2-02',
+      roles: ['GESTOR_COMERCIAL'],
+    };
+    for (const valores of [
+      ['Ámbar', 'Ambar'],
+      ['Azul   Marino', 'AZUL MARINO'],
+      ['Ñandú', 'ñandu'],
+    ]) {
+      verificar.mockResolvedValueOnce(gestor);
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/caracteristicas')
+        .set('Authorization', 'Bearer gestor')
+        .send({ nombre: 'Acabado P2-02', tipo: 'LISTA', valores });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('VALIDACION');
+    }
+  });
 });

@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { renderCsv, renderPdf } from './audit-file-worker.js';
 
@@ -7,9 +8,15 @@ const FONT_CANDIDATES = [
   'C:\\Windows\\Fonts\\calibri.ttf',
   '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
   '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+  resolve('apps/price-audit-svc/test/fixtures/font/Abel-Regular.ttf'),
 ];
 
 const TEST_FONT = FONT_CANDIDATES.find((candidate) => existsSync(candidate));
+if (!TEST_FONT) {
+  throw new Error(
+    'Precondición incumplida: no se encontró ninguna fuente TTF para probar renderPdf.',
+  );
+}
 
 function makeRow(
   index: number,
@@ -160,14 +167,12 @@ describe('AuditFileExportWorker renderPdf / renderCsv (G6-10)', () => {
   });
 
   it('renderiza PDF con 0 registros sin error', async () => {
-    if (!TEST_FONT) return;
     const pdf = await renderPdf([], TEST_FONT);
     expect(pdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     expect(pdfPageCount(pdf)).toBe(1);
   });
 
-  it('renderiza PDF con 1 registro, los 16 campos, Unicode y motivo extenso sin truncar', async () => {
-    if (!TEST_FONT) return;
+  it('renderiza PDF con 1 registro, los 16 campos, Unicode, disposición sin solapamiento y motivo extenso sin truncar', async () => {
     const row = makeRow(
       1,
       `Inicio motivo áéíóúñ ÁÉÍÓÚÑ — € ${'detalle comercial '.repeat(25)}FIN-MOTIVO-COMPLETO`,
@@ -177,6 +182,35 @@ describe('AuditFileExportWorker renderPdf / renderCsv (G6-10)', () => {
     expect(pdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     expect(pdf.length).toBeGreaterThan(5000);
     expect(pdfPageCount(pdf)).toBeGreaterThanOrEqual(1);
+
+    // Verifica disposición reproducible de bloques de texto por página (coordenadas Tm sin colisión).
+    const raw = pdf.toString('latin1');
+    const contentStreams: string[] = [];
+    for (const match of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+      try {
+        const dec = inflateSync(Buffer.from(match[1]!, 'latin1')).toString(
+          'latin1',
+        );
+        if (dec.includes('BT') && dec.includes('Tm')) contentStreams.push(dec);
+      } catch {
+        // ignore non-flate streams
+      }
+    }
+    expect(contentStreams.length).toBeGreaterThanOrEqual(1);
+    for (const stream of contentStreams) {
+      const placements: string[] = [];
+      for (const tm of stream.matchAll(/1 0 0 1 ([\d.-]+) ([\d.-]+) Tm/g)) {
+        const x = Number(tm[1]);
+        const y = Number(tm[2]);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(600);
+        const key = `${x.toFixed(1)}:${y.toFixed(1)}`;
+        expect(placements).not.toContain(key);
+        placements.push(key);
+      }
+      expect(placements.length).toBeGreaterThan(5);
+    }
 
     const extracted = extractPdfText(pdf).replace(/\s+/g, ' ');
     for (const expectedField of [
@@ -204,7 +238,6 @@ describe('AuditFileExportWorker renderPdf / renderCsv (G6-10)', () => {
   });
 
   it('renderiza PDF multipágina estable con más de 50 registros y pie paginado completo', async () => {
-    if (!TEST_FONT) return;
     const rows = Array.from({ length: 55 }, (_, idx) => makeRow(idx + 1));
     const pdf = await renderPdf(rows, TEST_FONT);
     expect(pdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');

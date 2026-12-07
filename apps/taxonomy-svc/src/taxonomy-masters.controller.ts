@@ -169,8 +169,11 @@ export class TaxonomyMastersController {
           throw ProblemDetailsException.validacion(
             'Cada valor inicial debe ser una cadena no vacía de hasta 120 caracteres.',
           );
-        const trimmed = item.trim();
-        const key = trimmed.toLowerCase();
+        const trimmed = item.trim().replace(/\s+/g, ' ');
+        const key = trimmed
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
         if (seen.has(key))
           throw ProblemDetailsException.validacion(
             'Los valores iniciales no pueden estar duplicados.',

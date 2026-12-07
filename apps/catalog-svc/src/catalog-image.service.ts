@@ -100,7 +100,7 @@ export class CatalogImageService
       catalogError(400, 'VALIDACION');
     }
 
-    const validated = validateCatalogImageFile(input.file);
+    const validated = await validateCatalogImageFile(input.file);
     const sha256 = createHash('sha256').update(validated.bytes).digest('hex');
 
     const imageId = randomUUID();

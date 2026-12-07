@@ -1,5 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { inflateSync } from 'node:zlib';
+import sharp from 'sharp';
 
 export const CATALOG_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const CATALOG_IMAGE_MAX_DIMENSION = 8192;
@@ -211,10 +212,10 @@ function inspectWebp(data: Buffer): { width: number; height: number } | null {
     : null;
 }
 
-/** Validates uploaded catalog image MIME type, size limit, binary signature, and safe dimensions. */
-export function validateCatalogImageFile(
+/** Validates uploaded catalog image MIME type, size limit, binary signature, full decode, and safe dimensions. */
+export async function validateCatalogImageFile(
   file: { buffer?: Buffer; mimetype?: string } | undefined,
-): ValidatedCatalogImage {
+): Promise<ValidatedCatalogImage> {
   if (!file || !Buffer.isBuffer(file.buffer)) {
     throw new HttpException({ code: 'ARCHIVO_INVALIDO' }, 400);
   }
@@ -243,6 +244,40 @@ export function validateCatalogImageFile(
         ? inspectJpeg(file.buffer)
         : inspectWebp(file.buffer);
   if (!dims) {
+    throw new HttpException({ code: 'IMAGEN_INVALIDA' }, 422);
+  }
+
+  const expectedSharpFormat =
+    normalizedMime === 'image/png'
+      ? 'png'
+      : normalizedMime === 'image/jpeg'
+        ? 'jpeg'
+        : 'webp';
+
+  try {
+    const decoder = sharp(file.buffer, {
+      failOn: 'error',
+      limitInputPixels: CATALOG_IMAGE_MAX_PIXELS,
+    });
+    const metadata = await decoder.metadata();
+    if (
+      metadata.format !== expectedSharpFormat ||
+      !metadata.width ||
+      !metadata.height ||
+      !validDimensions(metadata.width, metadata.height)
+    ) {
+      throw new HttpException({ code: 'IMAGEN_INVALIDA' }, 422);
+    }
+    const { info } = await decoder.raw().toBuffer({ resolveWithObject: true });
+    if (
+      !validDimensions(info.width, info.height) ||
+      info.width !== dims.width ||
+      info.height !== dims.height
+    ) {
+      throw new HttpException({ code: 'IMAGEN_INVALIDA' }, 422);
+    }
+  } catch (error) {
+    if (error instanceof HttpException) throw error;
     throw new HttpException({ code: 'IMAGEN_INVALIDA' }, 422);
   }
 
