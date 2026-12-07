@@ -143,6 +143,55 @@ describe('CharacteristicService atomicidad valores iniciales (G6-16)', () => {
             ],
           };
         }
+        if (text.includes('FROM taxonomy.characteristics')) {
+          if (text.includes('FOR UPDATE')) {
+            return {
+              rows: [
+                {
+                  id: charId,
+                  nombre: 'Acabado',
+                  tipo: 'LISTA',
+                  unidad_medida: null,
+                  estado: 'ACTIVO',
+                  taxonomy_version: 0,
+                },
+              ],
+            };
+          }
+          expect(text).toContain('v.posicion');
+          return {
+            rows: [
+              {
+                id: charId,
+                nombre: 'Acabado',
+                tipo: 'LISTA',
+                unidad_medida: null,
+                estado: 'ACTIVO',
+                taxonomy_version: 0,
+                valores: [
+                  {
+                    valorId: '22222222-2222-4222-8222-000000000001',
+                    nombre: 'Zafiro',
+                    estado: 'ACTIVO',
+                    version: 0,
+                  },
+                  {
+                    valorId: '22222222-2222-4222-8222-000000000002',
+                    nombre: 'Ámbar',
+                    estado: 'ACTIVO',
+                    version: 0,
+                  },
+                  {
+                    valorId: '22222222-2222-4222-8222-000000000003',
+                    nombre: 'Mate',
+                    estado: 'ACTIVO',
+                    version: 0,
+                  },
+                ],
+              },
+            ],
+          };
+        }
         return { rows: [] };
       }),
     };
@@ -219,6 +268,29 @@ describe('CharacteristicService atomicidad valores iniciales (G6-16)', () => {
       'Ámbar',
       'Mate',
     ]);
+
+    const updated = await service.actualizar(charId, {
+      nombre: 'Acabado Premium',
+      version: 0,
+    });
+    expect(typeof updated).toBe('object');
+    if (typeof updated === 'object') {
+      expect(updated.valores.map((v) => v.nombre)).toEqual([
+        'Zafiro',
+        'Ámbar',
+        'Mate',
+      ]);
+    }
+
+    const toggled = await service.cambiarEstado(charId, 'INACTIVO');
+    expect(typeof toggled).toBe('object');
+    if (toggled && typeof toggled === 'object') {
+      expect(toggled.valores.map((v) => v.nombre)).toEqual([
+        'Zafiro',
+        'Ámbar',
+        'Mate',
+      ]);
+    }
   });
 
   it('mantiene compatibilidad cuando se omite valores y propaga error para rollback si falla un valor', async () => {

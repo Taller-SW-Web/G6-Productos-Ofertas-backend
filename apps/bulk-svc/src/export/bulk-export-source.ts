@@ -11,6 +11,7 @@ export interface ExportCatalogRecord {
   categoryId: string;
   brandId: string;
   productTypeId: string;
+  sellable?: boolean;
 }
 
 export interface ExportPriceRecord {

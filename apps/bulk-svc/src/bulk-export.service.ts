@@ -356,11 +356,13 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
             jobScope ? { scope: jobScope, filters: jobFilters } : undefined,
           ),
         );
-        const targets = catalog.items.map((row) => ({
-          sku: row.variantSku ?? row.skuBase,
-          productId: row.productId,
-          isVariant: row.variantSku !== null,
-        }));
+        const targets = catalog.items
+          .filter((row) => row.sellable !== false)
+          .map((row) => ({
+            sku: row.variantSku ?? row.skuBase,
+            productId: row.productId,
+            isVariant: row.variantSku !== null,
+          }));
         const skuSet = new Set(targets.map(({ sku }) => sku));
         if (skuSet.size !== targets.length)
           throw new Error('Duplicate sellable SKU identity');

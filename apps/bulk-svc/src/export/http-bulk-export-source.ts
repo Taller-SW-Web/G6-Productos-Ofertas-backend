@@ -278,7 +278,7 @@ export class HttpBulkExportSource implements BulkExportSource {
       const skus = variants.get(record.productId);
       if (!skus?.length) {
         if (isAdminScope) {
-          records.push({ ...record, variantSku: null });
+          records.push({ ...record, variantSku: null, sellable: false });
           continue;
         }
         throw new Error(

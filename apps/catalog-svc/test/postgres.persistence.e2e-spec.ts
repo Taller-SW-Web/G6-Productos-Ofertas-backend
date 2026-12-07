@@ -5585,6 +5585,26 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         );
         const parentId = String(parent.product_id),
           parentPath = '/productos/' + parentId;
+        const seedHttp50PendingImage = async (shaChar: string) => {
+          const imageId = randomUUID();
+          await database.transaction((db) =>
+            db.insert(catalogManagedImages).values({
+              id: imageId,
+              object_path: `products/0000000000000050/${imageId}.png`,
+              public_url: `https://assets.local.test/catalog/products/0000000000000050/${imageId}.png`,
+              mime_type: 'image/png',
+              size_bytes: 128,
+              sha256: shaChar.repeat(64),
+              actor_sub: '00000000-0000-4000-8000-000000000050',
+              status: 'PENDIENTE',
+            }),
+          );
+          return imageId;
+        };
+        const variantImageId1 = await seedHttp50PendingImage('d');
+        const variantImageId2 = await seedHttp50PendingImage('e');
+        const variantImageId3 = await seedHttp50PendingImage('f');
+        const variantImageIdPatch = await seedHttp50PendingImage('1');
         const variantInput = {
           sku: '000-HTTP-50-' + randomUUID(),
           atributosIdentificadores: [
@@ -5595,7 +5615,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
               valor: 'M',
             },
           ],
-          imagenUrl: 'https://example.test/variant.jpg',
+          imageId: variantImageId1,
           perfilFisico: fullProfile,
         };
         const child = await call(
@@ -5610,6 +5630,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           parentPath + '/variantes',
           {
             ...variantInput,
+            imageId: variantImageId2,
             atributosIdentificadores: [
               { ...variantInput.atributosIdentificadores[0], valor: 'L' },
             ],
@@ -5620,7 +5641,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         await call(
           'POST',
           parentPath + '/variantes',
-          { ...variantInput, sku: randomUUID() },
+          { ...variantInput, imageId: variantImageId3, sku: randomUUID() },
           409,
           'COMBINACION_DUPLICADA',
         );
@@ -5639,7 +5660,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           'PATCH',
           childPath,
           {
-            imagenUrl: 'https://example.test/updated.jpg',
+            imageId: variantImageIdPatch,
             catalogVersion: child.catalog_version,
           },
           200,
