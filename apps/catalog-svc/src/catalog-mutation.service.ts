@@ -286,7 +286,11 @@ export class CatalogMutationService {
   private async hasVerifiedImages(
     tx: CatalogTransaction,
     scope: { productId: string; variantId?: string | null },
-    images: ReadonlyArray<{ url: string; verified?: boolean }>,
+    images: ReadonlyArray<{
+      url: string;
+      imageId?: string | null;
+      verified?: boolean;
+    }>,
     historicalAllowedUrls?: ReadonlySet<string>,
     availability?: ReadonlyMap<string, boolean>,
   ): Promise<boolean> {
@@ -294,11 +298,13 @@ export class CatalogMutationService {
     if (this.managedImages) {
       const urls = images.map((i) => i.url);
       const retained = historicalAllowedUrls
-        ? urls.filter((url) => historicalAllowedUrls.has(url))
+        ? images
+            .filter(
+              (image) => !image.imageId && historicalAllowedUrls.has(image.url),
+            )
+            .map((image) => image.url)
         : [];
-      const toVerify = historicalAllowedUrls
-        ? urls.filter((url) => !historicalAllowedUrls.has(url))
-        : urls;
+      const toVerify = urls.filter((url) => !retained.includes(url));
       if (
         !retained.every(
           (url) =>

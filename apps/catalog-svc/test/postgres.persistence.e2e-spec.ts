@@ -1141,6 +1141,7 @@ describe.skipIf(!dockerAvailable)(
           ),
         ).toEqual([]);
         const blockA1ImageId = randomUUID();
+        await http.seedManagedImage(blockA1ImageId);
         await database.transaction((db) =>
           db.insert(catalogManagedImages).values({
             id: blockA1ImageId,
@@ -1848,6 +1849,7 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
         await startPeer('inventory', inventorySource);
         const simple = await call('POST', '/productos', createRequest(), 201);
         const http50ParentImageId = randomUUID();
+        await http.seedManagedImage(http50ParentImageId);
         await database.transaction((db) =>
           db.insert(catalogManagedImages).values({
             id: http50ParentImageId,
@@ -5349,6 +5351,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           return response.body as Record<string, unknown>;
         };
         const http50ImageId = randomUUID();
+        await http.seedManagedImage(http50ImageId);
         await database.transaction((db) =>
           db.insert(catalogManagedImages).values({
             id: http50ImageId,
@@ -5562,6 +5565,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         await call('POST', path + '/reactivar', {}, 200);
 
         const http50ParentImageId = randomUUID();
+        await http.seedManagedImage(http50ParentImageId);
         await database.transaction((db) =>
           db.insert(catalogManagedImages).values({
             id: http50ParentImageId,
@@ -5587,6 +5591,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           parentPath = '/productos/' + parentId;
         const seedHttp50PendingImage = async (shaChar: string) => {
           const imageId = randomUUID();
+          await http.seedManagedImage(imageId);
           await database.transaction((db) =>
             db.insert(catalogManagedImages).values({
               id: imageId,

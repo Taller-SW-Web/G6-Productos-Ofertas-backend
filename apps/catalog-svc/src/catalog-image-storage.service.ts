@@ -1,4 +1,9 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -24,7 +29,14 @@ type StorageConfig =
 
 @Injectable()
 export class CatalogImageStorageService {
+  constructor(
+    @Optional()
+    @Inject('CATALOG_IMAGE_STORAGE_CONFIG')
+    private readonly configured?: StorageConfig,
+  ) {}
+
   private resolveConfig(): StorageConfig {
+    if (this.configured) return this.configured;
     const localDir = process.env.CATALOG_IMAGE_LOCAL_DIR?.trim();
     const localBase = process.env.CATALOG_IMAGE_PUBLIC_BASE_URL?.trim();
     if (localDir || localBase) {
