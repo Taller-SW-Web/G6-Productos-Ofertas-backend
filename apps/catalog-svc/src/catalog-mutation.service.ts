@@ -60,6 +60,7 @@ import {
 import {
   CatalogImageService,
   managedImageAvailabilityKey,
+  type ManagedImageCandidates,
 } from './catalog-image.service.js';
 
 export const CATALOG_PRODUCT_CREATION_POLICY = Symbol(
@@ -364,6 +365,7 @@ export class CatalogMutationService {
       if (toVerify.length === 0) {
         return retained.length > 0;
       }
+      if (!availability) return false;
       return this.managedImages.areImagesVerified(
         tx,
         scope,
@@ -775,6 +777,16 @@ export class CatalogMutationService {
       transaction,
     );
   }
+  checkBulkUpdateImageAvailability(
+    productIds: readonly string[],
+    candidateGroups: readonly ManagedImageCandidates[],
+  ): Promise<ReadonlyMap<string, boolean>> | undefined {
+    return this.managedImages?.checkProductsAvailability(
+      productIds,
+      candidateGroups,
+    );
+  }
+
   async update(
     productId: string,
     variantId: string | undefined,
@@ -931,6 +943,12 @@ export class CatalogMutationService {
             .filter((c) => c.estado === 'ACTIVA')
             .map((c) => [c.id, new Set(c.images.map((img) => img.url))]),
         );
+        const imageOptions = {
+          allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl,
+          pendingAvailability: transaction
+            ? actor.imageAvailability
+            : undefined,
+        };
         if (child) {
           if (
             canonicalAttrs?.some((a) =>
@@ -952,9 +970,7 @@ export class CatalogMutationService {
                     child.id,
                     { imageId: input.imageId, imagenUrl: input.imagenUrl },
                     new Set(child.images.map((img) => img.url)),
-                    {
-                      allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl,
-                    },
+                    imageOptions,
                   )
                 : (input.imagenUrl ?? catalogError(422, 'IMAGEN_INVALIDA'))
               : undefined;
@@ -991,7 +1007,7 @@ export class CatalogMutationService {
                   aggregate.id,
                   input.imagenes,
                   new Set(aggregate.images.map((img) => img.url)),
-                  { allowCanonicalPendingUrl: actor.allowCanonicalPendingUrl },
+                  imageOptions,
                 )
               : input.imagenes.map((img) => {
                   if (!img.url) catalogError(422, 'IMAGEN_INVALIDA');

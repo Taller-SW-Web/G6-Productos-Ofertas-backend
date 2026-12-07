@@ -13,6 +13,7 @@ import { catalogManagedImages } from './catalog.schema.js';
 import { CatalogImageStorageService } from './catalog-image-storage.service.js';
 import { validateCatalogImageFile } from './catalog-image.validator.js';
 import { catalogError } from './catalog-mutation.input.js';
+import { UUID } from './catalog-messages.js';
 
 const IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const AVAILABILITY_TIMEOUT_MS = 10_000;
@@ -22,6 +23,17 @@ export interface ManagedImageReference {
   id?: string | null;
   object_path: string;
   public_url: string;
+}
+
+export interface ManagedImageCandidates {
+  imageIds?: readonly string[];
+  urls?: readonly string[];
+  actorSub?: string;
+}
+
+interface ImageAssociationOptions {
+  allowCanonicalPendingUrl?: boolean;
+  pendingAvailability?: ReadonlyMap<string, boolean>;
 }
 
 export function managedImageAvailabilityKey(
@@ -270,7 +282,7 @@ export class CatalogImageService
     productId: string,
     items: readonly { imageId?: string; url?: string; principal: boolean }[],
     existingUrls: ReadonlySet<string> = new Set(),
-    options?: { allowCanonicalPendingUrl?: boolean },
+    options?: ImageAssociationOptions,
   ): Promise<Array<{ url: string; principal: boolean }>> {
     if (!items.length) return [];
     const hasTable = await this.hasManagedImagesTable(tx);
@@ -292,6 +304,14 @@ export class CatalogImageService
         ) {
           catalogError(422, 'IMAGEN_INVALIDA');
         }
+        if (
+          record.status === 'PENDIENTE' &&
+          options?.pendingAvailability &&
+          options.pendingAvailability.get(
+            managedImageAvailabilityKey(record),
+          ) !== true
+        )
+          catalogError(422, 'IMAGEN_INVALIDA');
         await tx
           .update(catalogManagedImages)
           .set({
@@ -328,6 +348,13 @@ export class CatalogImageService
             byUrl.product_id === null &&
             byUrl.variant_id === null
           ) {
+            if (
+              options.pendingAvailability &&
+              options.pendingAvailability.get(
+                managedImageAvailabilityKey(byUrl),
+              ) !== true
+            )
+              catalogError(422, 'IMAGEN_INVALIDA');
             await tx
               .update(catalogManagedImages)
               .set({
@@ -359,7 +386,7 @@ export class CatalogImageService
     variantId: string,
     input: { imageId?: string; imagenUrl?: string },
     existingUrls: ReadonlySet<string> = new Set(),
-    options?: { allowCanonicalPendingUrl?: boolean },
+    options?: ImageAssociationOptions,
   ): Promise<string | undefined> {
     if (!input.imageId && !input.imagenUrl) return undefined;
     const hasTable = await this.hasManagedImagesTable(tx);
@@ -380,6 +407,13 @@ export class CatalogImageService
       ) {
         catalogError(422, 'IMAGEN_INVALIDA');
       }
+      if (
+        record.status === 'PENDIENTE' &&
+        options?.pendingAvailability &&
+        options.pendingAvailability.get(managedImageAvailabilityKey(record)) !==
+          true
+      )
+        catalogError(422, 'IMAGEN_INVALIDA');
       await tx
         .update(catalogManagedImages)
         .set({
@@ -414,6 +448,13 @@ export class CatalogImageService
           byUrl.product_id === null &&
           byUrl.variant_id === null
         ) {
+          if (
+            options.pendingAvailability &&
+            options.pendingAvailability.get(
+              managedImageAvailabilityKey(byUrl),
+            ) !== true
+          )
+            catalogError(422, 'IMAGEN_INVALIDA');
           await tx
             .update(catalogManagedImages)
             .set({
@@ -479,47 +520,49 @@ export class CatalogImageService
   /** Reads metadata in a short transaction, then checks controlled objects without SQL locks. */
   async checkAssociatedAvailability(
     productId: string,
-    candidates?: {
-      imageIds?: readonly string[];
-      urls?: readonly string[];
-      actorSub?: string;
-    },
+    candidates?: ManagedImageCandidates,
   ): Promise<ReadonlyMap<string, boolean>> {
-    const imageIds = candidates?.imageIds?.length
-      ? [...new Set(candidates.imageIds)]
-      : [];
-    const candidateUrls =
-      candidates?.urls?.length && candidates.actorSub
-        ? [...new Set(candidates.urls)]
-        : [];
+    return this.checkProductsAvailability(
+      [productId],
+      candidates ? [candidates] : [],
+    );
+  }
+
+  async checkProductsAvailability(
+    productIds: readonly string[],
+    candidateGroups: readonly ManagedImageCandidates[],
+  ): Promise<ReadonlyMap<string, boolean>> {
     const rows = await this.transactions.run(async (tx) => {
       if (!(await this.hasManagedImagesTable(tx))) return [];
-      const associatedPredicate = and(
-        eq(catalogManagedImages.product_id, productId),
-        eq(catalogManagedImages.status, 'ASOCIADA'),
-      );
-      const predicates = [associatedPredicate];
-      if (imageIds.length) {
-        predicates.push(
-          and(
-            inArray(catalogManagedImages.id, imageIds),
-            inArray(catalogManagedImages.status, ['PENDIENTE', 'ASOCIADA']),
-            ...(candidates?.actorSub
-              ? [eq(catalogManagedImages.actor_sub, candidates.actorSub)]
-              : []),
-          ),
-        );
-      }
-      if (candidateUrls.length && candidates?.actorSub) {
-        predicates.push(
-          and(
-            inArray(catalogManagedImages.public_url, candidateUrls),
-            eq(catalogManagedImages.status, 'PENDIENTE'),
-            eq(catalogManagedImages.actor_sub, candidates.actorSub),
-            isNull(catalogManagedImages.product_id),
-            isNull(catalogManagedImages.variant_id),
-          ),
-        );
+      const predicates = [
+        and(
+          inArray(catalogManagedImages.product_id, [
+            ...new Set(productIds.filter((id) => UUID.test(id))),
+          ]),
+          eq(catalogManagedImages.status, 'ASOCIADA'),
+        ),
+      ];
+      for (const { imageIds, urls, actorSub } of candidateGroups) {
+        if (imageIds?.length)
+          predicates.push(
+            and(
+              inArray(catalogManagedImages.id, [...new Set(imageIds)]),
+              inArray(catalogManagedImages.status, ['PENDIENTE', 'ASOCIADA']),
+              actorSub
+                ? eq(catalogManagedImages.actor_sub, actorSub)
+                : undefined,
+            ),
+          );
+        if (urls?.length && actorSub)
+          predicates.push(
+            and(
+              inArray(catalogManagedImages.public_url, [...new Set(urls)]),
+              eq(catalogManagedImages.status, 'PENDIENTE'),
+              eq(catalogManagedImages.actor_sub, actorSub),
+              isNull(catalogManagedImages.product_id),
+              isNull(catalogManagedImages.variant_id),
+            ),
+          );
       }
       return tx
         .select({
@@ -528,9 +571,7 @@ export class CatalogImageService
           object_path: catalogManagedImages.object_path,
         })
         .from(catalogManagedImages)
-        .where(
-          predicates.length === 1 ? associatedPredicate : or(...predicates),
-        );
+        .where(or(...predicates));
     });
     return this.checkObjectsAvailability(rows);
   }

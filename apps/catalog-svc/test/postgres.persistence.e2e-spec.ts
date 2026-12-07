@@ -63,6 +63,8 @@ import {
   type CatalogProductCreationPolicy,
 } from '../src/catalog-mutation.service.js';
 import type { CatalogMasterClient } from '../src/catalog-master.client.js';
+import { CatalogImageService } from '../src/catalog-image.service.js';
+import { CatalogImageStorageService } from '../src/catalog-image-storage.service.js';
 import { CatalogMessageService } from '../src/catalog-message.service.js';
 import {
   HistoricalRecoveryService,
@@ -3809,6 +3811,7 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
         }),
       },
       masterOverrides: Partial<CatalogMasterClient> = {},
+      managedImages?: CatalogImageService,
     ) {
       return new CatalogMutationService(
         transactions,
@@ -3819,6 +3822,8 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
           ...masterOverrides,
         } as unknown as CatalogMasterClient,
         creationPolicy,
+        undefined,
+        managedImages,
       );
     }
     const actor = {
@@ -5329,6 +5334,243 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         if (!dependency || row.event_name.startsWith(dependency + '.'))
           await messages.consume(resultFor(row));
     }
+
+    it('G6-04 Bulk ACTUALIZACION: verifica Storage, conserva recibos y revierte la familia completa con una imagen ausente', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'g6-bulk-update-images-'));
+      const storage = new CatalogImageStorageService({
+        mode: 'local',
+        dir: directory,
+        publicBaseUrl: 'https://assets.local.test/catalog/',
+      });
+      const imageService = new CatalogImageService(transactions, storage);
+      const mutations = mutationService(undefined, {}, imageService);
+      const handler = bulkHandler(mutations);
+      const owner = { ...actor, subject: randomUUID() };
+      const file = {
+        mimetype: 'image/png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+      };
+      const upload = () =>
+        imageService.upload({ file, actorSub: owner.subject });
+      const productRow = (id: string) =>
+        database.read(
+          async (db) =>
+            (await db.select().from(products).where(eq(products.id, id)))[0]!,
+        );
+      const imageRow = (id: string) =>
+        database.read(
+          async (db) =>
+            (
+              await db
+                .select()
+                .from(catalogManagedImages)
+                .where(eq(catalogManagedImages.id, id))
+            )[0]!,
+        );
+      const variantRows = (id: string) =>
+        database.read((db) =>
+          db
+            .select()
+            .from(variants)
+            .where(eq(variants.product_id, id))
+            .orderBy(variants.sku),
+        );
+      const process = async (command: CatalogEnvelope) => {
+        expect(await handler.consume(parseCatalogMessage(command))).toBe(
+          'APPLIED',
+        );
+        return (await bulkReply(command)).payload.results;
+      };
+
+      try {
+        const image = await upload();
+        const input = createRequest();
+        const product = await mutations.createProduct(
+          { ...input, imagenes: [{ imageId: image.imageId, principal: true }] },
+          owner,
+        );
+        const id = product.product_id;
+        await complete(id);
+        await mutations.state(id, undefined, 'activate', {}, owner);
+        const updateProduct = async (extra = {}) =>
+          bulkCommand(
+            [
+              {
+                ...bulkRow(input),
+                producto_id: id,
+                product: {
+                  catalogVersion: Number(
+                    (await productRow(id)).catalog_version,
+                  ),
+                  nombre: 'Actualizado por Bulk',
+                  bulkOwnerSub: owner.subject,
+                  ...extra,
+                },
+              },
+            ],
+            'ACTUALIZACION',
+            2,
+          );
+        const successful = await updateProduct();
+        const completed = await process(successful);
+        expect(completed).toMatchObject([{ status: 'COMPLETED', code: null }]);
+        const afterSuccess = await productRow(id);
+        expect(afterSuccess).toMatchObject({
+          estado: 'ACTIVO',
+          nombre: 'Actualizado por Bulk',
+        });
+
+        const outage = vi
+          .spyOn(storage, 'exists')
+          .mockRejectedValue(new Error('Storage temporalmente indisponible'));
+        try {
+          expect(await process(await updateProduct())).toMatchObject([
+            { status: 'REJECTED', code: 'VALIDACION' },
+          ]);
+          expect(await productRow(id)).toEqual(afterSuccess);
+        } finally {
+          outage.mockRestore();
+        }
+
+        const replacement = await upload();
+        expect(await storage.removeObject(replacement.objectPath)).toBe(true);
+        for (const reference of [
+          { url: replacement.url },
+          { imageId: replacement.imageId },
+        ]) {
+          const rejected = await updateProduct({
+            imagenes: [{ ...reference, principal: true }],
+          });
+          expect(await process(rejected)).toMatchObject([
+            { status: 'REJECTED', code: 'IMAGEN_INVALIDA' },
+          ]);
+          expect(await productRow(id)).toEqual(afterSuccess);
+          expect(await imageRow(replacement.imageId)).toMatchObject({
+            status: 'PENDIENTE',
+            product_id: null,
+          });
+        }
+
+        expect(await storage.removeObject(image.objectPath)).toBe(true);
+        expect(await imageRow(image.imageId)).toMatchObject({
+          status: 'ASOCIADA',
+          product_id: id,
+        });
+        expect(await handler.consume(parseCatalogMessage(successful))).toBe(
+          'DUPLICATE',
+        );
+        expect(
+          await process({ ...successful, message_id: randomUUID() }),
+        ).toEqual(completed);
+        const rejected = await updateProduct({ nombre: 'No debe persistir' });
+        const rejectedRows = await process(rejected);
+        expect(rejectedRows).toMatchObject([
+          { status: 'REJECTED', code: 'VALIDACION' },
+        ]);
+        expect(
+          await process({ ...rejected, message_id: randomUUID() }),
+        ).toEqual(rejectedRows);
+        expect(await productRow(id)).toEqual(afterSuccess);
+
+        await storage.putObject({
+          objectPath: replacement.objectPath,
+          bytes: file.buffer,
+          mimeType: 'image/png',
+        });
+        const restored = await updateProduct({
+          imagenes: [{ url: replacement.url, principal: true }],
+        });
+        expect(await process(restored)).toMatchObject([
+          { status: 'COMPLETED' },
+        ]);
+        expect(await imageRow(replacement.imageId)).toMatchObject({
+          status: 'ASOCIADA',
+          product_id: id,
+        });
+
+        const parentInput = createRequest(true);
+        const parent = await mutations.createProduct(
+          { ...parentInput, imagenes: [] },
+          owner,
+        );
+        const parentId = parent.product_id;
+        const children = [];
+        for (const size of ['A', 'B']) {
+          const receipt = await upload();
+          const child = await mutations.createVariant(
+            parentId,
+            {
+              sku: size + '-' + randomUUID(),
+              atributosIdentificadores: [
+                {
+                  caracteristica_id: 'size',
+                  nombre: 'Size',
+                  valor_id: size,
+                  valor: size,
+                },
+              ],
+              imageId: receipt.imageId,
+              perfilFisico: fullProfile,
+            },
+            owner,
+          );
+          children.push({ id: child.variant_id, receipt });
+        }
+        await complete(parentId);
+        for (const child of children)
+          await mutations.state(parentId, child.id, 'activate', {}, owner);
+        const parentBefore = await productRow(parentId);
+        const childrenBefore = await variantRows(parentId);
+        expect(parentBefore.estado).toBe('BORRADOR');
+        expect(childrenBefore.map((child) => child.estado)).toEqual([
+          'ACTIVA',
+          'ACTIVA',
+        ]);
+
+        const broken = children[1]!;
+        expect(await storage.removeObject(broken.receipt.objectPath)).toBe(
+          true,
+        );
+        expect(await imageRow(broken.receipt.imageId)).toMatchObject({
+          status: 'ASOCIADA',
+          product_id: parentId,
+          variant_id: broken.id,
+        });
+        const family = bulkCommand(
+          childrenBefore.map((child, i) => ({
+            ...bulkRow(parentInput, i + 2),
+            producto_id: parentId,
+            product: {
+              catalogVersion: Number(parentBefore.catalog_version),
+              nombre: 'Familia que debe revertirse',
+            },
+            variant_id: child.id,
+            variant: {
+              catalogVersion: Number(child.catalog_version),
+              perfilFisico: { ...fullProfile, pesoKg: 2 },
+            },
+          })),
+          'ACTUALIZACION',
+          2,
+        );
+        const rejectedFamily = await process(family);
+        expect(rejectedFamily).toMatchObject([
+          { status: 'REJECTED', code: 'VALIDACION' },
+          { status: 'REJECTED', code: 'VALIDACION' },
+        ]);
+        expect(await process({ ...family, message_id: randomUUID() })).toEqual(
+          rejectedFamily,
+        );
+        expect(await productRow(parentId)).toEqual(parentBefore);
+        expect(await variantRows(parentId)).toEqual(childrenBefore);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     it('HTTP-50: Catalog operations with PostgreSQL TLS and signed G7 identity (Taxonomy/results fixtures)', async () => {
       const http = new CatalogGatewayHarness();
       await http.start(persistenceSettings, { timeoutMs: 300000 });
