@@ -2,7 +2,12 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import * as schema from './schema.js';
 import { PromotionsRepositories } from './repositories.js';
-import { inPromotionsTransaction } from './sql-transaction.js';
+import {
+  configureStatementBudget,
+  inPromotionsTransaction,
+  type TransactionDeadlineOptions,
+} from './sql-transaction.js';
+import { PromotionsDependencyTimeout } from '../resilience/deadline.js';
 import { PromotionRuleError } from '../../domain/promotion-rules.js';
 import { CommercialDependencyError } from '../../domain/commercial-context.js';
 
@@ -43,14 +48,22 @@ export class PromotionsPersistence {
   }
 
   read<T>(
-    work: (repositories: PromotionsRepositories) => Promise<T>,
+    work: (
+      repositories: PromotionsRepositories,
+      beforeQuery?: () => Promise<void>,
+    ) => Promise<T>,
+    options?: TransactionDeadlineOptions,
   ): Promise<T> {
-    return this.run(work, true);
+    return this.run(work, true, options);
   }
 
   private async run<T>(
-    work: (repositories: PromotionsRepositories) => Promise<T>,
+    work: (
+      repositories: PromotionsRepositories,
+      beforeQuery?: () => Promise<void>,
+    ) => Promise<T>,
     readOnly: boolean,
+    options?: TransactionDeadlineOptions,
   ): Promise<T> {
     try {
       return await inPromotionsTransaction<T, PoolClient>(
@@ -60,13 +73,19 @@ export class PromotionsPersistence {
             new PromotionsRepositories(
               drizzle(client, { schema, logger: false }),
             ),
+            options
+              ? () => configureStatementBudget(client, options)
+              : undefined,
           ),
         readOnly,
+        options,
       );
     } catch (error) {
       if (
         error instanceof PromotionRuleError ||
-        error instanceof CommercialDependencyError
+        error instanceof CommercialDependencyError ||
+        error instanceof PromotionsDependencyTimeout ||
+        (error instanceof Error && error.name === 'AbortError')
       )
         throw error;
       throw new PromotionsPersistenceError(sqlState(error));

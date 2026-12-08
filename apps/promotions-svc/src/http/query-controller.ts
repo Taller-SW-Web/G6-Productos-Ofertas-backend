@@ -18,6 +18,7 @@ import {
   CommercialInputError,
 } from '../domain/commercial-context.js';
 import { PromotionsPersistenceError } from '../infrastructure/persistence/promotions-persistence.js';
+import { PromotionsDependencyTimeout } from '../infrastructure/resilience/deadline.js';
 import { PromotionsQueryGuard, QueryOperation } from './promotions-identity.js';
 import { PromotionsQueryService } from './query-service.js';
 import { httpContracts } from './http-contract.generated.js';
@@ -70,7 +71,8 @@ export class PromotionsProblemFilter implements ExceptionFilter {
         : error instanceof PromotionsHttpError
           ? error
           : error instanceof PromotionsPersistenceError ||
-              error instanceof CommercialDependencyError
+              error instanceof CommercialDependencyError ||
+              error instanceof PromotionsDependencyTimeout
             ? new PromotionsHttpError(503, 'SERVICIO_NO_DISPONIBLE')
             : new PromotionsHttpError(500, 'ERROR_INTERNO');
     const id = correlationId(request);
@@ -91,6 +93,9 @@ export class PromotionsProblemFilter implements ExceptionFilter {
       SERVICIO_NO_DISPONIBLE: 'Servicio temporalmente no disponible',
       ERROR_INTERNO: 'Error interno',
     };
+    if (response.destroyed || response.writableEnded || response.closed) {
+      return;
+    }
     response
       .status(problem.status)
       .type('application/problem+json')

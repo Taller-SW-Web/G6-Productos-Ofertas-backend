@@ -1,0 +1,191 @@
+{
+  "executedAtUtc": "2026-12-03T07:29:02.466Z",
+  "nodeVersion": "v24.3.0",
+  "platform": "win32",
+  "baselineSha": "b97fa0949fffe53c0435e624ec3bc48a7c4607fa",
+  "headSha": "6bf1eb12ea09af8f9b6343b7fb8df2c48f1f70be",
+  "equivalenceVerified": true,
+  "note": "Controlled local HTTP fixture benchmark (not Azure certification). p99 with n=10..20 has low statistical resolution. Persistence is fixture (does not measure real PgPool).",
+  "results": {
+    "A": {
+      "recreated_context": {
+        "samples": 10,
+        "wallMs": 30634.53,
+        "p50Ms": 3055.67,
+        "p95Ms": 3109.85,
+        "p99Ms": 3109.85,
+        "maxMs": 3109.85,
+        "throughputRps": 0.33,
+        "successfulThroughputRps": 0.33,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 30,
+          "inventory": 10,
+          "pricing_single": 40,
+          "pricing_batch": 0,
+          "aborted": 0
+        }
+      },
+      "warm": {
+        "samples": 20,
+        "wallMs": 61082.79,
+        "p50Ms": 3053.41,
+        "p95Ms": 3061.54,
+        "p99Ms": 3071.9,
+        "maxMs": 3071.9,
+        "throughputRps": 0.33,
+        "successfulThroughputRps": 0.33,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 80,
+          "pricing_batch": 0,
+          "aborted": 0
+        }
+      },
+      "concurrent_4": {
+        "samples": 20,
+        "wallMs": 15272.65,
+        "p50Ms": 3053.21,
+        "p95Ms": 3070.22,
+        "p99Ms": 3070.95,
+        "maxMs": 3070.95,
+        "throughputRps": 1.31,
+        "successfulThroughputRps": 1.31,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 80,
+          "pricing_batch": 0,
+          "aborted": 0
+        }
+      },
+      "sampleCount": 50
+    },
+    "B": {
+      "recreated_context": {
+        "samples": 10,
+        "wallMs": 30890.29,
+        "p50Ms": 3089.28,
+        "p95Ms": 3117.25,
+        "p99Ms": 3117.25,
+        "maxMs": 3117.25,
+        "throughputRps": 0.32,
+        "successfulThroughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 30,
+          "inventory": 10,
+          "pricing_single": 0,
+          "pricing_batch": 10,
+          "aborted": 0
+        }
+      },
+      "warm": {
+        "samples": 20,
+        "wallMs": 61805.87,
+        "p50Ms": 3088.97,
+        "p95Ms": 3104.34,
+        "p99Ms": 3108.37,
+        "maxMs": 3108.37,
+        "throughputRps": 0.32,
+        "successfulThroughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "concurrent_4": {
+        "samples": 20,
+        "wallMs": 15423.9,
+        "p50Ms": 3082.07,
+        "p95Ms": 3095.21,
+        "p99Ms": 3095.76,
+        "maxMs": 3095.76,
+        "throughputRps": 1.3,
+        "successfulThroughputRps": 1.3,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "sampleCount": 50
+    },
+    "C": {
+      "recreated_context": {
+        "samples": 10,
+        "wallMs": 30947.79,
+        "p50Ms": 3090.65,
+        "p95Ms": 3118.4,
+        "p99Ms": 3118.4,
+        "maxMs": 3118.4,
+        "throughputRps": 0.32,
+        "successfulThroughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 30,
+          "inventory": 10,
+          "pricing_single": 0,
+          "pricing_batch": 10,
+          "aborted": 0
+        }
+      },
+      "warm": {
+        "samples": 20,
+        "wallMs": 61755.33,
+        "p50Ms": 3087.06,
+        "p95Ms": 3102.3,
+        "p99Ms": 3102.77,
+        "maxMs": 3102.77,
+        "throughputRps": 0.32,
+        "successfulThroughputRps": 0.32,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "concurrent_4": {
+        "samples": 20,
+        "wallMs": 15442.04,
+        "p50Ms": 3086.88,
+        "p95Ms": 3099.21,
+        "p99Ms": 3099.55,
+        "maxMs": 3099.55,
+        "throughputRps": 1.3,
+        "successfulThroughputRps": 1.3,
+        "errors": 0,
+        "errorRate": 0,
+        "httpCalls": {
+          "catalog": 60,
+          "inventory": 20,
+          "pricing_single": 0,
+          "pricing_batch": 20,
+          "aborted": 0
+        }
+      },
+      "sampleCount": 50
+    }
+  }
+}

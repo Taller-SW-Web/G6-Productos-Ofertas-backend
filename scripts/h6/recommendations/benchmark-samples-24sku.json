@@ -1,0 +1,2071 @@
+{
+  "executedAtUtc": "2026-12-03T07:29:02.466Z",
+  "nodeVersion": "v24.3.0",
+  "platform": "win32",
+  "baselineSha": "b97fa0949fffe53c0435e624ec3bc48a7c4607fa",
+  "headSha": "6bf1eb12ea09af8f9b6343b7fb8df2c48f1f70be",
+  "equivalenceVerified": true,
+  "note": "Controlled local HTTP fixture benchmark (not Azure certification). p99 with n=10..20 has low statistical resolution. Persistence is fixture (does not measure real PgPool).",
+  "scenario": "24sku (6 products x 4 SKUs)",
+  "equivalence24Sku": "NOT_VERIFIED",
+  "samples": {
+    "A": [
+      {
+        "candidate": "A",
+        "scenario": "recreated_context",
+        "correlationId": "6063fe03-7ac6-469d-9d82-a595654f6ae8",
+        "durationMs": 4035.5312000000004,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "recreated_context",
+        "correlationId": "3c6eefa0-ba8d-4732-b242-d3399424795a",
+        "durationMs": 4031.539600000001,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "recreated_context",
+        "correlationId": "9974e49d-00ba-4a14-9683-bef4409094dd",
+        "durationMs": 4032.938,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "recreated_context",
+        "correlationId": "dbbfc999-5d71-43bd-9f64-68271dd2487f",
+        "durationMs": 4022.0157000000017,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "recreated_context",
+        "correlationId": "e3407ae3-fdbb-4d48-b897-7d798ba1dae1",
+        "durationMs": 4039.499499999998,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "4b71c69a-e659-4970-bffc-a288d16516ac",
+        "durationMs": 4027.936999999998,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "7740562c-7a6d-4595-8080-2b6211e4a997",
+        "durationMs": 4041.100300000002,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "6d8b6645-00b2-4145-9186-376d7fe4c27c",
+        "durationMs": 4026.370999999999,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "ccece136-0692-432d-b49d-a8e4343c8617",
+        "durationMs": 4043.495799999997,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "0f97153b-7d7f-4cf6-a126-66282fe1f98f",
+        "durationMs": 4037.1919999999955,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "add90fc3-13ea-4f75-84b4-1a6312656e11",
+        "durationMs": 4021.5748999999996,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "1c0e2ca9-5196-4b58-904d-b704e054497d",
+        "durationMs": 4032.0794000000024,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "238349af-f95a-4096-aae4-dfed460a0bee",
+        "durationMs": 4020.7883999999976,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "c39baa90-0ee6-4e30-a12b-7b3ade6dd4de",
+        "durationMs": 4045.5355000000054,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "warm",
+        "correlationId": "d0b5cbb5-2bba-4a65-9da1-9cbadc7b0e8c",
+        "durationMs": 4041.1008999999976,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "ac19eec9-8b79-4999-8746-eea52daec0ac",
+        "durationMs": 4027.685000000005,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "3a0256e6-2bb4-4424-9c34-1a51dad36641",
+        "durationMs": 4028.2741000000024,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "bf75bffd-62fb-4b65-ae2e-6550218b524a",
+        "durationMs": 4028.588699999993,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "fc2eaabe-47a3-49e4-b742-4813a0ad7454",
+        "durationMs": 4028.849200000004,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "bbf7293a-7ebe-4cdb-bd9f-e260ed771b3e",
+        "durationMs": 4029.560700000002,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "54e2359d-a195-4591-a896-8e556e3f4e78",
+        "durationMs": 4031.8868999999977,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "f14bc01a-d161-412c-a349-39d248686da3",
+        "durationMs": 4032.830900000001,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "b72d5249-b1a8-4130-b7e6-e0ca84ac7ef4",
+        "durationMs": 4033.6401999999944,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "db5c92a6-d801-4b92-a2a1-c64a7c0bd89d",
+        "durationMs": 4029.831099999996,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "36e24009-acad-46d4-87ce-83452cc0fc04",
+        "durationMs": 4030.270900000003,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "d3ddfea3-89fa-41ef-a9ea-54a2d6cfbb3f",
+        "durationMs": 4031.3169000000053,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "A",
+        "scenario": "concurrent_4",
+        "correlationId": "a364cd17-7ddc-4431-83d5-be73d3a8c48a",
+        "durationMs": 4030.8255999999965,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      }
+    ],
+    "B": [
+      {
+        "candidate": "B",
+        "scenario": "recreated_context",
+        "correlationId": "9beba3c3-7b0c-479c-8700-2cb8f7b68d53",
+        "durationMs": 4028.5384999999997,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "recreated_context",
+        "correlationId": "a6f07712-4ebd-4042-a00e-102f413cb739",
+        "durationMs": 4032.8974,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "recreated_context",
+        "correlationId": "5cf1c2fb-4e00-488d-8163-aeb87a6d5df6",
+        "durationMs": 4032.8251,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "recreated_context",
+        "correlationId": "7b2f3d9d-dff5-42e5-982a-601f3a701db1",
+        "durationMs": 4041.263500000001,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "recreated_context",
+        "correlationId": "b6842d4b-050e-4f92-bfc4-1c2f64e79d02",
+        "durationMs": 4041.876699999997,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "cc3dc5be-1a9e-4f1f-893b-75a39422b44e",
+        "durationMs": 4039.5413999999982,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "aa0ee6fd-94d2-48e3-b4b1-53485069f904",
+        "durationMs": 4039.5158999999985,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "f7de21c2-5c4e-46f5-b714-4d3b81362c18",
+        "durationMs": 4017.347800000003,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "bf64491c-4cfa-45ab-885c-b74ef5ca205f",
+        "durationMs": 4044.1226000000024,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "0d7280e7-4276-4f35-95f6-40ff2c2b8488",
+        "durationMs": 4036.712900000006,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "26b6103d-d2bb-4ec8-9c8e-86eb2e258990",
+        "durationMs": 4043.6756000000023,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "cd966a56-7e49-485e-b2e7-c4011dcb40fd",
+        "durationMs": 4035.179799999998,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "ca4be3a9-c5c1-4764-8bfd-399512fac942",
+        "durationMs": 4041.968700000005,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "9800634c-10ec-456d-bb8b-23deb550756c",
+        "durationMs": 4035.2334000000046,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "warm",
+        "correlationId": "68e2059b-554c-46ee-8b69-0747e12170f7",
+        "durationMs": 4019.410600000003,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "3b419f9d-6d53-4b6b-a9de-be41c95aabd6",
+        "durationMs": 4045.6955000000016,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "d11853f7-e534-417c-8b4d-012f0dfc4792",
+        "durationMs": 4046.5418999999965,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "d08c2981-22eb-4c29-a972-400d16bc55fa",
+        "durationMs": 4046.166400000002,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "fd5b2872-1712-4d8f-9be9-833dc8bf77a3",
+        "durationMs": 4046.9258999999947,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "eceb4a52-156e-4251-ae96-a611e0b211ce",
+        "durationMs": 4033.424100000004,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "45faaece-2617-4c31-89a3-f0c164bcad5c",
+        "durationMs": 4033.920499999993,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "f80b5671-e280-46bf-aad0-3722fcab3578",
+        "durationMs": 4034.4860999999946,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "3fde8b3c-15ad-4f62-bbe5-871b7e96b3f5",
+        "durationMs": 4034.828099999999,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "7979f4d2-c57d-4367-8858-cc5c7e894aa5",
+        "durationMs": 4031.8840999999957,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "7aeef40c-9164-4bf4-a549-20afd4437e4a",
+        "durationMs": 4032.435599999997,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "8820edcf-3c92-453a-a9c4-b8b138d522bf",
+        "durationMs": 4032.9598000000115,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      },
+      {
+        "candidate": "B",
+        "scenario": "concurrent_4",
+        "correlationId": "809d0d97-099a-49c0-a344-cf310ae03f7e",
+        "durationMs": 4033.5311999999976,
+        "outcome": "error",
+        "recommendations": null,
+        "errorCode": "COMMERCIAL_CONTEXT_UNAVAILABLE"
+      }
+    ],
+    "C": [
+      {
+        "candidate": "C",
+        "scenario": "recreated_context",
+        "correlationId": "bbad81a9-142f-4d56-80bb-3871a9860000",
+        "durationMs": 4289.5915,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "recreated_context",
+        "correlationId": "3996f88c-34b0-4638-9010-ec16cd1a6f08",
+        "durationMs": 4237.714,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "recreated_context",
+        "correlationId": "6074f917-f9da-46d6-8430-bf5deed4b0da",
+        "durationMs": 4247.453100000001,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "recreated_context",
+        "correlationId": "7d3d04e2-0a5f-4940-8d8a-5beac908bc05",
+        "durationMs": 4245.0905,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "recreated_context",
+        "correlationId": "eef18135-7ae3-41de-8559-4cdf3a23dfb8",
+        "durationMs": 4247.723900000001,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "79b2befc-8edd-4c74-a093-877c34abad37",
+        "durationMs": 4244.107400000001,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "dae670b7-e844-4779-a0bc-1ee4ff0054be",
+        "durationMs": 4242.635900000001,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "7f79639b-6cfa-4c70-8ea4-d1b7322d0b83",
+        "durationMs": 4236.431699999997,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "63fa864e-441b-48b7-9e87-5674ff21ae84",
+        "durationMs": 4262.064299999998,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "8352b845-6ae0-4caa-91d4-860e747d36fc",
+        "durationMs": 4229.424299999999,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "533d3766-7976-45f6-a4b8-686c22ef30af",
+        "durationMs": 4259.974699999999,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "9a8cbac8-8180-4fc3-b86b-8457c7b721be",
+        "durationMs": 4229.227200000001,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "8ced31d1-4fc3-4259-92ef-2e02b7b5510d",
+        "durationMs": 4264.771399999998,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "f03df777-81ae-4edb-bf2a-ab16b0740dfe",
+        "durationMs": 4258.958599999998,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "warm",
+        "correlationId": "3302f2ed-2fcb-4fdb-bf6b-f93a3dc27c41",
+        "durationMs": 4249.239200000004,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "e6cdcc8c-40e5-44d8-940b-c7b00ecd6324",
+        "durationMs": 4239.469999999994,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "ce477398-4d02-4477-b554-ff87ba7499f9",
+        "durationMs": 4239.934399999998,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "761a1b2a-0bb6-471c-9149-6fd45d7a4f63",
+        "durationMs": 4240.380799999999,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "4c7d74cf-0261-4218-ae00-4eddd28c23c3",
+        "durationMs": 4240.865700000002,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "e6cbd736-73d9-4c9b-a823-5b7c019aee92",
+        "durationMs": 4230.626699999993,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "752a7769-15d1-48ea-9f56-e54d5171bd04",
+        "durationMs": 4231.513900000005,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "241292cc-dc4e-46dd-83ab-79364e1eb45c",
+        "durationMs": 4232.422300000006,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "deec37a2-a819-4291-9abe-90356f559f04",
+        "durationMs": 4233.170700000002,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "acfab98d-7049-4c45-bf52-2e5c23c7e7e4",
+        "durationMs": 4252.372099999993,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "dbd381b3-3a9c-4095-8409-c8b36b364f60",
+        "durationMs": 4254.524600000004,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "49ba6c2c-9250-4e81-910f-cb738ad0f56e",
+        "durationMs": 4252.871599999999,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      },
+      {
+        "candidate": "C",
+        "scenario": "concurrent_4",
+        "correlationId": "bacba585-f484-45e1-a31f-ae1eeb6645dc",
+        "durationMs": 4253.534899999999,
+        "outcome": "success",
+        "recommendations": [
+          {
+            "product_id": "33333333-3333-4333-8333-333333333331",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 1,
+            "current_price": 90,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333332",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 2,
+            "current_price": 110,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333333",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 3,
+            "current_price": 130,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333334",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 4,
+            "current_price": 150,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333335",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 5,
+            "current_price": 170,
+            "availability": "DISPONIBLE"
+          },
+          {
+            "product_id": "33333333-3333-4333-8333-333333333336",
+            "type": "CROSS_SELL",
+            "rule_priority": 1,
+            "presentation_order": 6,
+            "current_price": 190,
+            "availability": "DISPONIBLE"
+          }
+        ],
+        "errorCode": null
+      }
+    ]
+  }
+}

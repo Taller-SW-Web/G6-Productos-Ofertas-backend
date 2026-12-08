@@ -26,6 +26,37 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
   'Importación CSV v1 HTTP/PostgreSQL',
   () => {
     const postgres = new IsolatedPostgres();
+    async function expireImportLeaseForFixture(id: string) {
+      const client = await postgres.admin!.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          'ALTER TABLE pricing.bulk_price_jobs DISABLE TRIGGER trg_bulk_price_jobs_updated_at',
+        );
+        await client.query(
+          `UPDATE pricing.bulk_price_jobs
+           SET updated_at = now() - interval '70 seconds'
+           WHERE id = $1 AND status = 'PROCESSING'`,
+          [id],
+        );
+        const result = await client.query<{ expired: boolean }>(
+          `SELECT updated_at < now() - interval '60 seconds' AS expired
+           FROM pricing.bulk_price_jobs
+           WHERE id = $1`,
+          [id],
+        );
+        expect(result.rows[0]?.expired).toBe(true);
+        await client.query(
+          'ALTER TABLE pricing.bulk_price_jobs ENABLE TRIGGER trg_bulk_price_jobs_updated_at',
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
     const identity = new SignedUser();
     let app: INestApplication;
     let imports: PricingImports;
@@ -231,11 +262,13 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
       } finally {
         catalogDown = false;
       }
-      const queued = await get(`${base}/${id}`).expect(200);
-      expect(queued.body.status).toBe('QUEUED');
+      const processing = await get(`${base}/${id}`).expect(200);
+      expect(processing.body.status).toBe('PROCESSING');
       expect(await version('recover')).toBe('1');
       const second = await createApp();
       try {
+        expect(await second.imports.processNext()).toBe(false);
+        await expireImportLeaseForFixture(id);
         const processed = await Promise.all([
           imports.processNext(),
           second.imports.processNext(),
@@ -244,6 +277,8 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
       } finally {
         await second.app.close();
       }
+      const completed = await get(`${base}/${id}`).expect(200);
+      expect(completed.body.status).toBe('COMPLETED');
       expect(await imports.processNext()).toBe(false);
       expect(await version('recover')).toBe('2');
       const facts = await postgres.admin!.query(
@@ -379,7 +414,7 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
           expect((await facts()).rows).toEqual([]);
           expect(await version('pilot-update')).toBe('1');
           expect((await get(`${base}/${id}`).expect(200)).body.status).toBe(
-            'QUEUED',
+            'PROCESSING',
           );
         } finally {
           await admin.query(
@@ -389,6 +424,8 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         expect((await post(base, file, false, key).expect(202)).body).toEqual(
           body,
         );
+        expect(await pilot.imports.processNext()).toBe(false);
+        await expireImportLeaseForFixture(id);
         expect(await pilot.imports.processNext()).toBe(true);
         expect(await pilot.imports.processNext()).toBe(false);
         expect(await version('pilot-update')).toBe('2');
@@ -447,6 +484,48 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         { timeout: 5000 },
       );
       expect(await version('restart')).toBe('2');
+    });
+
+    it('impide que un worker obsoleto confirme cambios tras perder su lease', async () => {
+      await seed('stale-worker');
+      const {
+        body: { batch_id: id },
+      } = await post(base, csv(row('stale-worker')), false).expect(202);
+      const aEntered = Promise.withResolvers<void>();
+      const aRelease = Promise.withResolvers<void>();
+      const target = imports as unknown as {
+        contexts: (...args: unknown[]) => Promise<Map<string, string>>;
+      };
+      const origContexts = target.contexts.bind(imports);
+      vi.spyOn(target, 'contexts').mockImplementationOnce(async (...args) => {
+        aEntered.resolve();
+        await aRelease.promise;
+        return origContexts(...args);
+      });
+
+      const workerA = imports.processNext();
+      await aEntered.promise;
+      await expireImportLeaseForFixture(id);
+
+      const second = await createApp();
+      try {
+        expect(await second.imports.processNext()).toBe(true);
+      } finally {
+        await second.app.close();
+      }
+
+      aRelease.resolve();
+      expect(await workerA).toBe(false);
+
+      expect((await get(`${base}/${id}`).expect(200)).body.status).toBe(
+        'COMPLETED',
+      );
+      expect(await version('stale-worker')).toBe('2');
+      const facts = await postgres.admin!.query(
+        "SELECT payload FROM pricing.outbox WHERE payload->>'batch_id'=$1",
+        [id],
+      );
+      expect(facts.rows).toHaveLength(1);
     });
 
     it('mantiene readiness y lecturas de precios con Catalog configurado antes de la migración de importación', async () => {

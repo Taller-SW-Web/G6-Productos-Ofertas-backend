@@ -116,3 +116,44 @@ describe('Sanitized operation telemetry', () => {
     expect(lines.join('')).not.toContain('secret');
   });
 });
+
+describe('Recommendations batch telemetry fields (sku_count, batch_count)', () => {
+  it('serializes valid skuCount and batchCount and rejects negative, decimal, or out-of-range values', () => {
+    const lines: string[] = [];
+    const logger = new PromotionsOperationLogger((line) => lines.push(line));
+    logger.commercialStage({
+      correlationId: '3201bc5e-c9b5-4fff-81d0-c80827873e2f',
+      operation: 'obtenerRecomendaciones',
+      upstream: 'pricing',
+      stage: 'recommendations_pricing_batch',
+      durationMs: 120,
+      outcome: 'success',
+      skuCount: 24,
+      batchCount: 1,
+    });
+    expect(lines).toHaveLength(1);
+    const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+    expect(parsed.sku_count).toBe(24);
+    expect(parsed.batch_count).toBe(1);
+
+    for (const bad of [
+      { skuCount: -1 },
+      { skuCount: 1.5 },
+      { skuCount: 100001 },
+      { batchCount: -1 },
+      { batchCount: 0.5 },
+      { batchCount: 10001 },
+    ]) {
+      const before = lines.length;
+      logger.commercialStage({
+        correlationId: '3201bc5e-c9b5-4fff-81d0-c80827873e2f',
+        operation: 'obtenerRecomendaciones',
+        stage: 'recommendations_pricing_batch',
+        durationMs: 10,
+        outcome: 'success',
+        ...bad,
+      });
+      expect(lines.length).toBe(before);
+    }
+  });
+});

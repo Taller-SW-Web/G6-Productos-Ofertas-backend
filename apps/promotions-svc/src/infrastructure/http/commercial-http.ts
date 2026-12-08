@@ -1,4 +1,5 @@
 import {
+  InternalHttpDependencyError,
   InternalHttpReader,
   type InternalHttpOptions,
   type InternalOperation,
@@ -6,6 +7,7 @@ import {
 import {
   CommercialDependencyError,
   CommercialInputError,
+  CommercialTimeoutError,
   type BasketRequest,
   type CommercialContext,
   type CommercialReadContext,
@@ -53,14 +55,14 @@ export class HttpCommercialContext implements CommercialContext {
     const remaining =
       context?.deadlineAt === undefined
         ? milliseconds
-        : Math.max(
-            1,
-            Math.floor(
-              Math.min(milliseconds, context.deadlineAt - performance.now()),
-            ),
+        : Math.floor(
+            Math.min(milliseconds, context.deadlineAt - performance.now()),
           );
     try {
       signal?.throwIfAborted();
+      if (remaining <= 0) {
+        throw new PromotionsDependencyTimeout();
+      }
       return await withDeadline(
         (timeout) =>
           work(signal ? AbortSignal.any([signal, timeout]) : timeout),
@@ -128,6 +130,42 @@ export class HttpCommercialContext implements CommercialContext {
     return { categoryId, skus, hasVariants: row.tiene_variantes };
   }
 
+  private parsePrice(
+    raw: unknown,
+    expectedSku: string,
+    channel: string,
+    at: string,
+  ): {
+    regular: string;
+    offer: string | null;
+    currency: string;
+  } {
+    const row = object(raw);
+    const regular = finitePositive(row.precio_regular);
+    const offer =
+      row.precio_oferta == null ? null : finitePositive(row.precio_oferta);
+    const currency = text(row.currency);
+    const from = text(row.valid_from);
+    const until =
+      row.valid_until === undefined || row.valid_until === null
+        ? null
+        : text(row.valid_until);
+    if (
+      text(row.sku) !== expectedSku ||
+      (row.channel_id !== null && row.channel_id !== channel) ||
+      !validInstant(from) ||
+      (until !== null && !validInstant(until)) ||
+      !effectiveAt(from, until, at) ||
+      !Number.isSafeInteger(row.price_version) ||
+      Number(row.price_version) < 0 ||
+      !['PRODUCTO', 'SKU_OVERRIDE'].includes(String(row.origen)) ||
+      (offer !== null && Decimal.from(offer).compare(Decimal.from(regular)) > 0)
+    )
+      throw new Error('INVALID_PRICE_CONTEXT');
+    text(row.vigencia_id);
+    return { regular, offer, currency };
+  }
+
   private async price(
     sku: string,
     channel: string,
@@ -150,30 +188,79 @@ export class HttpCommercialContext implements CommercialContext {
       trace,
     );
     if (raw === null) return null;
-    const row = object(raw);
-    const regular = finitePositive(row.precio_regular);
-    const offer =
-      row.precio_oferta == null ? null : finitePositive(row.precio_oferta);
-    const currency = text(row.currency);
-    const from = text(row.valid_from);
-    const until =
-      row.valid_until === undefined || row.valid_until === null
-        ? null
-        : text(row.valid_until);
-    if (
-      text(row.sku) !== sku ||
-      (row.channel_id !== null && row.channel_id !== channel) ||
-      !validInstant(from) ||
-      (until !== null && !validInstant(until)) ||
-      !effectiveAt(from, until, at) ||
-      !Number.isSafeInteger(row.price_version) ||
-      Number(row.price_version) < 0 ||
-      !['PRODUCTO', 'SKU_OVERRIDE'].includes(String(row.origen)) ||
-      (offer !== null && Decimal.from(offer).compare(Decimal.from(regular)) > 0)
-    )
-      throw new Error('INVALID_PRICE_CONTEXT');
-    text(row.vigencia_id);
-    return { regular, offer, currency };
+    return this.parsePrice(raw, sku, channel, at);
+  }
+
+  private async pricesBatch(
+    skus: readonly string[],
+    channel: string,
+    at: string,
+    signal: AbortSignal,
+    correlationId?: string,
+    trace?: CommercialReadContext,
+    onBatchStarted?: () => void,
+  ): Promise<
+    Map<
+      string,
+      {
+        regular: string;
+        offer: string | null;
+        currency: string;
+      } | null
+    >
+  > {
+    const uniqueSkus = [...new Set(skus)];
+    if (uniqueSkus.some((sku) => !sku || sku.includes(',')))
+      throw new Error('UNREPRESENTABLE_SKU_LIST');
+    const result = new Map<
+      string,
+      {
+        regular: string;
+        offer: string | null;
+        currency: string;
+      } | null
+    >();
+    if (uniqueSkus.length === 0) return result;
+    for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
+      signal.throwIfAborted();
+      if (
+        trace?.deadlineAt !== undefined &&
+        trace.deadlineAt - performance.now() <= 0
+      ) {
+        throw new PromotionsDependencyTimeout();
+      }
+      onBatchStarted?.();
+      const batch = uniqueSkus.slice(offset, offset + 100);
+      const batchSet = new Set(batch);
+      const batchSeen = new Set<string>();
+      const query = new URLSearchParams({
+        skus: batch.join(','),
+        canal: channel,
+        at,
+      });
+      const row = object(
+        await this.read(
+          'consultarPrecios',
+          '/precios?' + query.toString(),
+          signal,
+          false,
+          correlationId,
+          trace,
+        ),
+      );
+      for (const value of array(row.items)) {
+        const item = object(value);
+        const sku = text(item.sku);
+        if (!batchSet.has(sku) || batchSeen.has(sku))
+          throw new Error('INVALID_PRICE_CONTEXT');
+        batchSeen.add(sku);
+        result.set(sku, this.parsePrice(item, sku, channel, at));
+      }
+      for (const sku of batch) {
+        if (!batchSeen.has(sku)) result.set(sku, null);
+      }
+    }
+    return result;
   }
 
   async verifyCouponCatalogLines(
@@ -435,61 +522,135 @@ export class HttpCommercialContext implements CommercialContext {
           string,
           RecommendationCandidate['availability'] | 'INDETERMINADO'
         >();
-        for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
-          const batch = uniqueSkus.slice(offset, offset + 100);
-          const row = object(
-            await this.read(
-              'consultarDisponibilidadComercial',
-              '/inventario/disponibilidad/comercial?skus=' +
-                encodeURIComponent(batch.join(',')) +
-                '&canal=' +
-                encodeURIComponent(channelId),
-              bounded,
-              false,
-              context?.correlationId,
-              context,
-            ),
-          );
-          for (const value of array(row.items)) {
-            const item = object(value),
-              sku = text(item.sku);
+        const invStarted = performance.now();
+        let invBatchCount = 0;
+        let invOutcome:
+          | 'success'
+          | 'timeout'
+          | 'cancelled'
+          | 'http_error'
+          | 'internal_error' = 'success';
+        let invErrorCode: string | undefined;
+        try {
+          for (let offset = 0; offset < uniqueSkus.length; offset += 100) {
+            bounded.throwIfAborted();
             if (
-              !batch.includes(sku) ||
-              availability.has(sku) ||
-              ![
-                'DISPONIBLE',
-                'STOCK_BAJO',
-                'AGOTADO',
-                'INDETERMINADO',
-              ].includes(String(item.status))
-            )
-              throw new Error('UNDETERMINED_OR_INVALID_AVAILABILITY');
-            availability.set(
-              sku,
-              item.status as
-                RecommendationCandidate['availability'] | 'INDETERMINADO',
+              context?.deadlineAt !== undefined &&
+              context.deadlineAt - performance.now() <= 0
+            ) {
+              throw new PromotionsDependencyTimeout();
+            }
+            invBatchCount++;
+            const batch = uniqueSkus.slice(offset, offset + 100);
+            const row = object(
+              await this.read(
+                'consultarDisponibilidadComercial',
+                '/inventario/disponibilidad/comercial?skus=' +
+                  encodeURIComponent(batch.join(',')) +
+                  '&canal=' +
+                  encodeURIComponent(channelId),
+                bounded,
+                false,
+                context?.correlationId,
+                context,
+              ),
             );
+            for (const value of array(row.items)) {
+              const item = object(value),
+                sku = text(item.sku);
+              if (
+                !batch.includes(sku) ||
+                availability.has(sku) ||
+                ![
+                  'DISPONIBLE',
+                  'STOCK_BAJO',
+                  'AGOTADO',
+                  'INDETERMINADO',
+                ].includes(String(item.status))
+              )
+                throw new Error('UNDETERMINED_OR_INVALID_AVAILABILITY');
+              availability.set(
+                sku,
+                item.status as
+                  RecommendationCandidate['availability'] | 'INDETERMINADO',
+              );
+            }
+          }
+        } catch (error) {
+          ({ outcome: invOutcome, errorCode: invErrorCode } =
+            classifyBatchError(error, bounded, 'INVENTORY_BATCH_FAILED'));
+          throw error;
+        } finally {
+          try {
+            context?.observe?.({
+              operation: 'obtenerRecomendaciones',
+              upstream: 'inventory',
+              stage: 'recommendations_inventory_batch',
+              durationMs: performance.now() - invStarted,
+              outcome: invOutcome,
+              ...(invErrorCode ? { errorCode: invErrorCode } : {}),
+              skuCount: uniqueSkus.length,
+              batchCount: invBatchCount,
+              deadlineMs: context?.deadlineMs,
+              budgetRemainingMs:
+                context?.deadlineAt !== undefined
+                  ? Math.max(0, context.deadlineAt - performance.now())
+                  : undefined,
+            });
+          } catch {
+            // Telemetry must never alter commercial results.
           }
         }
         const positiveSkus = uniqueSkus.filter((sku) =>
           ['DISPONIBLE', 'STOCK_BAJO'].includes(availability.get(sku) ?? ''),
         );
-        const priceRows = await limitedReads(
-          positiveSkus,
-          bounded,
-          (sku, signal) =>
-            this.price(
-              sku,
-              channelId,
-              at,
-              signal,
-              context?.correlationId,
-              context,
-            ),
-        );
-        const prices = new Map(
-          positiveSkus.map((sku, index) => [sku, priceRows[index]]),
-        );
+        const priceStarted = performance.now();
+        let priceBatchCount = 0;
+        let priceOutcome:
+          | 'success'
+          | 'timeout'
+          | 'cancelled'
+          | 'http_error'
+          | 'internal_error' = 'success';
+        let priceErrorCode: string | undefined;
+        let prices: Awaited<ReturnType<HttpCommercialContext['pricesBatch']>>;
+        try {
+          prices = await this.pricesBatch(
+            positiveSkus,
+            channelId,
+            at,
+            bounded,
+            context?.correlationId,
+            context,
+            () => {
+              priceBatchCount++;
+            },
+          );
+        } catch (error) {
+          ({ outcome: priceOutcome, errorCode: priceErrorCode } =
+            classifyBatchError(error, bounded, 'PRICING_BATCH_FAILED'));
+          throw error;
+        } finally {
+          try {
+            context?.observe?.({
+              operation: 'obtenerRecomendaciones',
+              upstream: 'pricing',
+              stage: 'recommendations_pricing_batch',
+              durationMs: performance.now() - priceStarted,
+              outcome: priceOutcome,
+              ...(priceErrorCode ? { errorCode: priceErrorCode } : {}),
+              skuCount: positiveSkus.length,
+              batchCount: priceBatchCount,
+              deadlineMs: context?.deadlineMs,
+              budgetRemainingMs:
+                context?.deadlineAt !== undefined
+                  ? Math.max(0, context.deadlineAt - performance.now())
+                  : undefined,
+            });
+          } catch {
+            // Telemetry must never alter commercial results.
+          }
+        }
         let currency: string | undefined;
         for (const [id, skus] of products) {
           const positive = skus.filter((sku) =>
@@ -589,4 +750,30 @@ function commercialChannel(value: string) {
 }
 function instant(value: string) {
   if (!validInstant(value)) throw new Error('INVALID_COMMERCIAL_INSTANT');
+}
+function classifyBatchError(
+  error: unknown,
+  signal: AbortSignal,
+  dependencyErrorCode: string,
+): {
+  outcome: 'timeout' | 'cancelled' | 'http_error' | 'internal_error';
+  errorCode: string;
+} {
+  if (
+    error instanceof PromotionsDependencyTimeout ||
+    error instanceof CommercialTimeoutError ||
+    signal.reason instanceof PromotionsDependencyTimeout
+  ) {
+    return { outcome: 'timeout', errorCode: 'SERVICIO_NO_DISPONIBLE' };
+  }
+  if (signal.aborted) {
+    return { outcome: 'cancelled', errorCode: 'CLIENT_CANCELLED' };
+  }
+  if (
+    error instanceof CommercialDependencyError ||
+    error instanceof InternalHttpDependencyError
+  ) {
+    return { outcome: 'http_error', errorCode: dependencyErrorCode };
+  }
+  return { outcome: 'internal_error', errorCode: 'INTERNAL_ERROR' };
 }
