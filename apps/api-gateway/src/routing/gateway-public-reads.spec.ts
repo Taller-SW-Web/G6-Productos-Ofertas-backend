@@ -101,7 +101,10 @@ describe('Universal G7 policy and retired Phase 1 public reads', () => {
       const route = CONTRACT_ROUTES.find((r) => r.operationId === operation)!;
       await expect(
         signed.identity.authorize(route, human),
-      ).resolves.toBeUndefined();
+      ).resolves.toMatchObject({
+        tipo: 'acceso',
+        sub: '00000000-0000-4000-8000-000000000001',
+      });
       await expect(
         signed.identity.authorize(route, undefined),
       ).rejects.toMatchObject({ status: 401 });
@@ -117,6 +120,10 @@ describe('Universal G7 policy and retired Phase 1 public reads', () => {
     ).rejects.toMatchObject({ status: 401 });
     await expect(
       signed.identity.authorize(readRoute, service),
-    ).resolves.toBeUndefined();
+    ).resolves.toMatchObject({
+      tipo: 'servicio',
+      sub: 'modulo-marketplace',
+      scope: 'catalogo:leer',
+    });
   });
 });

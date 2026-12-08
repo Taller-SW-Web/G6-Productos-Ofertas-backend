@@ -6,11 +6,7 @@ assert.equal(
   resources.filter((r) => r.type === 'Microsoft.Insights/workbooks').length,
   1,
 );
-const group = resources.find(
-  (r) => r.type === 'Microsoft.Insights/actionGroups',
-);
-assert.ok(group);
-assert.equal(template.parameters.notificationConfig.type, 'secureObject');
+assert.ok(!resources.some((r) => r.type === 'Microsoft.Insights/actionGroups'));
 const http = resources.find((r) => r.name === 'ALT-H6-01');
 assert.equal(http.type, 'Microsoft.Insights/scheduledQueryRules');
 assert.equal(http.properties.windowSize, 'PT5M');
@@ -19,7 +15,7 @@ assert.equal(http.properties.autoMitigate, true);
 assert.equal(http.properties.muteActionsDuration, 'PT1H');
 assert.equal(
   http.properties.criteria.allOf[0].metricMeasureColumn,
-  'ErrorRate',
+  'Errors5xx',
 );
 const queryVariable = http.properties.criteria.allOf[0].query.match(
   /variables\('([^']+)'\)/,
@@ -34,33 +30,37 @@ assert.equal(
   http.properties.criteria.allOf[0].dimensions[0].name,
   'AppRoleName',
 );
-for (const param of [
-  'httpErrorPercent',
-  'httpMinimumRequests',
-  'baselineEvidence',
-])
-  assert.ok(!Object.hasOwn(template.parameters[param], 'defaultValue'));
-const deadletter = resources.find((r) => r.name === 'ALT-H6-02');
-assert.equal(deadletter.type, 'Microsoft.Insights/metricAlerts');
-assert.equal(
-  deadletter.properties.criteria.allOf[0].metricName,
-  'DeadletteredMessages',
-);
-assert.equal(
-  deadletter.properties.criteria.allOf[0].timeAggregation,
-  'Maximum',
-);
-assert.equal(deadletter.properties.criteria.allOf[0].threshold, 0);
-assert.equal(
-  deadletter.properties.criteria.allOf[0].dimensions[0].name,
-  'EntityName',
-);
-assert.equal(deadletter.properties.autoMitigate, true);
-assert.equal(
-  http.properties.actions.actionGroups[0],
-  deadletter.properties.actions[0].actionGroupId,
-);
+assert.equal(template.parameters.httpErrorCountThreshold.defaultValue, 0);
 assert.equal(template.parameters.alertsEnabled.defaultValue, false);
+const ingestion = resources.find((r) => r.name === 'ALT-H6-03');
+assert.equal(ingestion.type, 'Microsoft.Insights/scheduledQueryRules');
+assert.equal(ingestion.properties.windowSize, 'PT24H');
+assert.equal(ingestion.properties.evaluationFrequency, 'PT1H');
+assert.equal(
+  ingestion.properties.criteria.allOf[0].metricMeasureColumn,
+  'BilledBytes',
+);
+assert.equal(
+  ingestion.properties.criteria.allOf[0].threshold,
+  "[parameters('dailyIngestionAlertThresholdBytes')]",
+);
+assert.equal(template.parameters.dailyIngestionAlertThresholdBytes.defaultValue, 500000000);
+assert.equal(
+  resources.find((r) => r.name === 'ALT-H6-03').condition,
+  "[parameters('alertsEnabled')]",
+);
+assert.ok(!resources.some((r) => r.name === 'ALT-H6-02'));
+const diagnostics = resources.find(
+  (r) => r.type === 'Microsoft.Insights/diagnosticSettings',
+);
+assert.ok(diagnostics);
+assert.deepEqual(
+  diagnostics.properties.logs.map((entry) => entry.category).sort(),
+  [
+    'ContainerAppConsoleLogs',
+    'ContainerAppSystemLogs',
+  ].sort(),
+);
 console.log(
-  'PASS compiled ARM: one Workbook, shared secure Action Group, ALT-H6-01 and ALT-H6-02',
+  'PASS compiled ARM: Workbook, existing Action Group, ACA diagnostics, conditional HTTP/ingestion alerts; DLQ rules left untouched',
 );

@@ -42,6 +42,10 @@ const flattenSpans = () =>
         s.spans.map((span) => ({ ...span, resource: r.resource })),
       ),
     );
+const flattenLogs = () =>
+  batches
+    .flatMap((b) => b.data.resourceLogs ?? [])
+    .flatMap((r) => r.scopeLogs.flatMap((s) => s.logRecords));
 const attrs = (attributes) =>
   Object.fromEntries(
     attributes.map((a) => [
@@ -243,14 +247,27 @@ try {
     assert.equal(response.status, 200);
     await response.arrayBuffer();
   }
+  const untracedFailure = await fetch(`http://127.0.0.1:${us.port}/503`, {
+    headers: { 'x-correlation-id': correlation },
+  });
+  assert.equal(untracedFailure.status, 503);
+  await untracedFailure.arrayBuffer();
   await stop(unsampled);
   assert.equal(
     flattenSpans().length,
     sampledBefore,
     'sampled=1 from an untrusted remote cannot bypass Gateway ratio=0',
   );
+  const failedEvent = flattenLogs().find((record) => {
+    const attributes = attrs(record.attributes);
+    return (
+      attributes.status === 503 && attributes.correlation_id === correlation
+    );
+  });
+  assert.ok(failedEvent, 'unsampled 503 still exports an operational log');
+  assert.equal(failedEvent.severityText, 'error');
   report(
-    'OBS345-01: five remotely sampled requests cannot override public Gateway sampling=0',
+    'sampling=0 rejects remote sampled hints, while a correlated 503 is exported as an error log',
   );
   const outage = child('process-fixture.mjs', 'inventory-svc', {
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:1',
@@ -413,6 +430,13 @@ try {
     );
     assert.equal(response.status, 200, await response.text());
     assert.equal(response.headers.get('x-correlation-id'), correlation);
+    const generatedResponse = await fetch(
+      `http://127.0.0.1:${rg.port}/api/v1/productos/administracion`,
+      { headers: { authorization: `Bearer ${jwt}` } },
+    );
+    assert.equal(generatedResponse.status, 200, await generatedResponse.text());
+    const generatedCorrelation = generatedResponse.headers.get('x-correlation-id');
+    assert.match(generatedCorrelation ?? '', /^[0-9a-f-]{36}$/i);
     const denied = await fetch(
       `http://127.0.0.1:${rg.port}/api/v1/productos/administracion`,
     );
@@ -428,6 +452,14 @@ try {
         attrs(s.attributes)['http.response.status_code'] === 200,
     );
     assert.ok(gatewayRoot);
+    assert.equal(attrs(gatewayRoot.attributes).correlation_id, correlation);
+    const generatedRoot = captured.find(
+      (s) =>
+        attrs(s.resource.attributes)['service.name'] === 'api-gateway' &&
+        s.kind === 2 &&
+        attrs(s.attributes).correlation_id === generatedCorrelation,
+    );
+    assert.ok(generatedRoot, 'Gateway-generated correlation reaches the exported server span');
     assert.notEqual(gatewayRoot.traceId, remoteTrace);
     assert.ok(!gatewayRoot.parentSpanId, 'Gateway creates a fresh root');
     const graph = captured.filter((s) => s.traceId === gatewayRoot.traceId);

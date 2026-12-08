@@ -53,6 +53,21 @@ run-name: H5 CD ${{ inputs.destination }} ${{ inputs.pilot_self_review && 'azure
         required: false
         type: string
         default: '0.1'
+      observability_alerts_enabled:
+        description: Actualizar alertas no muestreadas HTTP y de ingesta con Action Group existente en Chile
+        required: true
+        type: boolean
+        default: true
+      certify_observability:
+        description: Certificar las nueve revisiones tras el último despliegue Chile (usar solo cuando las nueve tengan este SHA)
+        required: true
+        type: boolean
+        default: false
+      verify_action_group_notification:
+        description: Enviar una notificación de prueba a los receptores protegidos del Action Group existente (requiere aprobación del Environment)
+        required: true
+        type: boolean
+        default: false
 
 permissions: {}
 env:
@@ -80,6 +95,7 @@ jobs:
       gateway_route_profile: ${{ steps.target.outputs.gateway_route_profile }}
       otel_enabled: ${{ steps.target.outputs.otel_enabled }}
       otel_sampling_ratio: ${{ steps.target.outputs.otel_sampling_ratio }}
+      observability_alerts_enabled: ${{ steps.target.outputs.observability_alerts_enabled }}
     steps:
       - name: Obtener validadores oficiales de master
         uses: actions/checkout@v4
@@ -108,6 +124,7 @@ jobs:
           GATEWAY_ROUTE_PROFILE: ${{ inputs.gateway_route_profile }}
           OTEL_ENABLED: ${{ inputs.otel_enabled }}
           OTEL_SAMPLING_RATIO: ${{ inputs.otel_sampling_ratio }}
+          OBSERVABILITY_ALERTS_ENABLED: ${{ inputs.observability_alerts_enabled }}
         run: |
           set -Eeuo pipefail
           if [[ "$DESTINATION" == chile-shared && "$OTEL_ENABLED" != true ]]; then
@@ -134,6 +151,7 @@ jobs:
           printf 'gateway_route_profile=%s\n' "$GATEWAY_ROUTE_PROFILE" >> "$GITHUB_OUTPUT"
           printf 'otel_enabled=%s\n' "${OTEL_ENABLED:-false}" >> "$GITHUB_OUTPUT"
           printf 'otel_sampling_ratio=%s\n' "${OTEL_SAMPLING_RATIO:-0.1}" >> "$GITHUB_OUTPUT"
+          printf 'observability_alerts_enabled=%s\n' "${OBSERVABILITY_ALERTS_ENABLED:-true}" >> "$GITHUB_OUTPUT"
 
       - name: Validar CI exitosa, HEAD vigente de master y allowlist de servicios
         id: source
@@ -464,6 +482,23 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Revalidar SHA, HEAD de master, CI y servicio antes de cualquier escritura Azure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+          SOURCE_MODE: ${{ needs.prepare.outputs.mode }}
+          REQUESTED_SERVICE: ${{ matrix.service }}
+        run: bash ops/azure/container-apps/validate-source.sh "$SOURCE_MODE" "$REQUESTED_SERVICE" "$SOURCE_SHA" > /dev/null
+
+      - name: Preparar Workbook y centralización ACA con preflight, what-if y recuperación
+        if: needs.prepare.outputs.destination == 'chile-shared'
+        env:
+          OBS_ALERTS_ENABLED: ${{ needs.prepare.outputs.observability_alerts_enabled }}
+        run: bash ops/observability/apply-azure.sh
+
       - name: Revalidar SHA y CI inmediatamente antes del despliegue
         env:
           GH_TOKEN: ${{ github.token }}
@@ -621,3 +656,74 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           SELECTED_SERVICES: ${{ needs.prepare.outputs.services }}
+
+  certify_observability:
+    name: Certificar observabilidad Azure Chile
+    needs: [prepare, smoke]
+    if: >-
+      github.repository == 'Taller-SW-Web/G6-Productos-Ofertas-backend' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.destination == 'chile-shared' &&
+      inputs.certify_observability == true &&
+      needs.prepare.outputs.sha != '' &&
+      needs.prepare.outputs.services != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ needs.prepare.outputs.environment }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Obtener el SHA aprobado y desplegado
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+      - name: Validar SHA y CI fuente
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
+          SOURCE_MODE: ${{ needs.prepare.outputs.mode }}
+          REQUESTED_SERVICE: ${{ inputs.service }}
+        run: bash ops/azure/container-apps/validate-source.sh "$SOURCE_MODE" "$REQUESTED_SERVICE" "$SOURCE_SHA" > /dev/null
+      - name: Comprobar variables protegidas sin revelarlas
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -Eeuo pipefail
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID; do
+            [[ -n "${!name:-}" ]] || { echo "Falta la variable ${name} del Environment autorizado." >&2; exit 1; }
+          done
+      - name: Revalidar aprobaciones y protección del Environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOYMENT_ENVIRONMENT: ${{ needs.prepare.outputs.environment }}
+          DESTINATION: ${{ needs.prepare.outputs.destination }}
+          PILOT_SELF_REVIEW: ${{ needs.prepare.outputs.pilot_self_review }}
+        run: bash ops/azure/container-apps/verify-environment-protection.sh "$GITHUB_REPOSITORY" "$DEPLOYMENT_ENVIRONMENT" api-gateway "$DESTINATION" deploy "$PILOT_SELF_REVIEW"
+      - name: Autenticar en Azure mediante OIDC de solo lectura
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Certificar routing, nueve revisiones, correlación, Workbook y alertas
+        shell: pwsh
+        env:
+          SHA: ${{ needs.prepare.outputs.sha }}
+          RESOURCE_GROUP: rg-g6-aca-chile
+        run: ./ops/observability/certify-azure.ps1 -Sha $env:SHA -ResourceGroup $env:RESOURCE_GROUP -TestActionGroupNotification:${{ inputs.verify_action_group_notification }}
+      - name: Publicar evidencia sanitizada de certificación
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: azure-observability-${{ needs.prepare.outputs.sha }}-${{ github.run_id }}
+          path: ops/observability/evidence/generated/azure-certification.json
+          if-no-files-found: warn
+          retention-days: 30

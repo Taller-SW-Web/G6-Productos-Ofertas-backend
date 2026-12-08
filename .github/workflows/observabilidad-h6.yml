@@ -36,6 +36,18 @@ jobs:
         id: bicep
       - run: node ops/observability/validate-arm.mjs /tmp/h6-observability.arm.json
         id: arm
+      - name: Validar scripts operativos sin tocar Azure
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'ops/observability/certify-azure.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'ops/observability/certification-policy.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          pwsh -File ops/observability/test/certification-policy.test.ps1
+          bash -n ops/observability/apply-azure.sh
+          bash ops/observability/test/apply-azure.test.sh
       - name: HTTP, PostgreSQL 17, OTLP y 19 colas en laboratorio descartable
         env:
           H6_ACCEPT_EULA: Y

@@ -4,7 +4,7 @@
     {
       "type": 1,
       "content": {
-        "json": "# G6 H6 · Observabilidad\nSin registros no significa saludable. El inventario configurado se documenta en el runbook; estas consultas no detectan por sí solas un SDK ausente. Latencias calculadas sobre muestras observadas. Resultado 202 indica admisión, no finalización.\nResultado: 5xx aplica a HTTP; failed aplica a dependencias. Todos muestra el conjunto completo. Para seguir operaciones use TraceId o CorrelationId (UUID opacos), nunca datos de usuarios."
+        "json": "# G6 H6 · Observabilidad\nSin registros no significa saludable. El inventario configurado se documenta en el runbook; estas consultas no detectan por sí solas un SDK ausente. Latencias calculadas sobre muestras observadas. Resultado 202 indica admisión, no finalización.\nErrores HTTP 5xx provienen de eventos operativos no muestreados; el total de AppRequests es una muestra. ContainerAppHTTPLogs se excluye por privacidad. Para encontrar un incidente use tiempo, servicio, operación, cliente, revisión o categoría, sin requerir CorrelationId. No use datos de usuarios."
       },
       "name": "context"
     },
@@ -54,6 +54,31 @@
             "name": "CorrelationId",
             "type": 1,
             "value": ""
+          },
+          {
+            "name": "ClientId",
+            "type": 1,
+            "value": ""
+          },
+          {
+            "name": "Operation",
+            "type": 1,
+            "value": ""
+          },
+          {
+            "name": "Revision",
+            "type": 1,
+            "value": ""
+          },
+          {
+            "name": "HttpStatus",
+            "type": 1,
+            "value": ""
+          },
+          {
+            "name": "FailureCategory",
+            "type": 1,
+            "value": ""
           }
         ],
         "style": "pills"
@@ -66,7 +91,7 @@
       "content": {
         "version": "KqlItem/1.0",
         "title": "signals",
-        "query": "let Expected=datatable(AppRoleName:string)['api-gateway','catalog-svc','taxonomy-svc','pricing-svc','price-audit-svc','promotions-svc','inventory-svc','combos-svc','bulk-svc'];\nlet Requests=AppRequests | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | summarize Requests=sum(ItemCount), Errors5xx=sumif(ItemCount,toint(ResultCode) between (500 .. 599)) by AppRoleName;\nlet Signals=union AppTraces, AppMetrics, AppDependencies, AppExceptions | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | summarize Signals=count() by AppRoleName;\nlet Startup=AppTraces | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | where Message == 'G6_OTEL_STARTED' | summarize Startup=count() by AppRoleName;\nExpected | join kind=leftouter Requests on AppRoleName | join kind=leftouter Signals on AppRoleName | join kind=leftouter Startup on AppRoleName\n| where '{Service}' == '*' or AppRoleName == '{Service}'\n| extend State=case(Errors5xx > 0,'Datos con errores',Requests > 0,'Datos HTTP disponibles',Startup > 0,'SDK observado, sin solicitudes HTTP',Signals > 0,'Señales disponibles, instrumentación no confirmada','Sin telemetría: comprobar instrumentación, actividad y exportador')\n| project AppRoleName, State, Requests, Errors5xx, Signals, Startup\n",
+        "query": "let Expected=datatable(AppRoleName:string)['api-gateway','catalog-svc','taxonomy-svc','pricing-svc','price-audit-svc','promotions-svc','inventory-svc','combos-svc','bulk-svc'];\nlet Requests=AppRequests | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | summarize Requests=sum(ItemCount), SampledErrors5xx=sumif(ItemCount,toint(ResultCode) between (500 .. 599)) by AppRoleName;\nlet DiagnosticErrors=AppTraces | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | where tostring(Properties.event_name) in ('http.server.request.failed','pricing.http.failure','gateway.request.completed') | where toint(Properties.status) between (500 .. 599) | summarize Errors5xx=count() by AppRoleName;\nlet Signals=union AppTraces, AppMetrics, AppDependencies, AppExceptions | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | summarize Signals=count() by AppRoleName;\nlet Startup=AppTraces | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | where Message == 'G6_OTEL_STARTED' | summarize Startup=count() by AppRoleName;\nExpected | join kind=leftouter Requests on AppRoleName | join kind=leftouter DiagnosticErrors on AppRoleName | join kind=leftouter Signals on AppRoleName | join kind=leftouter Startup on AppRoleName\n| extend Errors5xx=coalesce(Errors5xx, 0), SampledErrors5xx=coalesce(SampledErrors5xx, 0)\n| where '{Service}' == '*' or AppRoleName == '{Service}'\n| extend State=case(Errors5xx > 0,'Datos con errores',Requests > 0,'Datos HTTP disponibles',Startup > 0,'SDK observado, sin solicitudes HTTP',Signals > 0,'Señales disponibles, instrumentación no confirmada','Sin telemetría: comprobar instrumentación, actividad y exportador')\n| project AppRoleName, State, Requests, Errors5xx, SampledErrors5xx, Signals, Startup\n",
         "queryType": 0,
         "resourceType": "microsoft.operationalinsights/workspaces",
         "timeContextFromParameter": "TimeRange",
@@ -131,7 +156,33 @@
       "content": {
         "version": "KqlItem/1.0",
         "title": "logs",
-        "query": "AppTraces\n| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))\n| where '{Service}' == '*' or AppRoleName == '{Service}'\n| where ('{TraceId}' != '' and OperationId == '{TraceId}') or ('{CorrelationId}' != '' and (tostring(Properties.correlation_id) == '{CorrelationId}' or tostring(Properties.correlationId) == '{CorrelationId}'))\n| project TimeGenerated, AppRoleName, OperationId, SeverityLevel, Message, CorrelationId=coalesce(tostring(Properties.correlation_id), tostring(Properties.correlationId))\n| order by TimeGenerated asc\n",
+        "query": "union withsource=Signal AppTraces, ContainerAppConsoleLogs, ContainerAppSystemLogs\n| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))\n| extend RawMessage=tostring(column_ifexists('Log', column_ifexists('Message', '')))\n| extend ParsedLog=parse_json(RawMessage)\n| extend Props=coalesce(todynamic(column_ifexists('Properties', dynamic({}))), ParsedLog, dynamic({})), Service=coalesce(AppRoleName, tostring(column_ifexists('ContainerAppName','')))\n| extend CorrelationId=coalesce(tostring(Props.correlation_id), tostring(Props.correlationId)), TraceId=coalesce(OperationId, tostring(Props.trace_id)), Revision=coalesce(tostring(Props.revision), tostring(column_ifexists('RevisionName','')))\n| where '{Service}' == '*' or Service == '{Service}'\n| where ('{TraceId}' != '' and (TraceId == '{TraceId}' or tostring(Props.trace_id) == '{TraceId}')) or ('{CorrelationId}' != '' and CorrelationId == '{CorrelationId}') or ('{TraceId}' == '' and '{CorrelationId}' == '')\n| project TimeGenerated, Signal, Service, Revision, TraceId, CorrelationId, SeverityLevel=toint(column_ifexists('SeverityLevel',0)), Message=RawMessage, Category=tostring(Props.failure_category)\n| order by TimeGenerated asc\n",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "timeContextFromParameter": "TimeRange",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "incidents",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "incidents",
+        "query": "let OperationalEvents = AppTraces\n| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))\n| where tostring(Properties.event_name) in ('http.server.request.failed', 'pricing.http.failure', 'gateway.request.completed')\n| project TimeGenerated, Signal='operational_event', AppRoleName, Properties, OperationId, SeverityLevel, Message, ResultCode='';\nlet OtherSignals = union AppExceptions, AppTraces\n| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))\n| project TimeGenerated, Signal='exception_or_trace', AppRoleName, Properties, OperationId, SeverityLevel, Message, ResultCode='';\nunion OperationalEvents, OtherSignals\n| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))\n| extend Props = todynamic(Properties)\n| extend\n    EventName = tostring(Props.event_name),\n    Operation = coalesce(tostring(Props.operation_id), tostring(Props.operation)),\n    ClientId = coalesce(tostring(Props.client_id), tostring(Props.clientId)),\n    Revision = tostring(Props.revision),\n    Status = toint(coalesce(tostring(Props.status), ResultCode)),\n    FailureCategory = coalesce(tostring(Props.failure_category), tostring(Props['exception.type'])),\n    CorrelationId = coalesce(tostring(Props.correlation_id), tostring(Props.correlationId))\n| where '{Service}' == '*' or AppRoleName == '{Service}'\n| where '{ClientId}' == '' or ClientId == '{ClientId}'\n| where '{Operation}' == '' or Operation == '{Operation}'\n| where '{Revision}' == '' or Revision == '{Revision}'\n| where '{HttpStatus}' == '' or tostring(Status) == '{HttpStatus}'\n| where '{FailureCategory}' == '' or FailureCategory == '{FailureCategory}'\n| where '{Result}' == '*' or ('{Result}' == '5xx' and Status between (500 .. 599)) or ('{Result}' == 'failed' and SeverityLevel >= 3)\n| where '{CorrelationId}' == '' or CorrelationId == '{CorrelationId}'\n| where '{TraceId}' == '' or OperationId == '{TraceId}'\n| project TimeGenerated, Signal, AppRoleName, Revision, EventName, Operation, ClientId,\n          Status, FailureCategory, CorrelationId, TraceId=OperationId,\n          SeverityLevel, Message\n| order by TimeGenerated desc\n| take 500\n",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "timeContextFromParameter": "TimeRange",
+        "visualization": "table"
+      }
+    },
+    {
+      "type": 3,
+      "name": "ingestion",
+      "content": {
+        "version": "KqlItem/1.0",
+        "title": "ingestion",
+        "query": "union withsource=Signal AppRequests, AppDependencies, AppTraces, AppExceptions, AppMetrics\n| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))\n| where '{Service}' == '*' or AppRoleName == '{Service}'\n| extend BilledBytes = tolong(column_ifexists('_BilledSize', 0))\n| summarize Records=count(), EstimatedBilledMB=sum(BilledBytes) / 1024.0 / 1024.0 by Signal, AppRoleName, bin(TimeGenerated, 1h)\n| order by TimeGenerated asc\n\n\n",
         "queryType": 0,
         "resourceType": "microsoft.operationalinsights/workspaces",
         "timeContextFromParameter": "TimeRange",

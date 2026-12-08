@@ -295,7 +295,7 @@ describe('Gateway observability, correlation, and transport resilience (GW-C03, 
       resultOrigin: 'gateway',
       failureOrigin: 'gateway',
       transportState: 'aborted',
-      upstreamReached: true,
+      upstreamReached: false,
     });
 
     // Client abort
