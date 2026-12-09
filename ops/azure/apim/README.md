@@ -9,6 +9,29 @@ No aplicar la plantilla ni interpretar un `what-if` vacío como APIM operativo.
 
 Este paquete prepara la importación, el manifiesto de seguridad enriquecido, perfiles de protección parametrizados y las políticas de Azure API Management (`Developer` clásico para laboratorio o reutilización de instancia compatible mediante `reuseExistingApim`). No crea ni muta recursos Azure: el despliegue requiere aprobación operativa y parámetros de red, identidad, observabilidad y cuotas acreditados.
 
+## Inventario de recuperación H6
+
+Usar el registro del commit que sirve el Gateway. El archivo del proxy identifica
+los registros base y G5. En la vista previa coordinada de H6 también incorpora
+los registros adicionales que ese proxy enruta.
+
+```powershell
+python ops/azure/apim/filter-openapi.py `
+  --gateway-proxy "$gatewayCheckout/apps/api-gateway/src/routing/gateway-proxy.ts" `
+  --openapi "$docsCheckout/contratos/http/openapi.yaml" `
+  --gateway-sha $gatewaySha --docs-sha $docsSha --enable-g5 `
+  --output "$artifactDir/gateway-openapi.json" `
+  --manifest "$artifactDir/operation-security.json"
+```
+
+Usar la bandera G5 observada. El inventario conserva el estado del opt-in sin
+atribuir grants. En publicación efectiva, la autorización G5 sigue siendo
+independiente y el modo de paridad exige todas las operaciones habilitadas.
+El manifiesto registra clientes, scopes, audiencia, tipo de contenido de entrada,
+introspección y discrepancias por operación, incluidas las aprobaciones de
+Pricing y los registros de G7 pendientes. Mantener el resultado H6 separado de
+los artefactos históricos H5 que usa la validación existente.
+
 ## Contrato filtrado y manifiesto enriquecido (`APIM-C01`, `APIM-C03`)
 
 `filter-openapi.py` separa explícitamente:

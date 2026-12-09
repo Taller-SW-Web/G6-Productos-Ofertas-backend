@@ -169,6 +169,124 @@ class FilterOpenApiTests(unittest.TestCase):
             FILTER.filter_spec(collision_source, registry, self.g5_routes, False, "d", "g")
 
 
+    def test_proxy_discovers_extra_registries_in_both_runtime_profiles(self):
+        route = """{
+            method: 'GET',
+            path: '/api/v1/ejemplo',
+            operationId: 'OPERATION',
+            service: 'catalog-svc',
+            security: ['serviceBearer'],
+            scope: 'catalogo:leer',
+            audience: 'api-productos',
+            clients: ['modulo-marketplace'],
+            introspection: false,
+            requestTypes: [],
+        }"""
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            for name in ("base", "g5", "h6"):
+                (directory / f"{name}.ts").write_text(
+                    "const OTHER = ['otro registro'];\n"
+                    f"export const {name.upper()}: readonly ContractRoute[] = [" +
+                    route.replace("OPERATION", name) + "];",
+                    encoding="utf-8",
+                )
+            proxy = directory / "gateway-proxy.ts"
+            proxy.write_text(
+                "import { BASE } from './base.js';\n"
+                "import { G5 } from './g5.js';\n"
+                "import { H6, OTHER } from './h6.js';\n"
+                "const routes = [...BASE, ...H6].sort(order);\n"
+                "const routesWithG5H5 = [...BASE, ...G5, ...H6].sort(order);\n",
+                encoding="utf-8",
+            )
+            base, overlay = FILTER.read_proxy_registries(proxy)
+            self.assertEqual([op["operationId"] for op in base], ["base", "h6"])
+            self.assertEqual([op["operationId"] for op in overlay], ["g5"])
+            self.assertEqual(overlay[0]["gatewaySecurity"]["clients"], ["modulo-marketplace"])
+            proxy.write_text(proxy.read_text(encoding="utf-8").replace(
+                "[...BASE, ...G5, ...H6]", "[...BASE, ...G5]"
+            ), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "preservar los registros base"):
+                FILTER.read_proxy_registries(proxy)
+
+    def test_release_audit_includes_pricing_and_blocks_incomplete_publication(self):
+        pricing = "obtenerDefinicionPrecioProductoAdministracion"
+        self.source["paths"]["/precios"] = {"get": {
+            "operationId": pricing,
+            "x-status": "provisional-internal",
+            "security": [{"userBearer": []}],
+        }}
+        route = {
+            "operationId": pricing,
+            "method": "GET",
+            "path": "/api/v1/precios",
+            "service": "pricing-svc",
+            "gatewaySecurity": {
+                "schemes": ["userBearer"],
+                "roles": ["GESTOR_COMERCIAL"],
+                "scopes": [],
+                "audience": None,
+                "clients": [],
+                "introspection": False,
+                "requestTypes": [],
+            },
+        }
+        options = {
+            "security_profile": "G7_AUTHENTICATED",
+            "enabled_providers": ["pricing-svc"],
+            "require_gateway_parity": True,
+        }
+        _, manifest = FILTER.filter_spec(self.source, [route], [], False, "docs", "gateway", **options)
+        self.assertEqual([operation["operationId"] for operation in manifest["operations"]], [pricing])
+        self.assertEqual(
+            manifest["gatewayParity"]["discrepancies"][pricing], ["PRICING_CONTRACT_APPROVAL_PENDING"]
+        )
+        with self.assertRaisesRegex(ValueError, "PRICING_CONTRACT_APPROVAL_PENDING"):
+            FILTER.filter_spec(self.source, [route], [], False, "docs", "gateway", effective_publish=True, **options)
+
+        self.source["paths"]["/precios"]["get"]["x-status"] = "approved-g6"
+        route["gatewaySecurity"]["requestTypes"] = ["multipart/form-data"]
+        with self.assertRaisesRegex(ValueError, "requestTypes"):
+            FILTER.filter_spec(self.source, [route], [], False, "docs", "gateway", effective_publish=True, **options)
+
+        route["gatewaySecurity"]["requestTypes"] = []
+        _, manifest = FILTER.filter_spec(
+            self.source, [route], [], False, "docs", "gateway", effective_publish=True, **options
+        )
+        self.assertTrue(manifest["effectivePublication"]["authorized"])
+
+    def test_g5_inventory_records_flag_without_asserting_grants(self):
+        route = {**self.g5_routes[0], "service": "promotions-svc", "gatewaySecurity": {
+            "schemes": ["serviceBearer"],
+            "roles": [],
+            "scopes": ["cupones:consumir"],
+            "audience": "api-productos",
+            "clients": ["modulo-ventas"],
+            "introspection": False,
+            "requestTypes": [],
+        }}
+        _, manifest = FILTER.filter_spec(
+            self.source, [], [route], True, "docs", "gateway", require_gateway_parity=True
+        )
+        self.assertFalse(manifest["g5Authorized"])
+        self.assertEqual(manifest["operations"][0]["operationId"], "g5-operacion")
+        self.assertFalse(manifest["operations"][0]["environmentEnabled"])
+        with self.assertRaisesRegex(ValueError, "g5-authorized"):
+            FILTER.filter_spec(self.source, [], [route], True, "docs", "gateway",
+                               require_gateway_parity=True, effective_publish=True)
+
+    def test_policy_uses_gateway_claims_for_technical_identity(self):
+        root = ElementTree.parse(ROOT / "policies" / "operation-secured.xml")
+        policy = "\n".join(element.get("condition", "") for element in root.iter("when"))
+        self.assertIn('jwt.Claims.ContainsKey("scope")', policy)
+        self.assertIn("scopeValues.Length != 1", policy)
+        self.assertIn("scopeValues[0].Split(new[] {' '}", policy)
+        self.assertIn("var clientId = jwt.Subject", policy)
+        for alias in ('"client_id"', '"azp"', '"scp"'):
+            self.assertNotIn(alias, policy)
+
+
 class ApimPolicyTests(unittest.TestCase):
     def setUp(self):
         from datetime import datetime, timezone
