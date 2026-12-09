@@ -27,6 +27,19 @@ function mapear(row: Record<string, unknown>): ValorCaracteristicaDto {
 export class CharacteristicValueService {
   constructor(private readonly database: Database) {}
 
+  private async hasPositionColumn(runner: {
+    execute: (query: ReturnType<typeof sql>) => Promise<{ rows: unknown[] }>;
+  }): Promise<boolean> {
+    const res = await runner.execute(
+      sql`SELECT 1 FROM information_schema.columns
+          WHERE table_schema = 'taxonomy'
+            AND table_name = 'characteristic_values'
+            AND column_name = 'posicion'
+          LIMIT 1`,
+    );
+    return res.rows.length > 0;
+  }
+
   async listar(
     caracteristicaId: string,
     estado?: string,
@@ -41,8 +54,14 @@ export class CharacteristicValueService {
         padre.rows[0]?.estado === 'PENDING_DEACTIVATION'
       )
         return null;
-      const result =
-        await db.execute(sql`SELECT id, nombre, estado, taxonomy_version
+      const hasPosition = await this.hasPositionColumn(db);
+      const result = hasPosition
+        ? await db.execute(sql`SELECT id, nombre, estado, taxonomy_version
+        FROM taxonomy.characteristic_values WHERE caracteristica_id = ${caracteristicaId}::uuid
+          AND estado::text IN ('ACTIVO', 'INACTIVO')
+          AND (${estado ?? null}::text IS NULL OR estado::text = ${estado ?? null}::text)
+          ORDER BY (CASE WHEN posicion > 0 THEN 0 ELSE 1 END), posicion, nombre, id`)
+        : await db.execute(sql`SELECT id, nombre, estado, taxonomy_version
         FROM taxonomy.characteristic_values WHERE caracteristica_id = ${caracteristicaId}::uuid
           AND estado::text IN ('ACTIVO', 'INACTIVO')
           AND (${estado ?? null}::text IS NULL OR estado::text = ${estado ?? null}::text) ORDER BY nombre, id`);
@@ -80,8 +99,16 @@ export class CharacteristicValueService {
         );
         if (Number(activos.rows[0]?.total) >= limite)
           return { estado: 'LIMITE' } as const;
-        const insertado =
-          await tx.execute(sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre)
+        const hasPosition = await this.hasPositionColumn(tx);
+        const insertado = hasPosition
+          ? await tx.execute(sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre, posicion)
+        VALUES (
+          ${caracteristicaId}::uuid,
+          ${nombre},
+          (SELECT COALESCE(MAX(posicion), 0) + 1 FROM taxonomy.characteristic_values WHERE caracteristica_id = ${caracteristicaId}::uuid)
+        ) ON CONFLICT (caracteristica_id, nombre) DO NOTHING
+        RETURNING id, nombre, estado, taxonomy_version`)
+          : await tx.execute(sql`INSERT INTO taxonomy.characteristic_values (caracteristica_id, nombre)
         VALUES (${caracteristicaId}::uuid, ${nombre}) ON CONFLICT (caracteristica_id, nombre) DO NOTHING
         RETURNING id, nombre, estado, taxonomy_version`);
         return insertado.rows[0]

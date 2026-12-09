@@ -554,16 +554,164 @@ export class CombosSvcService {
       throw new ComboError(404, 'COMBO_NO_ENCONTRADO', 'Combo no encontrado');
     return this.get(id);
   }
+
+  private async validateActiveComponentsForReactivation(
+    skus: string[],
+    correlationId: string = randomUUID(),
+  ): Promise<
+    Array<{ sku: string; productId: string; catalogObservedAt: string }>
+  > {
+    const catalogUrl = process.env.COMBOS_CATALOG_URL;
+    if (
+      !catalogUrl ||
+      process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== 'true'
+    ) {
+      throw new ComboError(
+        503,
+        'SERVICIO_NO_DISPONIBLE',
+        'La reactivación requiere verificar los SKUs componentes en Catalog',
+      );
+    }
+    const signal = AbortSignal.timeout(20000);
+    const catalog = new CatalogSkuContextClient(
+      catalogUrl,
+      (reqSignal) => this.serviceBearer('catalogo:leer', reqSignal),
+      fetch,
+      () => this.identity?.invalidate('catalogo:leer'),
+    );
+    try {
+      return await mapWithConcurrency(skus, 5, async (sku) => {
+        const requestedAt = new Date().toISOString();
+        const context = await catalog.getContext(sku, correlationId, signal);
+        return {
+          sku,
+          productId: context.productId,
+          catalogObservedAt: requestedAt,
+        };
+      });
+    } catch (error) {
+      if (
+        error instanceof IntegrationFailure &&
+        error.dependency === 'CATALOG' &&
+        ['SKU_NO_ENCONTRADO', 'SKU_INACTIVO', 'SKU_INELEGIBLE'].includes(
+          error.reason,
+        )
+      ) {
+        throw new ComboError(
+          422,
+          'SKU_INACTIVO',
+          'No se puede reactivar el combo porque al menos un componente está inactivo, no existe o no es elegible',
+        );
+      }
+      throw new ComboError(
+        503,
+        'SERVICIO_NO_DISPONIBLE',
+        'No se pudo confirmar el estado de los componentes del combo en Catalog',
+      );
+    }
+  }
+
+  async reactivate(
+    id: string,
+    body?: unknown,
+    correlationId: string = randomUUID(),
+  ) {
+    if (!UUID.test(id))
+      throw new ComboError(400, 'VALIDACION', 'Identificador inválido');
+    let expectedVersionInput: number | undefined;
+    if (body !== undefined) {
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        Array.isArray(body) ||
+        Object.keys(body).some((key) => key !== 'version')
+      ) {
+        throw new ComboError(
+          400,
+          'VALIDACION',
+          'Cuerpo de reactivación inválido',
+        );
+      }
+      const rawVersion = Reflect.get(body, 'version');
+      if (rawVersion !== undefined) {
+        if (
+          typeof rawVersion !== 'number' ||
+          !Number.isSafeInteger(rawVersion) ||
+          rawVersion < 0
+        ) {
+          throw new ComboError(400, 'VALIDACION', 'version inválida');
+        }
+        expectedVersionInput = rawVersion;
+      }
+    }
+    const current = await this.repository.get(id);
+    if (!current)
+      throw new ComboError(404, 'COMBO_NO_ENCONTRADO', 'Combo no encontrado');
+    const expectedVersion =
+      expectedVersionInput === undefined
+        ? current.combo.version
+        : BigInt(expectedVersionInput);
+    if (current.combo.version !== expectedVersion) {
+      throw new ComboError(
+        409,
+        'VERSION_CONFLICT',
+        'La versión del combo cambió',
+      );
+    }
+    if (current.combo.status === 'ACTIVO') return wire(current);
+    this.validateComponents(
+      current.components.map((item) => ({
+        sku: item.sku,
+        cantidad: item.quantity,
+      })),
+    );
+    const verifiedComponents =
+      await this.validateActiveComponentsForReactivation(
+        current.components.map((item) => item.sku),
+        correlationId,
+      );
+    let outcome:
+      'REACTIVATED' | 'ALREADY_ACTIVE' | 'VERSION_CONFLICT' | 'NOT_FOUND';
+    try {
+      outcome = await this.repository.reactivate(id, {
+        expectedVersion,
+        components: verifiedComponents,
+      });
+    } catch (error) {
+      if (error instanceof CatalogComponentDeactivatedError) {
+        throw new ComboError(
+          422,
+          'SKU_INACTIVO',
+          'No se puede reactivar el combo porque un componente fue desactivado',
+        );
+      }
+      throw error;
+    }
+    if (outcome === 'NOT_FOUND')
+      throw new ComboError(404, 'COMBO_NO_ENCONTRADO', 'Combo no encontrado');
+    if (outcome === 'VERSION_CONFLICT')
+      throw new ComboError(
+        409,
+        'VERSION_CONFLICT',
+        'La versión del combo cambió',
+      );
+    return this.get(id);
+  }
+
   async availability(id: string, commercialOnly = false) {
     if (!UUID.test(id))
       throw new ComboError(400, 'VALIDACION', 'Identificador inválido');
     const combo = await this.get(id, commercialOnly);
     return {
       comboId: combo.combo_id,
+      status: combo.status,
       verificable: false,
+      estado: 'NO_VERIFICABLE',
       cantidadInformativa: null,
       calculated_at: new Date().toISOString(),
       estadoActualizacion: 'INCOMPLETA',
+      motivo:
+        'Sin fuente autoritativa de inventario conectada para verificar el cumplimiento simultáneo del combo.',
     };
   }
   async componentProjections(id: string) {

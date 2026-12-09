@@ -280,18 +280,31 @@ export function consolidateExportRows(input: {
   const productIds = new Set<string>();
   const skuIds = new Set<string>();
   const productBySku = new Map<string, string>();
+  const requiredCatalogKeys = [
+    'productId',
+    'skuBase',
+    'variantSku',
+    'name',
+    'description',
+    'categoryId',
+    'brandId',
+    'productTypeId',
+  ];
   for (const item of input.catalog) {
+    const itemKeys =
+      typeof item === 'object' && item !== null && !Array.isArray(item)
+        ? Object.keys(item)
+        : [];
+    const validCatalogShape =
+      itemKeys.length >= requiredCatalogKeys.length &&
+      itemKeys.length <= requiredCatalogKeys.length + 1 &&
+      requiredCatalogKeys.every((key) => Object.hasOwn(item, key)) &&
+      itemKeys.every(
+        (key) => requiredCatalogKeys.includes(key) || key === 'sellable',
+      ) &&
+      (item.sellable === undefined || typeof item.sellable === 'boolean');
     if (
-      !hasKeys(item, [
-        'productId',
-        'skuBase',
-        'variantSku',
-        'name',
-        'description',
-        'categoryId',
-        'brandId',
-        'productTypeId',
-      ]) ||
+      !validCatalogShape ||
       ![
         item.productId,
         item.skuBase,
@@ -305,10 +318,12 @@ export function consolidateExportRows(input: {
     )
       throw new Error('Catalog export DTO is incompatible');
     const sku = item.variantSku ?? item.skuBase;
-    if (skuIds.has(sku)) throw new Error('Duplicate sellable SKU identity');
-    skuIds.add(sku);
-    productIds.add(item.productId);
-    productBySku.set(sku, item.productId);
+    if (item.sellable !== false) {
+      if (skuIds.has(sku)) throw new Error('Duplicate sellable SKU identity');
+      skuIds.add(sku);
+      productIds.add(item.productId);
+      productBySku.set(sku, item.productId);
+    }
   }
   const productPrices = new Map<string, ExportPriceRecord>();
   const skuPrices = new Map<string, ExportPriceRecord>();
@@ -404,6 +419,15 @@ export function consolidateExportRows(input: {
     if (seen.has(key)) throw new Error('Duplicate catalog SKU identity');
     seen.add(key);
     const sku = product.variantSku ?? product.skuBase;
+    if (product.sellable === false) {
+      rows.push({
+        ...product,
+        price: null,
+        stock: null,
+        snapshot: input.snapshot,
+      });
+      continue;
+    }
     const balances = stockBySku.get(sku) ?? [];
     const price =
       skuPrices.get(sku) ?? productPrices.get(product.productId) ?? null;

@@ -5,6 +5,7 @@ import {
   type BulkExportPriceTarget,
 } from '#g6-internal-http';
 import type {
+  BulkExportCatalogOptions,
   BulkExportSource,
   ExportCatalogRecord,
   ExportPage,
@@ -211,15 +212,38 @@ export class HttpBulkExportSource implements BulkExportSource {
     cursor: string | null,
     limit: number,
     signal: AbortSignal,
+    options?: BulkExportCatalogOptions,
   ): Promise<ExportPage<ExportCatalogRecord>> {
     const [page, previousTotal] = pagination(cursor);
     const size = Math.min(limit, 100);
-    const body = await this.read(
-      'catalog',
-      '/productos',
-      signal,
-      new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
-    );
+    const params = new URLSearchParams({
+      pagina: String(page),
+      tamanio: String(size),
+    });
+    const isFiltered = options?.scope === 'RESULTADOS_FILTRADOS';
+    const isAdminScope =
+      isFiltered || options?.scope === 'CATALOGO_COMPLETO_AUTORIZADO';
+    if (isAdminScope) {
+      params.set('modo', 'admin');
+    }
+    if (isFiltered) {
+      const filters = options?.filters;
+      if (filters?.q) params.set('q', filters.q);
+      if (filters?.estado) params.set('estado', filters.estado);
+      if (filters?.tieneVariantes !== undefined)
+        params.set('tieneVariantes', String(filters.tieneVariantes));
+      if (filters?.categoriaId) params.set('categoriaId', filters.categoriaId);
+      if (filters?.marcaId) params.set('marcaId', filters.marcaId);
+      if (filters?.tipoProductoIdsIncluidos?.length) {
+        for (const id of filters.tipoProductoIdsIncluidos)
+          params.append('tipoProductoIdsIncluidos', id);
+      }
+      if (filters?.tipoProductoIdsExcluidos?.length) {
+        for (const id of filters.tipoProductoIdsExcluidos)
+          params.append('tipoProductoIdsExcluidos', id);
+      }
+    }
+    const body = await this.read('catalog', '/productos', signal, params);
     const { result, total } = readPage(body, body, page, size, previousTotal);
     const records: ExportCatalogRecord[] = [];
     const productIds = new Set<string>();
@@ -245,7 +269,7 @@ export class HttpBulkExportSource implements BulkExportSource {
     const variantIds = products
       .filter((row) => row.hasVariants)
       .map((row) => row.productId);
-    const variants = await this.variants(variantIds, signal);
+    const variants = await this.variants(variantIds, signal, isAdminScope);
     for (const { hasVariants, ...record } of products) {
       if (!hasVariants) {
         records.push({ ...record, variantSku: null });
@@ -253,6 +277,10 @@ export class HttpBulkExportSource implements BulkExportSource {
       }
       const skus = variants.get(record.productId);
       if (!skus?.length) {
+        if (isAdminScope) {
+          records.push({ ...record, variantSku: null, sellable: false });
+          continue;
+        }
         throw new Error(
           'El catálogo tiene un producto activo sin variantes vendibles o cambió durante la lectura.',
         );
@@ -268,6 +296,7 @@ export class HttpBulkExportSource implements BulkExportSource {
   private async variants(
     productIds: string[],
     signal: AbortSignal,
+    includeAllStates = false,
   ): Promise<Map<string, string[]>> {
     const variants = new Map(productIds.map((id) => [id, [] as string[]]));
     if (!productIds.length) return variants;
@@ -279,7 +308,9 @@ export class HttpBulkExportSource implements BulkExportSource {
         '/variantes',
         signal,
         new URLSearchParams({ pagina: String(page), tamanio: String(size) }),
-        { productIds },
+        includeAllStates
+          ? { productIds, includeAllStates: true }
+          : { productIds },
       );
       const result = readPage(body, object(body.meta), page, size, total);
       total = result.total;

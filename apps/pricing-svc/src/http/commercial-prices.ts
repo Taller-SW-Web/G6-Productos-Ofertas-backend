@@ -174,7 +174,7 @@ export class CommercialPrices {
     );
     if (context === null)
       throw new PricingHttpError(404, 'PRECIO_NO_ENCONTRADO');
-    if (!context.active || !context.eligible)
+    if ((!historical && !context.active) || !context.eligible)
       throw new PricingHttpError(404, 'PRECIO_NO_ENCONTRADO');
     const channelId = channel ?? null;
     const definitions = await this.repository.readCandidates(
@@ -302,7 +302,7 @@ export class CommercialPrices {
   ) {
     const eligibleContexts = [...contexts.keys()].flatMap((sku) => {
       const context = contexts.get(sku);
-      return context && context.active && context.eligible
+      return context && (historical || context.active) && context.eligible
         ? [{ sku, productId: context.productId, context }]
         : [];
     });
@@ -317,7 +317,8 @@ export class CommercialPrices {
     const items: Awaited<ReturnType<CommercialPrices['sku']>>[] = [];
     for (const sku of skus) {
       const context = contexts.get(sku);
-      if (!context || !context.active || !context.eligible) continue;
+      if (!context || (!historical && !context.active) || !context.eligible)
+        continue;
       try {
         items.push(
           this.price(

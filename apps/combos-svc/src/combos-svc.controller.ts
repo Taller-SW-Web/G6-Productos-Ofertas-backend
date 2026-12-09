@@ -122,6 +122,21 @@ export class CombosSvcController {
     return this.service.deactivate(id);
   }
   @RequireComboAccess({
+    operationId: 'reactivarCombo',
+    identity: 'user',
+    allowedRoles: ['GESTOR_COMERCIAL'],
+  })
+  @Post('combos/:comboId/reactivar')
+  @HttpCode(200)
+  async reactivate(
+    @Req() req: ComboActorRequest,
+    @Param('comboId') id: string,
+    @Body() body?: unknown,
+    @Headers('x-correlation-id') correlationId?: string,
+  ) {
+    return this.service.reactivate(id, body, correlationId ?? randomUUID());
+  }
+  @RequireComboAccess({
     operationId: 'consultarDisponibilidadCombo',
     identity: 'user_or_service',
     scope: 'combos:leer',

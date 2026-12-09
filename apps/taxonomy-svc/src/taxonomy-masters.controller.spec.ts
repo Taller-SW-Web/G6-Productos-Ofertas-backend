@@ -205,6 +205,56 @@ describe('rutas HTTP de maestros', () => {
       .send({ obligatoria: true })
       .expect(400);
   });
+  it('admite LISTA con valores iniciales y mapea LIMITE a 422 VALOR_LISTA_LIMITE_EXCEDIDO (G6-16)', async () => {
+    const creada = {
+      caracteristicaId: id,
+      nombre: 'Talla',
+      tipo: 'LISTA',
+      unidadMedida: null,
+      estado: 'ACTIVO',
+      version: 0,
+      valores: [
+        { valorId: id, nombre: 'M', estado: 'ACTIVO', version: 0 },
+        { valorId: id, nombre: 'S', estado: 'ACTIVO', version: 0 },
+      ],
+    };
+    caracteristicas.crear.mockResolvedValueOnce(creada);
+    const ok = await request(app.getHttpServer())
+      .post('/api/v1/caracteristicas')
+      .send({ nombre: 'Talla', tipo: 'LISTA', valores: [' S ', 'M'] })
+      .expect(201);
+    expect(caracteristicas.crear).toHaveBeenCalledWith({
+      nombre: 'Talla',
+      tipo: 'LISTA',
+      unidadMedida: undefined,
+      valores: ['S', 'M'],
+    });
+    expect(ok.body.valores).toHaveLength(2);
+
+    caracteristicas.crear.mockResolvedValueOnce('LIMITE');
+    const limite = await request(app.getHttpServer())
+      .post('/api/v1/caracteristicas')
+      .send({ nombre: 'Talla Extra', tipo: 'LISTA', valores: ['S', 'M'] })
+      .expect(422);
+    expect(limite.body.code).toBe('VALOR_LISTA_LIMITE_EXCEDIDO');
+  });
+  it.each([
+    { nombre: 'Peso', tipo: 'NUMERO', unidadMedida: 'kg', valores: ['1'] },
+    { nombre: 'Nota', tipo: 'TEXTO', valores: ['A'] },
+    { nombre: 'Lista vacía', tipo: 'LISTA', valores: [] },
+    { nombre: 'Lista con blanco', tipo: 'LISTA', valores: ['  '] },
+    { nombre: 'Lista duplicada', tipo: 'LISTA', valores: ['Rojo', 'rojo'] },
+  ])(
+    'rechaza valores iniciales inválidos con 400 VALIDACION (G6-16): %j',
+    async (payload) => {
+      const resp = await request(app.getHttpServer())
+        .post('/api/v1/caracteristicas')
+        .send(payload)
+        .expect(400);
+      expect(resp.body.code).toBe('VALIDACION');
+      expect(caracteristicas.crear).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('autorización HTTP de escritura de maestros', () => {
@@ -420,5 +470,26 @@ describe('autorización HTTP de escritura de maestros', () => {
     expect(caracteristicaInexistente.headers['content-type']).toContain(
       'application/problem+json',
     );
+  });
+
+  it('rechaza valores LISTA duplicados por tildes, mayúsculas y espacios (P2-02)', async () => {
+    const gestor = {
+      kind: 'user',
+      subject: 'gestor-p2-02',
+      roles: ['GESTOR_COMERCIAL'],
+    };
+    for (const valores of [
+      ['Ámbar', 'Ambar'],
+      ['Azul   Marino', 'AZUL MARINO'],
+      ['Ñandú', 'ñandu'],
+    ]) {
+      verificar.mockResolvedValueOnce(gestor);
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/caracteristicas')
+        .set('Authorization', 'Bearer gestor')
+        .send({ nombre: 'Acabado P2-02', tipo: 'LISTA', valores });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('VALIDACION');
+    }
   });
 });

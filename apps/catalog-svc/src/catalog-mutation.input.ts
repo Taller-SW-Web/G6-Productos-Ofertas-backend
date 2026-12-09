@@ -74,6 +74,15 @@ function profile(value: unknown): PhysicalProfile | null {
     return catalogError(422, 'PERFIL_FISICO_INVALIDO');
   return value as PhysicalProfile;
 }
+const IMAGE_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface MutationImageInput {
+  imageId?: string;
+  url?: string;
+  principal: boolean;
+}
+
 export interface MutationInput {
   nombre?: string;
   descripcion?: string;
@@ -87,7 +96,8 @@ export interface MutationInput {
   atributos?: Attribute[];
   atributosIdentificadores?: Attribute[];
   atributosNoIdentificadores?: Attribute[];
-  imagenes?: { url: string; principal: boolean }[];
+  imagenes?: MutationImageInput[];
+  imageId?: string;
   imagenUrl?: string;
   perfilFisico?: PhysicalProfile | null;
   catalogVersion?: number;
@@ -182,16 +192,26 @@ export function parseMutation(
     if (body.imagenes !== undefined) {
       if (
         !Array.isArray(body.imagenes) ||
-        body.imagenes.some(
-          (i) =>
-            !object(i) ||
-            !isUri(i.url) ||
-            (i.principal !== undefined && typeof i.principal !== 'boolean'),
-        )
+        body.imagenes.some((i) => {
+          if (!object(i)) return true;
+          if (i.principal !== undefined && typeof i.principal !== 'boolean')
+            return true;
+          const hasId = i.imageId !== undefined;
+          const hasUrl = i.url !== undefined;
+          if (!hasId && !hasUrl) return true;
+          if (
+            hasId &&
+            (typeof i.imageId !== 'string' || !IMAGE_UUID.test(i.imageId))
+          )
+            return true;
+          if (hasUrl && !isUri(i.url)) return true;
+          return false;
+        })
       )
         return catalogError(400, 'VALIDACION');
       result.imagenes = body.imagenes.map((i: Record<string, unknown>) => ({
-        url: i.url as string,
+        ...(typeof i.imageId === 'string' ? { imageId: i.imageId } : {}),
+        ...(typeof i.url === 'string' ? { url: i.url } : {}),
         principal: i.principal === true,
       }));
     }
@@ -210,9 +230,23 @@ export function parseMutation(
       result.atributosNoIdentificadores = attributes(
         body.atributosNoIdentificadores,
       );
-    if (body.imagenUrl !== undefined || kind === 'createVariant') {
-      if (!isUri(body.imagenUrl)) return catalogError(422, 'IMAGEN_INVALIDA');
-      result.imagenUrl = body.imagenUrl;
+    if (
+      body.imageId !== undefined ||
+      body.imagenUrl !== undefined ||
+      kind === 'createVariant'
+    ) {
+      const hasId = body.imageId !== undefined;
+      const hasUrl = body.imagenUrl !== undefined;
+      if (!hasId && !hasUrl) return catalogError(422, 'IMAGEN_INVALIDA');
+      if (
+        hasId &&
+        (typeof body.imageId !== 'string' || !IMAGE_UUID.test(body.imageId))
+      )
+        return catalogError(422, 'IMAGEN_INVALIDA');
+      if (hasUrl && !isUri(body.imagenUrl))
+        return catalogError(422, 'IMAGEN_INVALIDA');
+      if (typeof body.imageId === 'string') result.imageId = body.imageId;
+      if (typeof body.imagenUrl === 'string') result.imagenUrl = body.imagenUrl;
     }
   }
   if ((product || variant) && body.perfilFisico !== undefined)

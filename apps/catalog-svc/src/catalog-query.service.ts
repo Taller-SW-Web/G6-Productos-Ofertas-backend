@@ -98,6 +98,7 @@ export class CatalogQueryService {
       'pagina',
       'tamanio',
       'estado',
+      'tieneVariantes',
       'q',
       'categoriaId',
       'marcaId',
@@ -153,9 +154,15 @@ export class CatalogQueryService {
   exportVariantIdentities(
     productIds: string[],
     query: Record<string, unknown>,
+    includeAllStates = false,
   ) {
     const { pagina, tamanio } = parseVariantPage(query);
-    return this.repository.exportVariantIdentities(productIds, pagina, tamanio);
+    return this.repository.exportVariantIdentities(
+      productIds,
+      pagina,
+      tamanio,
+      includeAllStates,
+    );
   }
 
   async physicalData(body: unknown) {

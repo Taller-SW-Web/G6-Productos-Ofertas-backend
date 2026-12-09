@@ -73,6 +73,13 @@ export function presentVariant(child: CatalogChild) {
       .filter((a) => !a.es_identificador)
       .map(attribute),
     images: child.images.map((i) => i.url),
+    images_metadata: child.images.map((i) => ({
+      url: i.url,
+      image_id: i.imageId ?? null,
+      verified: Boolean(i.verified),
+    })),
+    image_id: child.images[0]?.imageId ?? null,
+    image_verified: Boolean(child.images[0]?.verified),
     physical_profile: physical(child.sku, child.estado, child.profile),
   };
 }
@@ -91,6 +98,11 @@ export function presentProduct(aggregate: CatalogAggregate) {
     catalog_version: version(aggregate.catalog_version),
     attributes: aggregate.attributes.map(attribute),
     images: aggregate.images.map((i) => i.url),
+    images_metadata: aggregate.images.map((i) => ({
+      url: i.url,
+      image_id: i.imageId ?? null,
+      verified: Boolean(i.verified),
+    })),
     perfil_fisico: aggregate.tiene_variantes
       ? null
       : physical(aggregate.sku_base, aggregate.estado, aggregate.profile),

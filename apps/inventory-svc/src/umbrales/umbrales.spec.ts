@@ -62,12 +62,32 @@ describe('UmbralesService — umbral global y overrides por SKU (SPEC-015/016)',
     ).rejects.toBeInstanceOf(ProblemDetailsException);
   });
 
-  it('rechaza un umbral no entero o negativo con 400 VALIDACION', async () => {
-    await expect(service.actualizarUmbralGlobal(-1)).rejects.toMatchObject({
-      problem: { status: 400, code: 'VALIDACION' },
+  it('rechaza un umbral no entero o negativo con 400 VALIDACION (global y SKU, G6-11)', async () => {
+    for (const invalid of [
+      -1,
+      -5,
+      1.5,
+      Number.NaN,
+      '-5' as unknown as number,
+    ]) {
+      await expect(
+        service.actualizarUmbralGlobal(invalid),
+      ).rejects.toMatchObject({
+        problem: { status: 400, code: 'VALIDACION' },
+      });
+      await expect(
+        service.establecerUmbralSku(skuExistente, invalid),
+      ).rejects.toMatchObject({
+        problem: { status: 400, code: 'VALIDACION' },
+      });
+    }
+    await expect(service.actualizarUmbralGlobal(0)).resolves.toMatchObject({
+      umbralGlobal: 0,
     });
-    await expect(service.actualizarUmbralGlobal(1.5)).rejects.toMatchObject({
-      problem: { status: 400, code: 'VALIDACION' },
+    await expect(
+      service.establecerUmbralSku(skuExistente, 0),
+    ).resolves.toMatchObject({
+      overrides: [{ sku: skuExistente, umbral: 0 }],
     });
   });
 });

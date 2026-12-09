@@ -17,6 +17,7 @@ export function parseProductQuery(
         'pagina',
         'tamanio',
         'estado',
+        'tieneVariantes',
         'precioMin',
         'precioMax',
         'orden',
@@ -116,6 +117,12 @@ export function parseProductQuery(
     compareDecimal(precioMin, precioMax) > 0
   )
     throw new BadRequestException();
+  if (
+    input.tieneVariantes !== undefined &&
+    input.tieneVariantes !== 'true' &&
+    input.tieneVariantes !== 'false'
+  )
+    throw new BadRequestException();
   return {
     canal: canal as Canal | undefined,
     q: input.q as string | undefined,
@@ -124,6 +131,10 @@ export function parseProductQuery(
     pagina,
     tamanio,
     estado: input.estado as ProductQuery['estado'],
+    tieneVariantes:
+      input.tieneVariantes === undefined
+        ? undefined
+        : input.tieneVariantes === 'true',
     precioMin,
     precioMax,
     orden: (input.orden ?? 'NOMBRE_ASC') as ProductQuery['orden'],

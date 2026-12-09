@@ -3,6 +3,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import type { CatalogTransaction } from './database.js';
 import {
   activationChecks,
+  catalogManagedImages,
   inbox,
   masterBarriers,
   outbox,
@@ -43,11 +44,49 @@ export class PostgresCatalogWriteRepository {
       .select()
       .from(productAttributes)
       .where(eq(productAttributes.product_id, product.id));
-    const images = await tx
+    const rawImages = await tx
       .select()
       .from(productImages)
       .where(eq(productImages.product_id, product.id))
       .orderBy(asc(productImages.posicion), asc(productImages.id));
+    const managedTable =
+      typeof tx.execute === 'function'
+        ? await tx.execute<{ present: string | null }>(
+            sql`SELECT to_regclass('catalog.catalog_managed_images')::text AS present`,
+          )
+        : { rows: [] };
+    const hasManagedTable = Boolean(managedTable.rows[0]?.present);
+    const managedRows = hasManagedTable
+      ? await tx
+          .select({
+            id: catalogManagedImages.id,
+            public_url: catalogManagedImages.public_url,
+            object_path: catalogManagedImages.object_path,
+            variant_id: catalogManagedImages.variant_id,
+          })
+          .from(catalogManagedImages)
+          .where(
+            and(
+              eq(catalogManagedImages.product_id, product.id),
+              eq(catalogManagedImages.status, 'ASOCIADA'),
+            ),
+          )
+      : [];
+    const managedProductByUrl = new Map(
+      managedRows
+        .filter((row) => row.variant_id === null)
+        .map((row) => [row.public_url, row]),
+    );
+    const images = rawImages.map((img) => {
+      const managed = managedProductByUrl.get(img.url);
+      const imageId = managed?.id ?? null;
+      return {
+        ...img,
+        imageId,
+        objectPath: managed?.object_path ?? null,
+        verified: hasManagedTable ? imageId !== null : undefined,
+      };
+    });
     const profiles = async (
       column: 'product_id' | 'variant_id',
       id: string,
@@ -75,20 +114,36 @@ export class PostgresCatalogWriteRepository {
       .orderBy(asc(activationChecks.id))
       .for('update');
     const childData = [];
-    for (const child of children)
+    for (const child of children) {
+      const rawChildImages = await tx
+        .select()
+        .from(variantImages)
+        .where(eq(variantImages.variant_id, child.id))
+        .orderBy(asc(variantImages.posicion), asc(variantImages.id));
+      const managedVariantByUrl = new Map(
+        managedRows
+          .filter((row) => row.variant_id === child.id)
+          .map((row) => [row.public_url, row]),
+      );
       childData.push({
         ...child,
         attributes: await tx
           .select()
           .from(variantAttributes)
           .where(eq(variantAttributes.variant_id, child.id)),
-        images: await tx
-          .select()
-          .from(variantImages)
-          .where(eq(variantImages.variant_id, child.id))
-          .orderBy(asc(variantImages.posicion), asc(variantImages.id)),
+        images: rawChildImages.map((img) => {
+          const managed = managedVariantByUrl.get(img.url);
+          const imageId = managed?.id ?? null;
+          return {
+            ...img,
+            imageId,
+            objectPath: managed?.object_path ?? null,
+            verified: hasManagedTable ? imageId !== null : undefined,
+          };
+        }),
         profile: await profiles('variant_id', child.id),
       });
+    }
     return {
       ...product,
       attributes,
@@ -119,12 +174,15 @@ export class PostgresCatalogWriteRepository {
     }
     if (input.imagenes !== undefined) {
       await tx.delete(productImages).where(eq(productImages.product_id, id));
-      for (const [posicion, image] of input.imagenes.entries())
+      for (const [posicion, image] of input.imagenes.entries()) {
+        if (!image.url) throw new Error('IMAGE_URL_NOT_RESOLVED');
         await this.insertProductImage(tx, {
           product_id: id,
           posicion,
-          ...image,
+          url: image.url,
+          principal: image.principal,
         });
+      }
     }
   }
   async replaceVariantCollections(

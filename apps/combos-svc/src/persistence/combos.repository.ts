@@ -621,6 +621,57 @@ export class CombosRepository {
     }
   }
 
+  async reactivate(
+    id: string,
+    input: {
+      expectedVersion: bigint;
+      components: Array<{
+        sku: string;
+        productId: string;
+        catalogObservedAt: string;
+      }>;
+    },
+  ): Promise<
+    'REACTIVATED' | 'ALREADY_ACTIVE' | 'VERSION_CONFLICT' | 'NOT_FOUND'
+  > {
+    try {
+      return await this.database.drizzle().transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(${COMPONENT_CATALOG_LOCK_KEY})`,
+        );
+        await this.assertComponentsNotDeactivated(tx, input.components);
+        const [current] = await tx
+          .select({
+            id: combos.id,
+            status: combos.status,
+            version: combos.version,
+          })
+          .from(combos)
+          .where(eq(combos.id, id))
+          .for('update');
+        if (!current) return 'NOT_FOUND';
+        if (current.version !== input.expectedVersion)
+          return 'VERSION_CONFLICT';
+        if (current.status === 'ACTIVO') return 'ALREADY_ACTIVE';
+        const updated = await tx
+          .update(combos)
+          .set({ status: 'ACTIVO', version: sql`${combos.version} + 1` })
+          .where(
+            and(
+              eq(combos.id, id),
+              eq(combos.version, input.expectedVersion),
+              eq(combos.status, 'INACTIVO'),
+            ),
+          )
+          .returning({ id: combos.id });
+        if (!updated.length) return 'VERSION_CONFLICT';
+        return 'REACTIVATED';
+      });
+    } catch (error) {
+      return this.throwIfUnavailable(error);
+    }
+  }
+
   async projections(id: string) {
     try {
       return this.database

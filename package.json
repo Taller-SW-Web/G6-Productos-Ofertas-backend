@@ -36,6 +36,7 @@
     "start:api-gateway": "node dist/apps/api-gateway/main.js",
     "start:dev:api-gateway": "nest start api-gateway --watch",
     "start:catalog-svc": "node dist/apps/catalog-svc/main.js",
+    "catalog:cleanup-images": "node dist/apps/catalog-svc/catalog-image-cleanup.cli.js",
     "prestart:dev:catalog-svc": "npm run build:internal-http",
     "start:dev:catalog-svc": "nest start catalog-svc --watch",
     "start:pricing-svc": "node dist/apps/pricing-svc/main.js",
@@ -88,7 +89,8 @@
     "pdfkit": "^0.20.2",
     "pg": "8.23.1",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",

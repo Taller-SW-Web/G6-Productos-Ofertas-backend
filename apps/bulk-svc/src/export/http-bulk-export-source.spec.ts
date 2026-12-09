@@ -195,6 +195,131 @@ describe('Bulk export HTTP adapter over isolated contract providers', () => {
     }
   });
 
+  it('G6-05 CATALOGO_COMPLETO_AUTORIZADO consulta modo=admin con paginación incluyendo BORRADOR, ACTIVO e INACTIVO sin omisiones ni duplicados', async () => {
+    const requestedModes: Array<string | null> = [];
+    const variantBodies: Array<{
+      productIds: string[];
+      includeAllStates?: boolean;
+    }> = [];
+    const allProducts = [
+      {
+        product_id: 'prod-draft-1',
+        sku_base: 'SKU-DRAFT-1',
+        name: 'Borrador Simple',
+        description: 'Desc',
+        categoria_id: 'cat-1',
+        marca_id: 'brand-1',
+        tipo_producto_id: 'type-1',
+        tiene_variantes: false,
+        estado: 'BORRADOR',
+      },
+      {
+        product_id: 'prod-active-2',
+        sku_base: 'SKU-ACTIVE-2',
+        name: 'Activo Variantes',
+        description: 'Desc',
+        categoria_id: 'cat-1',
+        marca_id: 'brand-1',
+        tipo_producto_id: 'type-1',
+        tiene_variantes: true,
+        estado: 'ACTIVO',
+      },
+      {
+        product_id: 'prod-inactive-3',
+        sku_base: 'SKU-INACTIVE-3',
+        name: 'Inactivo Variantes',
+        description: 'Desc',
+        categoria_id: 'cat-1',
+        marca_id: 'brand-1',
+        tipo_producto_id: 'type-1',
+        tiene_variantes: true,
+        estado: 'INACTIVO',
+      },
+      {
+        product_id: 'prod-draft-empty-4',
+        sku_base: 'SKU-DRAFT-4',
+        name: 'Borrador Sin Variantes Aun',
+        description: null,
+        categoria_id: 'cat-1',
+        marca_id: 'brand-1',
+        tipo_producto_id: 'type-1',
+        tiene_variantes: true,
+        estado: 'BORRADOR',
+      },
+    ];
+    const server = createServer(async (request, response) => {
+      const url = new URL(request.url!, 'http://127.0.0.1');
+      const send = (status: number, body: unknown) =>
+        response
+          .writeHead(status, { 'content-type': 'application/json' })
+          .end(JSON.stringify(body));
+      if (url.pathname === bulkExportPath + '/productos') {
+        requestedModes.push(url.searchParams.get('modo'));
+        const page = Number(url.searchParams.get('pagina'));
+        const size = Number(url.searchParams.get('tamanio'));
+        return send(200, {
+          pagina: page,
+          tamanio: size,
+          total: allProducts.length,
+          items: allProducts.slice((page - 1) * size, page * size),
+        });
+      }
+      if (url.pathname.endsWith('/variantes')) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk as Buffer);
+        const body = JSON.parse(Buffer.concat(chunks).toString()) as {
+          productIds: string[];
+          includeAllStates?: boolean;
+        };
+        variantBodies.push(body);
+        const allVariants = [
+          { sku: 'SKU-VAR-ACT-2A', product_id: 'prod-active-2' },
+          { sku: 'SKU-VAR-INACT-3A', product_id: 'prod-inactive-3' },
+        ].filter((v) => body.productIds.includes(v.product_id));
+        return send(200, {
+          items: allVariants,
+          meta: { pagina: 1, tamanio: 200, total: allVariants.length },
+        });
+      }
+      return send(404, {});
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address() as { port: number };
+    const origin = `http://127.0.0.1:${address.port}`;
+    const source = new HttpBulkExportSource({
+      catalog: origin,
+      pricing: origin,
+      inventory: origin,
+      getToken: () => 'loopback-fixture',
+    });
+    try {
+      const collected = await collect((cursor) =>
+        source.catalog(cursor, 2, signal, {
+          scope: 'CATALOGO_COMPLETO_AUTORIZADO',
+        }),
+      );
+      expect(requestedModes).toEqual(['admin', 'admin']);
+      expect(variantBodies.every((b) => b.includeAllStates === true)).toBe(
+        true,
+      );
+      const idsAndSkus = collected.map(
+        (r) => `${r.productId}:${r.variantSku ?? r.skuBase}`,
+      );
+      expect(idsAndSkus).toEqual([
+        'prod-draft-1:SKU-DRAFT-1',
+        'prod-active-2:SKU-VAR-ACT-2A',
+        'prod-inactive-3:SKU-VAR-INACT-3A',
+        'prod-draft-empty-4:SKU-DRAFT-4',
+      ]);
+      expect(new Set(idsAndSkus).size).toBe(4);
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      );
+    }
+  });
+
   it.each([500, 5_000, 10_000])(
     'BULK-03 acota solicitudes y mide latencia para %i productos',
     async (count) => {

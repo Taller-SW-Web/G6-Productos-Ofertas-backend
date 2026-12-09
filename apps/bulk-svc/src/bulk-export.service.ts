@@ -14,6 +14,8 @@ import { BulkPersistenceRepository } from './persistence/bulk.repository.js';
 import { BulkStorageService } from './storage/bulk-storage.service.js';
 import {
   BULK_EXPORT_SOURCE,
+  type BulkExportFilters,
+  type BulkExportScope,
   type BulkExportSource,
   type ExportPage,
 } from './export/bulk-export-source.js';
@@ -78,13 +80,25 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
     this.retryTimers.clear();
   }
 
-  async create(format: ExportFormat, ownerSub: string, correlationId?: string) {
+  async create(
+    format: ExportFormat,
+    ownerSub: string,
+    correlationId?: string,
+    options?: {
+      alcance?: BulkExportScope | unknown;
+      filtros?: BulkExportFilters | unknown;
+    },
+  ) {
     if (format !== 'CSV' && format !== 'XLSX') {
       throw new BulkDomainError(
         'INVALID_INPUT',
         'formato debe ser CSV o XLSX.',
       );
     }
+    const normalized = normalizeExportOptions(
+      options?.alcance,
+      options?.filtros,
+    );
     try {
       let job = correlationId
         ? await this.repository.findOwnedExportJobByCorrelation(
@@ -104,12 +118,26 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
           ownerSub,
           format,
           correlationId,
+          scope: normalized.scope,
+          filters: normalized.filters,
         });
       }
-      if (job.format !== format) {
+      const existingScope =
+        (job as { scope?: BulkExportScope | null }).scope ??
+        'CATALOGO_COMPLETO_AUTORIZADO';
+      const requestedScope = normalized.scope ?? 'CATALOGO_COMPLETO_AUTORIZADO';
+      const existingFilters =
+        (job as { filters?: BulkExportFilters | null }).filters ?? null;
+      const requestedFilters = normalized.filters ?? null;
+      if (
+        job.format !== format ||
+        existingScope !== requestedScope ||
+        canonicalFilterJson(existingFilters) !==
+          canonicalFilterJson(requestedFilters)
+      ) {
         throw new BulkDomainError(
           'IDEMPOTENCY_CONFLICT',
-          'La correlación ya pertenece a una exportación con otro formato.',
+          'La correlación ya pertenece a una exportación con otro formato o alcance.',
         );
       }
       if (job.status === 'QUEUED' && this.source && this.storage) {
@@ -316,14 +344,25 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
           throw new Error('Export format is invalid');
         const requestedAt = job.createdAt.toISOString();
         const source = this.source;
+        const jobScope =
+          (job as { scope?: BulkExportScope | null }).scope ?? undefined;
+        const jobFilters =
+          (job as { filters?: BulkExportFilters | null }).filters ?? undefined;
         const catalog = await this.readAll((cursor, limit, signal) =>
-          source.catalog(cursor, limit, signal),
+          source.catalog(
+            cursor,
+            limit,
+            signal,
+            jobScope ? { scope: jobScope, filters: jobFilters } : undefined,
+          ),
         );
-        const targets = catalog.items.map((row) => ({
-          sku: row.variantSku ?? row.skuBase,
-          productId: row.productId,
-          isVariant: row.variantSku !== null,
-        }));
+        const targets = catalog.items
+          .filter((row) => row.sellable !== false)
+          .map((row) => ({
+            sku: row.variantSku ?? row.skuBase,
+            productId: row.productId,
+            isVariant: row.variantSku !== null,
+          }));
         const skuSet = new Set(targets.map(({ sku }) => sku));
         if (skuSet.size !== targets.length)
           throw new Error('Duplicate sellable SKU identity');
@@ -597,6 +636,8 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
     exportId: string;
     status: string;
     format: string;
+    scope?: BulkExportScope | null;
+    filters?: BulkExportFilters | null;
     createdAt: Date;
     completedAt: Date | null;
   }) {
@@ -604,11 +645,152 @@ export class BulkExportService implements OnModuleInit, OnModuleDestroy {
       export_id: job.exportId,
       status: job.status,
       formato: job.format,
+      ...(job.scope ? { alcance: job.scope } : {}),
+      ...(job.filters ? { filtros: job.filters } : {}),
       download_url: null,
       created_at: job.createdAt.toISOString(),
       completed_at: job.completedAt?.toISOString() ?? null,
     };
   }
+}
+
+function canonicalFilterJson(value: unknown): string {
+  if (Array.isArray(value))
+    return `[${value.map(canonicalFilterJson).join(',')}]`;
+  if (typeof value === 'object' && value !== null) {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(
+        ([key, child]) =>
+          `${JSON.stringify(key)}:${canonicalFilterJson(child)}`,
+      )
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+function normalizeExportOptions(
+  alcance: unknown,
+  filtros: unknown,
+): { scope?: BulkExportScope; filters?: BulkExportFilters } {
+  if (
+    alcance !== undefined &&
+    alcance !== 'RESULTADOS_FILTRADOS' &&
+    alcance !== 'CATALOGO_COMPLETO_AUTORIZADO'
+  ) {
+    throw new BulkDomainError(
+      'INVALID_INPUT',
+      'alcance debe ser RESULTADOS_FILTRADOS o CATALOGO_COMPLETO_AUTORIZADO.',
+    );
+  }
+  const scope = alcance as BulkExportScope | undefined;
+  if (filtros === undefined) return { scope };
+  if (
+    filtros === null ||
+    typeof filtros !== 'object' ||
+    Array.isArray(filtros)
+  ) {
+    throw new BulkDomainError(
+      'INVALID_INPUT',
+      'filtros debe ser un objeto JSON válido.',
+    );
+  }
+  const raw = filtros as Record<string, unknown>;
+  const allowedKeys = new Set([
+    'q',
+    'estado',
+    'tieneVariantes',
+    'categoriaId',
+    'marcaId',
+    'tipoProductoIdsIncluidos',
+    'tipoProductoIdsExcluidos',
+  ]);
+  if (Object.keys(raw).some((key) => !allowedKeys.has(key))) {
+    throw new BulkDomainError(
+      'INVALID_INPUT',
+      'filtros contiene propiedades no permitidas.',
+    );
+  }
+  const filters: BulkExportFilters = {};
+  if (raw.tieneVariantes !== undefined) {
+    if (typeof raw.tieneVariantes !== 'boolean') {
+      throw new BulkDomainError(
+        'INVALID_INPUT',
+        'filtros.tieneVariantes debe ser booleano.',
+      );
+    }
+    filters.tieneVariantes = raw.tieneVariantes;
+  }
+  if (raw.q !== undefined) {
+    if (
+      typeof raw.q !== 'string' ||
+      !raw.q.trim() ||
+      raw.q.length > 200 ||
+      raw.q.includes('\0')
+    ) {
+      throw new BulkDomainError('INVALID_INPUT', 'filtros.q es inválido.');
+    }
+    filters.q = raw.q.trim();
+  }
+  if (raw.estado !== undefined) {
+    if (
+      raw.estado !== 'BORRADOR' &&
+      raw.estado !== 'ACTIVO' &&
+      raw.estado !== 'INACTIVO'
+    ) {
+      throw new BulkDomainError('INVALID_INPUT', 'filtros.estado es inválido.');
+    }
+    filters.estado = raw.estado;
+  }
+  for (const idKey of ['categoriaId', 'marcaId'] as const) {
+    const val = raw[idKey];
+    if (val !== undefined) {
+      if (typeof val !== 'string' || !val.trim() || val.includes('\0')) {
+        throw new BulkDomainError(
+          'INVALID_INPUT',
+          `filtros.${idKey} es inválido.`,
+        );
+      }
+      filters[idKey] = val.trim();
+    }
+  }
+  for (const listKey of [
+    'tipoProductoIdsIncluidos',
+    'tipoProductoIdsExcluidos',
+  ] as const) {
+    const list = raw[listKey];
+    if (list !== undefined) {
+      if (
+        !Array.isArray(list) ||
+        list.length < 1 ||
+        list.length > 100 ||
+        list.some(
+          (item) =>
+            typeof item !== 'string' ||
+            !item.trim() ||
+            item.length > 256 ||
+            item.includes('\0'),
+        ) ||
+        new Set(list).size !== list.length
+      ) {
+        throw new BulkDomainError(
+          'INVALID_INPUT',
+          `filtros.${listKey} es inválido.`,
+        );
+      }
+      filters[listKey] = [...list];
+    }
+  }
+  if (scope !== 'RESULTADOS_FILTRADOS' && Object.keys(filters).length > 0) {
+    throw new BulkDomainError(
+      'INVALID_INPUT',
+      'filtros solo se admite cuando alcance es RESULTADOS_FILTRADOS.',
+    );
+  }
+  return {
+    scope,
+    filters: Object.keys(filters).length > 0 ? filters : undefined,
+  };
 }
 
 function assertExportId(exportId: string): void {

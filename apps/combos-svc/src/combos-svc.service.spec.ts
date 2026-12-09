@@ -194,4 +194,85 @@ describe('CombosSvcService validateReferences parallelization', () => {
     ).rejects.toBeInstanceOf(ComboError);
     expect(repository.create).not.toHaveBeenCalled();
   });
+
+  it('devuelve disponibilidad estructurada NO_VERIFICABLE con motivo explícito (G6-01)', async () => {
+    const { service } = makeService();
+    const result = await service.availability(
+      '00000000-0000-4000-8000-000000000001',
+    );
+    expect(result).toMatchObject({
+      comboId: '00000000-0000-4000-8000-000000000001',
+      status: 'ACTIVO',
+      verificable: false,
+      estado: 'NO_VERIFICABLE',
+      cantidadInformativa: null,
+      estadoActualizacion: 'INCOMPLETA',
+    });
+    expect(typeof result.motivo).toBe('string');
+    expect(result.motivo.length).toBeGreaterThan(10);
+  });
+
+  it('reactiva combo INACTIVO y maneja idempotencia, 404, 409 VERSION_CONFLICT y 422 SKU_INACTIVO (G6-01)', async () => {
+    const comboId = '00000000-0000-4000-8000-000000000001';
+    let currentStatus: 'ACTIVO' | 'INACTIVO' = 'INACTIVO';
+    const repository = {
+      get: vi.fn(async () => ({
+        combo: {
+          id: comboId,
+          status: currentStatus,
+          comboPrice: '150.00',
+          currency: 'PEN',
+          name: 'Combo Reactivable',
+          description: null,
+          version: 2n,
+        },
+        components: [
+          { sku: 'SKU-1', quantity: 1 },
+          { sku: 'SKU-2', quantity: 2 },
+        ],
+      })),
+      reactivate: vi.fn(async () => {
+        currentStatus = 'ACTIVO';
+        return 'REACTIVATED' as const;
+      }),
+    } as unknown as CombosRepository;
+    const identity = {
+      authorization: vi.fn(async () => 'Bearer synthetic-token'),
+      invalidate: vi.fn(),
+    } as unknown as CombosServiceIdentity;
+    const service = new CombosSvcService(
+      {} as CombosDatabase,
+      repository,
+      identity,
+    );
+
+    const reactivated = await service.reactivate(comboId, { version: 2 });
+    expect(reactivated.status).toBe('ACTIVO');
+    expect(repository.reactivate).toHaveBeenCalledOnce();
+
+    // Idempotente si ya está ACTIVO
+    const idempotent = await service.reactivate(comboId, { version: 2 });
+    expect(idempotent.status).toBe('ACTIVO');
+    expect(repository.reactivate).toHaveBeenCalledOnce();
+
+    // VERSION_CONFLICT 409
+    currentStatus = 'INACTIVO';
+    await expect(
+      service.reactivate(comboId, { version: 1 }),
+    ).rejects.toMatchObject({ status: 409, code: 'VERSION_CONFLICT' });
+
+    // SKU_INACTIVO 422 cuando Catálogo devuelve 404 para componente
+    catalogStatus = 404;
+    await expect(
+      service.reactivate(comboId, { version: 2 }),
+    ).rejects.toMatchObject({ status: 422, code: 'SKU_INACTIVO' });
+    catalogStatus = 200;
+
+    // 404 cuando combo no existe
+    (repository.get as ReturnType<typeof vi.fn>).mockResolvedValueOnce(null);
+    await expect(service.reactivate(comboId)).rejects.toMatchObject({
+      status: 404,
+      code: 'COMBO_NO_ENCONTRADO',
+    });
+  });
 });

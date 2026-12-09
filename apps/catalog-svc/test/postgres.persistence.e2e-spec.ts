@@ -1,4 +1,8 @@
-import { productAttributes, variantAttributes } from '../src/catalog.schema.js';
+import {
+  catalogManagedImages,
+  productAttributes,
+  variantAttributes,
+} from '../src/catalog.schema.js';
 import { currentTaxonomyValue } from '../src/catalog-taxonomy-update.js';
 import {
   CatalogBulkService,
@@ -59,6 +63,8 @@ import {
   type CatalogProductCreationPolicy,
 } from '../src/catalog-mutation.service.js';
 import type { CatalogMasterClient } from '../src/catalog-master.client.js';
+import { CatalogImageService } from '../src/catalog-image.service.js';
+import { CatalogImageStorageService } from '../src/catalog-image-storage.service.js';
 import { CatalogMessageService } from '../src/catalog-message.service.js';
 import {
   HistoricalRecoveryService,
@@ -366,6 +372,13 @@ describe.skipIf(!dockerAvailable)(
           readFileSync(
             resolve(
               'apps/catalog-svc/migrations-candidate/h5/0003_bulk_retry_receipts.sql',
+            ),
+            'utf8',
+          ) +
+          '\n' +
+          readFileSync(
+            resolve(
+              'apps/catalog-svc/migrations/0006_catalog_managed_images.sql',
             ),
             'utf8',
           ),
@@ -1129,7 +1142,24 @@ describe.skipIf(!dockerAvailable)(
               .where(eq(activationChecks.product_id, historical)),
           ),
         ).toEqual([]);
-        const created = await http.call('POST', '/productos', createRequest());
+        const blockA1ImageId = randomUUID();
+        await http.seedManagedImage(blockA1ImageId);
+        await database.transaction((db) =>
+          db.insert(catalogManagedImages).values({
+            id: blockA1ImageId,
+            object_path: `products/0000000000000050/${blockA1ImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${blockA1ImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'a'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
+        const created = await http.call('POST', '/productos', {
+          ...createRequest(),
+          imagenes: [{ imageId: blockA1ImageId, principal: true }],
+        });
         expect(created.status).toBe(201);
         const id = String(created.body.product_id);
         expect(created.body.status).toBe('BORRADOR');
@@ -1820,10 +1850,27 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
         await startPeer('pricing', pricingSource);
         await startPeer('inventory', inventorySource);
         const simple = await call('POST', '/productos', createRequest(), 201);
+        const http50ParentImageId = randomUUID();
+        await http.seedManagedImage(http50ParentImageId);
+        await database.transaction((db) =>
+          db.insert(catalogManagedImages).values({
+            id: http50ParentImageId,
+            object_path: `products/0000000000000050/${http50ParentImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ParentImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'c'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
         const parent = await call(
           'POST',
           '/productos',
-          createRequest(true),
+          {
+            ...createRequest(true),
+            imagenes: [{ imageId: http50ParentImageId, principal: true }],
+          },
           201,
         );
         const child = await call(
@@ -3764,6 +3811,7 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
         }),
       },
       masterOverrides: Partial<CatalogMasterClient> = {},
+      managedImages?: CatalogImageService,
     ) {
       return new CatalogMutationService(
         transactions,
@@ -3774,6 +3822,8 @@ INSERT INTO inventory.locations(code,name,type) VALUES ('block-a', 'Disposable',
           ...masterOverrides,
         } as unknown as CatalogMasterClient,
         creationPolicy,
+        undefined,
+        managedImages,
       );
     }
     const actor = {
@@ -5284,6 +5334,243 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         if (!dependency || row.event_name.startsWith(dependency + '.'))
           await messages.consume(resultFor(row));
     }
+
+    it('G6-04 Bulk ACTUALIZACION: verifica Storage, conserva recibos y revierte la familia completa con una imagen ausente', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'g6-bulk-update-images-'));
+      const storage = new CatalogImageStorageService({
+        mode: 'local',
+        dir: directory,
+        publicBaseUrl: 'https://assets.local.test/catalog/',
+      });
+      const imageService = new CatalogImageService(transactions, storage);
+      const mutations = mutationService(undefined, {}, imageService);
+      const handler = bulkHandler(mutations);
+      const owner = { ...actor, subject: randomUUID() };
+      const file = {
+        mimetype: 'image/png',
+        buffer: Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+          'base64',
+        ),
+      };
+      const upload = () =>
+        imageService.upload({ file, actorSub: owner.subject });
+      const productRow = (id: string) =>
+        database.read(
+          async (db) =>
+            (await db.select().from(products).where(eq(products.id, id)))[0]!,
+        );
+      const imageRow = (id: string) =>
+        database.read(
+          async (db) =>
+            (
+              await db
+                .select()
+                .from(catalogManagedImages)
+                .where(eq(catalogManagedImages.id, id))
+            )[0]!,
+        );
+      const variantRows = (id: string) =>
+        database.read((db) =>
+          db
+            .select()
+            .from(variants)
+            .where(eq(variants.product_id, id))
+            .orderBy(variants.sku),
+        );
+      const process = async (command: CatalogEnvelope) => {
+        expect(await handler.consume(parseCatalogMessage(command))).toBe(
+          'APPLIED',
+        );
+        return (await bulkReply(command)).payload.results;
+      };
+
+      try {
+        const image = await upload();
+        const input = createRequest();
+        const product = await mutations.createProduct(
+          { ...input, imagenes: [{ imageId: image.imageId, principal: true }] },
+          owner,
+        );
+        const id = product.product_id;
+        await complete(id);
+        await mutations.state(id, undefined, 'activate', {}, owner);
+        const updateProduct = async (extra = {}) =>
+          bulkCommand(
+            [
+              {
+                ...bulkRow(input),
+                producto_id: id,
+                product: {
+                  catalogVersion: Number(
+                    (await productRow(id)).catalog_version,
+                  ),
+                  nombre: 'Actualizado por Bulk',
+                  bulkOwnerSub: owner.subject,
+                  ...extra,
+                },
+              },
+            ],
+            'ACTUALIZACION',
+            2,
+          );
+        const successful = await updateProduct();
+        const completed = await process(successful);
+        expect(completed).toMatchObject([{ status: 'COMPLETED', code: null }]);
+        const afterSuccess = await productRow(id);
+        expect(afterSuccess).toMatchObject({
+          estado: 'ACTIVO',
+          nombre: 'Actualizado por Bulk',
+        });
+
+        const outage = vi
+          .spyOn(storage, 'exists')
+          .mockRejectedValue(new Error('Storage temporalmente indisponible'));
+        try {
+          expect(await process(await updateProduct())).toMatchObject([
+            { status: 'REJECTED', code: 'VALIDACION' },
+          ]);
+          expect(await productRow(id)).toEqual(afterSuccess);
+        } finally {
+          outage.mockRestore();
+        }
+
+        const replacement = await upload();
+        expect(await storage.removeObject(replacement.objectPath)).toBe(true);
+        for (const reference of [
+          { url: replacement.url },
+          { imageId: replacement.imageId },
+        ]) {
+          const rejected = await updateProduct({
+            imagenes: [{ ...reference, principal: true }],
+          });
+          expect(await process(rejected)).toMatchObject([
+            { status: 'REJECTED', code: 'IMAGEN_INVALIDA' },
+          ]);
+          expect(await productRow(id)).toEqual(afterSuccess);
+          expect(await imageRow(replacement.imageId)).toMatchObject({
+            status: 'PENDIENTE',
+            product_id: null,
+          });
+        }
+
+        expect(await storage.removeObject(image.objectPath)).toBe(true);
+        expect(await imageRow(image.imageId)).toMatchObject({
+          status: 'ASOCIADA',
+          product_id: id,
+        });
+        expect(await handler.consume(parseCatalogMessage(successful))).toBe(
+          'DUPLICATE',
+        );
+        expect(
+          await process({ ...successful, message_id: randomUUID() }),
+        ).toEqual(completed);
+        const rejected = await updateProduct({ nombre: 'No debe persistir' });
+        const rejectedRows = await process(rejected);
+        expect(rejectedRows).toMatchObject([
+          { status: 'REJECTED', code: 'VALIDACION' },
+        ]);
+        expect(
+          await process({ ...rejected, message_id: randomUUID() }),
+        ).toEqual(rejectedRows);
+        expect(await productRow(id)).toEqual(afterSuccess);
+
+        await storage.putObject({
+          objectPath: replacement.objectPath,
+          bytes: file.buffer,
+          mimeType: 'image/png',
+        });
+        const restored = await updateProduct({
+          imagenes: [{ url: replacement.url, principal: true }],
+        });
+        expect(await process(restored)).toMatchObject([
+          { status: 'COMPLETED' },
+        ]);
+        expect(await imageRow(replacement.imageId)).toMatchObject({
+          status: 'ASOCIADA',
+          product_id: id,
+        });
+
+        const parentInput = createRequest(true);
+        const parent = await mutations.createProduct(
+          { ...parentInput, imagenes: [] },
+          owner,
+        );
+        const parentId = parent.product_id;
+        const children = [];
+        for (const size of ['A', 'B']) {
+          const receipt = await upload();
+          const child = await mutations.createVariant(
+            parentId,
+            {
+              sku: size + '-' + randomUUID(),
+              atributosIdentificadores: [
+                {
+                  caracteristica_id: 'size',
+                  nombre: 'Size',
+                  valor_id: size,
+                  valor: size,
+                },
+              ],
+              imageId: receipt.imageId,
+              perfilFisico: fullProfile,
+            },
+            owner,
+          );
+          children.push({ id: child.variant_id, receipt });
+        }
+        await complete(parentId);
+        for (const child of children)
+          await mutations.state(parentId, child.id, 'activate', {}, owner);
+        const parentBefore = await productRow(parentId);
+        const childrenBefore = await variantRows(parentId);
+        expect(parentBefore.estado).toBe('BORRADOR');
+        expect(childrenBefore.map((child) => child.estado)).toEqual([
+          'ACTIVA',
+          'ACTIVA',
+        ]);
+
+        const broken = children[1]!;
+        expect(await storage.removeObject(broken.receipt.objectPath)).toBe(
+          true,
+        );
+        expect(await imageRow(broken.receipt.imageId)).toMatchObject({
+          status: 'ASOCIADA',
+          product_id: parentId,
+          variant_id: broken.id,
+        });
+        const family = bulkCommand(
+          childrenBefore.map((child, i) => ({
+            ...bulkRow(parentInput, i + 2),
+            producto_id: parentId,
+            product: {
+              catalogVersion: Number(parentBefore.catalog_version),
+              nombre: 'Familia que debe revertirse',
+            },
+            variant_id: child.id,
+            variant: {
+              catalogVersion: Number(child.catalog_version),
+              perfilFisico: { ...fullProfile, pesoKg: 2 },
+            },
+          })),
+          'ACTUALIZACION',
+          2,
+        );
+        const rejectedFamily = await process(family);
+        expect(rejectedFamily).toMatchObject([
+          { status: 'REJECTED', code: 'VALIDACION' },
+          { status: 'REJECTED', code: 'VALIDACION' },
+        ]);
+        expect(await process({ ...family, message_id: randomUUID() })).toEqual(
+          rejectedFamily,
+        );
+        expect(await productRow(parentId)).toEqual(parentBefore);
+        expect(await variantRows(parentId)).toEqual(childrenBefore);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     it('HTTP-50: Catalog operations with PostgreSQL TLS and signed G7 identity (Taxonomy/results fixtures)', async () => {
       const http = new CatalogGatewayHarness();
       await http.start(persistenceSettings, { timeoutMs: 300000 });
@@ -5305,8 +5592,25 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           if (code) expect(response.body.code).toBe(code);
           return response.body as Record<string, unknown>;
         };
-        const input = createRequest();
-        input.nombre = 'HTTP-50-' + randomUUID();
+        const http50ImageId = randomUUID();
+        await http.seedManagedImage(http50ImageId);
+        await database.transaction((db) =>
+          db.insert(catalogManagedImages).values({
+            id: http50ImageId,
+            object_path: `products/0000000000000050/${http50ImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'b'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
+        const input = {
+          ...createRequest(),
+          nombre: 'HTTP-50-' + randomUUID(),
+          imagenes: [{ imageId: http50ImageId, principal: true }],
+        };
         const product = await call('POST', '/productos', input, 201);
         const id = String(product.product_id),
           path = '/productos/' + id;
@@ -5502,14 +5806,52 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         await call('GET', path, undefined, 404, 'PRODUCTO_NO_ENCONTRADO');
         await call('POST', path + '/reactivar', {}, 200);
 
+        const http50ParentImageId = randomUUID();
+        await http.seedManagedImage(http50ParentImageId);
+        await database.transaction((db) =>
+          db.insert(catalogManagedImages).values({
+            id: http50ParentImageId,
+            object_path: `products/0000000000000050/${http50ParentImageId}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${http50ParentImageId}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'c'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
         const parent = await call(
           'POST',
           '/productos',
-          createRequest(true),
+          {
+            ...createRequest(true),
+            imagenes: [{ imageId: http50ParentImageId, principal: true }],
+          },
           201,
         );
         const parentId = String(parent.product_id),
           parentPath = '/productos/' + parentId;
+        const seedHttp50PendingImage = async (shaChar: string) => {
+          const imageId = randomUUID();
+          await http.seedManagedImage(imageId);
+          await database.transaction((db) =>
+            db.insert(catalogManagedImages).values({
+              id: imageId,
+              object_path: `products/0000000000000050/${imageId}.png`,
+              public_url: `https://assets.local.test/catalog/products/0000000000000050/${imageId}.png`,
+              mime_type: 'image/png',
+              size_bytes: 128,
+              sha256: shaChar.repeat(64),
+              actor_sub: '00000000-0000-4000-8000-000000000050',
+              status: 'PENDIENTE',
+            }),
+          );
+          return imageId;
+        };
+        const variantImageId1 = await seedHttp50PendingImage('d');
+        const variantImageId2 = await seedHttp50PendingImage('e');
+        const variantImageId3 = await seedHttp50PendingImage('f');
+        const variantImageIdPatch = await seedHttp50PendingImage('1');
         const variantInput = {
           sku: '000-HTTP-50-' + randomUUID(),
           atributosIdentificadores: [
@@ -5520,7 +5862,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
               valor: 'M',
             },
           ],
-          imagenUrl: 'https://example.test/variant.jpg',
+          imageId: variantImageId1,
           perfilFisico: fullProfile,
         };
         const child = await call(
@@ -5535,6 +5877,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           parentPath + '/variantes',
           {
             ...variantInput,
+            imageId: variantImageId2,
             atributosIdentificadores: [
               { ...variantInput.atributosIdentificadores[0], valor: 'L' },
             ],
@@ -5545,7 +5888,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
         await call(
           'POST',
           parentPath + '/variantes',
-          { ...variantInput, sku: randomUUID() },
+          { ...variantInput, imageId: variantImageId3, sku: randomUUID() },
           409,
           'COMBINACION_DUPLICADA',
         );
@@ -5564,7 +5907,7 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
           'PATCH',
           childPath,
           {
-            imagenUrl: 'https://example.test/updated.jpg',
+            imageId: variantImageIdPatch,
             catalogVersion: child.catalog_version,
           },
           200,
@@ -8753,8 +9096,8 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
       );
       sqlSelectCount = 0;
       const hydrated = await queries.listVariants(parent.product_id, 1, 20);
-      // Real SELECT builders against the isolated PostgreSQL 17 fixture (not Drizzle result doubles).
-      expect(sqlSelectCount).toBe(6);
+      // Real SELECT builders against the isolated PostgreSQL 17 fixture (6 base + 1 catalog_managed_images from 0006).
+      expect(sqlSelectCount).toBe(7);
       expect(hydrated?.items).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
