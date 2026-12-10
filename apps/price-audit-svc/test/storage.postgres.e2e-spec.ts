@@ -6,11 +6,90 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { PriceAuditSvcModule } from '../src/price-audit-svc.module.js';
 import { AuditRepository } from '../src/persistence/audit.repository.js';
+import { AuditDatabase } from '../src/persistence/audit.database.js';
 import { AuditFileExportWorker } from '../src/exports/audit-file-worker.js';
 import { IsolatedAuditPostgres } from './isolated-postgres.js';
 import { SignedUser } from './signed-user.js';
 import { PrivateStorageFixture } from './private-storage.fixture.js';
 import { SupabaseAuditExportStorage } from '../src/exports/audit-export-storage.js';
+
+describe.skipIf(process.env.PRICE_AUDIT_TEST_POSTGRES !== '1')(
+  'P2: sondeo de exportaciones reclamables con PostgreSQL 17',
+  () => {
+    const fixture = new IsolatedAuditPostgres();
+    let database: AuditDatabase;
+    let repository: AuditRepository;
+    beforeAll(async () => {
+      await fixture.start();
+      database = new AuditDatabase({
+        nodeEnv: 'test',
+        securityMode: 'G7_AUTHENTICATED',
+        port: 3003,
+        hotRetentionMonths: 24,
+        archiveRetentionYears: 5,
+        databaseUrl: fixture.runtimeUrl,
+        databaseSsl: false,
+      });
+      repository = new AuditRepository(database);
+    }, 90000);
+    afterAll(async () => {
+      await database?.onApplicationShutdown();
+      await fixture.stop();
+    });
+    it('distingue cola y lease vencido de leases activos y estados terminales, sin mutar trabajos', async () => {
+      expect(await repository.hasPendingExports()).toBe(false);
+      const id = randomUUID();
+      for (const [jobId, status] of [
+        [id, 'PROCESSING'],
+        [randomUUID(), 'COMPLETED'],
+        [randomUUID(), 'FAILED_GENERAL'],
+      ]) {
+        await fixture.admin!.query(
+          `INSERT INTO price_audit.export_jobs
+          (id, formato, filters, usuario_id, record_count, status)
+          VALUES ($1, 'CSV', '{}', 'probe', 0, $2)`,
+          [jobId, status],
+        );
+      }
+      const before = (
+        await fixture.admin!.query(
+          'SELECT * FROM price_audit.export_jobs ORDER BY id',
+        )
+      ).rows;
+      expect(await repository.hasPendingExports()).toBe(false);
+      expect(
+        (
+          await fixture.admin!.query(
+            'SELECT * FROM price_audit.export_jobs ORDER BY id',
+          )
+        ).rows,
+      ).toEqual(before);
+      await fixture.admin!.query(
+        "UPDATE price_audit.export_jobs SET status='QUEUED' WHERE id=$1",
+        [id],
+      );
+      expect(await repository.hasPendingExports()).toBe(true);
+      await fixture.admin!.query(
+        "UPDATE price_audit.export_jobs SET status='COMPLETED' WHERE id=$1",
+        [id],
+      );
+      expect(await repository.hasPendingExports()).toBe(false);
+      const staleId = randomUUID();
+      await fixture.admin!.query(
+        `INSERT INTO price_audit.export_jobs
+          (id, formato, filters, usuario_id, record_count, status, updated_at)
+          VALUES ($1, 'CSV', '{}', 'probe', 0, 'PROCESSING', now()-interval '16 minutes')`,
+        [staleId],
+      );
+      expect(await repository.hasPendingExports()).toBe(true);
+      await fixture.admin!.query(
+        'UPDATE price_audit.export_jobs SET updated_at=now() WHERE id=$1',
+        [staleId],
+      );
+      expect(await repository.hasPendingExports()).toBe(false);
+    });
+  },
+);
 
 describe.skipIf(process.env.PRICE_AUDIT_TEST_POSTGRES !== '1')(
   'QA-06 PostgreSQL 17 + HTTP Storage privado aislado',

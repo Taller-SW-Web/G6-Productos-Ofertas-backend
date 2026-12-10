@@ -431,8 +431,11 @@ export class AuditFileExportWorker
       });
   }
   private async run() {
-    if (this.storage && !(await this.storage.ready())) return;
-    for (let i = 0; i < 10 && !this.closing; i++) {
+    // Probe SQL before remote readiness, without claiming a job or caching privacy.
+    const pending =
+      !this.storage || (await this.repository.hasPendingExports());
+    if (pending && this.storage && !(await this.storage.ready())) return;
+    for (let i = 0; pending && i < 10 && !this.closing; i++) {
       if (
         !(await this.repository.processExport(async (job, rows) => {
           if (!this.supports(job.format))
