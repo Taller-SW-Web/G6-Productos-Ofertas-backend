@@ -25,6 +25,7 @@ import {
   readHistoricalRecoveryCapabilities,
 } from '../../src/historical-recovery.service.js';
 import { readHistoricalPricingContract } from '../../src/historical-pricing.contract.js';
+import { CatalogImageStorageService } from '../../src/catalog-image-storage.service.js';
 
 /** Real Gateway in a separate process and real Catalog guards/use cases.
  * G7/JWKS and Taxonomy are explicit HTTP fixtures. Database is either the
@@ -37,6 +38,7 @@ export class CatalogGatewayHarness {
   private upstream?: Server;
   private origin = '';
   private base = '';
+  private imageStorage?: CatalogImageStorageService;
   private readonly keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
   readonly correlation = randomUUID();
   taxonomyAvailable = true;
@@ -46,6 +48,19 @@ export class CatalogGatewayHarness {
   get gatewayOrigin() {
     if (!this.base) throw new Error('Gateway harness has not started');
     return this.base;
+  }
+
+  async seedManagedImage(imageId: string): Promise<void> {
+    if (!this.imageStorage)
+      throw new Error('Image storage fixture is not ready');
+    await this.imageStorage.putObject({
+      objectPath: `products/0000000000000050/${imageId}.png`,
+      bytes: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64',
+      ),
+      mimeType: 'image/png',
+    });
   }
 
   token(claims: Record<string, unknown> = {}, wrongSignature = false): string {
@@ -81,6 +96,12 @@ export class CatalogGatewayHarness {
     traceHttp = false,
   ): Promise<void> {
     try {
+      this.directory = mkdtempSync(join(tmpdir(), 'catalog-auth-gateway-'));
+      this.imageStorage = new CatalogImageStorageService({
+        mode: 'local',
+        dir: join(this.directory, 'images'),
+        publicBaseUrl: 'https://assets.local.test/catalog/',
+      });
       this.upstream = createServer((req, res) => {
         if (traceHttp && (req.url === '/jwks' || req.url === '/discovery'))
           console.info(`[catalog-browser-jwks] ${req.url}`);
@@ -243,6 +264,8 @@ export class CatalogGatewayHarness {
         throw new Error('Fixture did not bind loopback');
       this.origin = 'http://127.0.0.1:' + address.port;
       const module = await Test.createTestingModule({ imports: [AppModule] })
+        .overrideProvider(CatalogImageStorageService)
+        .useValue(this.imageStorage)
         .overrideProvider(HISTORICAL_PRICING_CONTRACT)
         .useValue(
           readHistoricalPricingContract({
@@ -310,7 +333,6 @@ export class CatalogGatewayHarness {
         });
       await this.catalog.listen(0, '127.0.0.1');
       if (restrictedDemo) return; // Direct private HTTP: does not claim Gateway demo integration.
-      this.directory = mkdtempSync(join(tmpdir(), 'catalog-auth-gateway-'));
       const output = join(this.directory, 'compiled');
       const compile = spawnSync(
         process.execPath,

@@ -475,15 +475,20 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
       } = await post(base, csv(row('restart')), false).expect(202);
       await app.close();
       await startApp(true);
-      await vi.waitFor(
-        async () => {
-          expect(
-            (await get(`${base}/${batch_id}`).expect(200)).body.status,
-          ).toBe('COMPLETED');
-        },
-        { timeout: 5000 },
-      );
-      expect(await version('restart')).toBe('2');
+      try {
+        await vi.waitFor(
+          async () => {
+            expect(
+              (await get(`${base}/${batch_id}`).expect(200)).body.status,
+            ).toBe('COMPLETED');
+          },
+          { timeout: 5000 },
+        );
+        expect(await version('restart')).toBe('2');
+      } finally {
+        await app.close();
+        await startApp(false);
+      }
     });
 
     it('impide que un worker obsoleto confirme cambios tras perder su lease', async () => {
@@ -497,24 +502,30 @@ describe.skipIf(process.env.PRICING_TEST_POSTGRES !== '1')(
         contexts: (...args: unknown[]) => Promise<Map<string, string>>;
       };
       const origContexts = target.contexts.bind(imports);
-      vi.spyOn(target, 'contexts').mockImplementationOnce(async (...args) => {
-        aEntered.resolve();
-        await aRelease.promise;
-        return origContexts(...args);
-      });
+      const contextsSpy = vi
+        .spyOn(target, 'contexts')
+        .mockImplementationOnce(async (...args) => {
+          aEntered.resolve();
+          await aRelease.promise;
+          return origContexts(...args);
+        });
 
       const workerA = imports.processNext();
-      await aEntered.promise;
-      await expireImportLeaseForFixture(id);
-
-      const second = await createApp();
       try {
-        expect(await second.imports.processNext()).toBe(true);
-      } finally {
-        await second.app.close();
-      }
+        await aEntered.promise;
+        await expireImportLeaseForFixture(id);
 
-      aRelease.resolve();
+        const second = await createApp();
+        try {
+          expect(await second.imports.processNext()).toBe(true);
+        } finally {
+          await second.app.close();
+        }
+      } finally {
+        aRelease.resolve();
+        await workerA.catch(() => undefined);
+        contextsSpy.mockRestore();
+      }
       expect(await workerA).toBe(false);
 
       expect((await get(`${base}/${id}`).expect(200)).body.status).toBe(

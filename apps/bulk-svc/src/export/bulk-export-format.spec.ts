@@ -253,4 +253,36 @@ describe('Bulk export format and consolidation', () => {
       }),
     ).toThrow('Pricing export DTO is incompatible');
   });
+
+  it('conserva fila administrativa de producto con variantes vacías sin atribuir precios ni stock al SKU padre', () => {
+    const productId = randomUUID();
+    const rows = consolidateExportRows({
+      catalog: [
+        {
+          productId,
+          skuBase: 'PARENT-ADMIN-ONLY',
+          variantSku: null,
+          name: 'Padre sin variantes',
+          description: null,
+          categoryId: 'c',
+          brandId: 'b',
+          productTypeId: 't',
+          sellable: false,
+        },
+      ],
+      prices: [],
+      stock: [],
+      snapshot,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      productId,
+      skuBase: 'PARENT-ADMIN-ONLY',
+      variantSku: null,
+      price: null,
+      stock: null,
+    });
+    const csv = createExportCsv(rows).toString('utf8');
+    expect(csv).toContain('PARENT-ADMIN-ONLY');
+  });
 });

@@ -4,6 +4,7 @@ import {
   activationChecks,
   bulkRetryAttemptReceipts,
   bulkRetryCommandReceipts,
+  catalogManagedImages,
   catalogSchema,
   estadoProducto,
   estadoVariante,
@@ -36,7 +37,11 @@ describe('catalog Drizzle schema', () => {
       'utf8',
     );
 
-  it.each(Object.values(catalogSchema).map(getTableConfig))(
+  it.each(
+    Object.values(catalogSchema)
+      .filter((table) => table !== catalogManagedImages)
+      .map(getTableConfig),
+  )(
     'matches every column and named constraint in the official $name table',
     (table) => {
       const definition = new RegExp(
@@ -80,9 +85,9 @@ describe('catalog Drizzle schema', () => {
     },
   );
 
-  it('maps the physical model and additive retry receipt tables to catalog', () => {
+  it('maps the physical model and additive retry receipt and managed images tables to catalog', () => {
     const tables = Object.values(catalogSchema).map(getTableConfig);
-    expect(tables).toHaveLength(15);
+    expect(tables).toHaveLength(16);
     expect(tables.map((table) => table.name).sort()).toEqual(
       [
         'products',
@@ -90,6 +95,7 @@ describe('catalog Drizzle schema', () => {
         'sku_identity',
         'product_images',
         'variant_images',
+        'catalog_managed_images',
         'product_attribute_values',
         'variant_attribute_values',
         'product_identifying_characteristics',
@@ -103,6 +109,16 @@ describe('catalog Drizzle schema', () => {
       ].sort(),
     );
     expect(tables.every((table) => table.schema === 'catalog')).toBe(true);
+    const managedCols = getTableConfig(catalogManagedImages).columns.map(
+      (c) => c.name,
+    );
+    const sql0006 = readFileSync(
+      new URL('../migrations/0006_catalog_managed_images.sql', import.meta.url),
+      'utf8',
+    );
+    for (const col of managedCols) {
+      expect(sql0006).toContain(col);
+    }
     const columnsByTable = Object.fromEntries(
       tables.map((table) => [
         table.name,
@@ -153,6 +169,23 @@ describe('catalog Drizzle schema', () => {
         'posicion',
         'created_at',
         'updated_at',
+      ],
+      catalog_managed_images: [
+        'id',
+        'object_path',
+        'public_url',
+        'mime_type',
+        'size_bytes',
+        'sha256',
+        'actor_sub',
+        'idempotency_key',
+        'status',
+        'product_id',
+        'variant_id',
+        'created_at',
+        'associated_at',
+        'cleanup_claimed_at',
+        'cleanup_lease_id',
       ],
       product_attribute_values: [
         'id',

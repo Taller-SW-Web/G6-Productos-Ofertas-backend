@@ -7,6 +7,7 @@ export interface ProductQuery {
   pagina: number;
   tamanio: number;
   estado?: 'BORRADOR' | 'ACTIVO' | 'INACTIVO';
+  tieneVariantes?: boolean;
   tipoProductoIdsIncluidos?: readonly string[];
   tipoProductoIdsExcluidos?: readonly string[];
   precioMin?: string | number;

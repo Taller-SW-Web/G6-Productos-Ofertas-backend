@@ -26,6 +26,9 @@ import { CatalogQueryController } from './catalog-query.controller.js';
 import { CatalogSkuContextController } from './catalog-sku-context.controller.js';
 import { CatalogInternalSkuController } from './catalog-internal-sku.controller.js';
 import { CatalogMutationController } from './catalog-mutation.controller.js';
+import { CatalogImageController } from './catalog-image.controller.js';
+import { CatalogImageService } from './catalog-image.service.js';
+import { CatalogImageStorageService } from './catalog-image-storage.service.js';
 import {
   CATALOG_PRODUCT_CREATION_POLICY,
   CatalogMutationService,
@@ -90,6 +93,7 @@ import { CatalogServiceBusRuntime } from './catalog-service-bus.runtime.js';
     CatalogSkuContextController,
     CatalogInternalSkuController,
     CatalogQueryController,
+    CatalogImageController,
     CatalogMutationController,
     HistoricalRecoveryController,
     ReadinessController,
@@ -115,6 +119,8 @@ import { CatalogServiceBusRuntime } from './catalog-service-bus.runtime.js';
     BarcodeRepository,
     BarcodeService,
     CatalogQueryService,
+    CatalogImageStorageService,
+    CatalogImageService,
     CatalogMutationService,
     HistoricalRecoveryService,
     {

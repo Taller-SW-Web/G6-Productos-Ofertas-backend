@@ -200,6 +200,12 @@ function rejection(row: BulkRow, code: string): BulkRowResult {
     code,
   };
 }
+function bulkOwner(product: BulkRow['product']): string | undefined {
+  const subject = product.bulkOwnerSub;
+  return typeof subject === 'string' && subject.length > 0
+    ? subject
+    : undefined;
+}
 export function businessCode(error: unknown): string | undefined {
   const failure = translatePostgresFailure(error);
   if (
@@ -359,12 +365,56 @@ export class CatalogBulkService {
   private semantic(request: BulkRequest, row: BulkRow) {
     return { batch_id: request.batch_id, mode: request.mode, row };
   }
+  private async prepareUpdateImages(
+    rows: readonly BulkRow[],
+  ): Promise<ReadonlyMap<string, boolean> | undefined> {
+    if (!rows.length) return undefined;
+    const productIds = new Set<string>();
+    const candidates = new Map<
+      string | undefined,
+      { imageIds: Set<string>; urls: Set<string> }
+    >();
+    for (const row of rows) {
+      if (row.producto_id) productIds.add(row.producto_id);
+      const owner = bulkOwner(row.product);
+      const group = candidates.get(owner) ?? {
+        imageIds: new Set<string>(),
+        urls: new Set<string>(),
+      };
+      try {
+        const product = parseMutation(row.product, 'updateProduct');
+        const variant = row.variant
+          ? parseMutation(row.variant, 'updateVariant')
+          : undefined;
+        for (const image of product.imagenes ?? []) {
+          if (image.imageId) group.imageIds.add(image.imageId);
+          else if (image.url && owner) group.urls.add(image.url);
+        }
+        if (variant?.imageId) group.imageIds.add(variant.imageId);
+        else if (variant?.imagenUrl && owner) group.urls.add(variant.imagenUrl);
+        candidates.set(owner, group);
+      } catch (error) {
+        // Invalid DTOs keep their existing family-level validation and receipts.
+        if (!businessCode(error)) throw error;
+      }
+    }
+    return this.mutations.checkBulkUpdateImageAvailability(
+      [...productIds],
+      [...candidates.entries()].map(([actorSub, group]) => ({
+        actorSub,
+        imageIds: [...group.imageIds],
+        urls: [...group.urls],
+      })),
+    );
+  }
+
   private async family(
     tx: CatalogTransaction,
     request: BulkRequest,
     rows: BulkRow[],
     authorization: string,
     correlationId: string,
+    imageAvailability: ReadonlyMap<string, boolean> | undefined,
   ): Promise<BulkRowResult[]> {
     const first = rows[0];
     if (
@@ -392,7 +442,14 @@ export class CatalogBulkService {
           request.mode === 'ALTA' ? 'createVariant' : 'updateVariant',
         );
     }
-    const actor = { authorization, correlationId };
+    const bulkOwnerSub = bulkOwner(first.product);
+    const actor = {
+      authorization,
+      correlationId,
+      ...(bulkOwnerSub ? { subject: bulkOwnerSub } : {}),
+      allowCanonicalPendingUrl: true,
+      imageAvailability,
+    };
     const targets = new Map<BulkRow, string>();
     let id: string;
     if (request.mode === 'ALTA') {
@@ -486,6 +543,7 @@ export class CatalogBulkService {
     tx: CatalogTransaction,
     message: CatalogEnvelope,
     request: BulkRequest,
+    imageAvailability: ReadonlyMap<string, boolean> | undefined,
   ): Promise<'APPLIED' | 'DUPLICATE'> {
     if (
       process.env.CATALOG_BULK_RETRY_V1_ENABLED !== 'true' ||
@@ -674,6 +732,7 @@ export class CatalogBulkService {
             familyRows,
             authorization!,
             message.correlation_id,
+            imageAvailability,
           );
           await familyTx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
           await familyTx.execute(sql`SET CONSTRAINTS ALL DEFERRED`);
@@ -793,7 +852,7 @@ export class CatalogBulkService {
       `[catalog-bulk] error=NONE consume msg=${message.message_id} schema=${message.schema_version} prior=${String(prior)}`,
     );
     if (prior) return prior;
-    let claimRequest: BulkRequest | null | undefined;
+    let materialized = message;
     if (message.schema_version === 3 || message.schema_version === 4) {
       const reference = message.data.content_ref as CatalogBulkContentReference;
       if (!this.contentClient) throw new ServiceUnavailableException();
@@ -804,7 +863,7 @@ export class CatalogBulkService {
         !Array.isArray(document.rows)
       )
         throw new InvalidCatalogMessage();
-      const materialized = {
+      materialized = {
         ...message,
         operation_id: String(message.data.batch_operation_id),
         schema_version: 2,
@@ -816,13 +875,28 @@ export class CatalogBulkService {
           rows: document.rows,
         },
       } as CatalogEnvelope;
-      try {
-        claimRequest = parseBulkRequest(materialized);
-      } catch (error) {
-        if (!businessCode(error)) throw error;
-        claimRequest = null;
-      }
     }
+    let request: BulkRequest | undefined;
+    try {
+      request = parseBulkRequest(materialized);
+    } catch (error) {
+      if (!businessCode(error)) throw error;
+    }
+    let updateRows = request?.mode === 'ACTUALIZACION' ? request.rows : [];
+    if (updateRows.length && message.schema_version === 4) {
+      const retry = message.data.retry;
+      if (!object(retry) || !Array.isArray(retry.rows))
+        throw new InvalidCatalogMessage();
+      const retryIds = new Set(
+        retry.rows.filter(object).map((row) => row.row_operation_id),
+      );
+      updateRows = updateRows.filter((row) =>
+        retryIds.has(row.row_operation_id),
+      );
+    }
+    // Storage is checked before acquiring any locks for the write transaction.
+    // Receipts and the exact managed-object identity are revalidated on apply.
+    const imageAvailability = await this.prepareUpdateImages(updateRows);
     return this.database.transaction(async (tx) => {
       await this.lock(tx, 'bulk-delivery:' + message.message_id.toLowerCase());
       await this.lock(
@@ -836,8 +910,8 @@ export class CatalogBulkService {
         return 'DUPLICATE';
       }
       if (message.schema_version === 4) {
-        if (!claimRequest) throw new InvalidCatalogMessage();
-        return this.consumeRetryV4(tx, message, claimRequest);
+        if (!request) throw new InvalidCatalogMessage();
+        return this.consumeRetryV4(tx, message, request, imageAvailability);
       }
       const old = await this.previous(
         tx,
@@ -865,14 +939,6 @@ export class CatalogBulkService {
         result = old.payload.result as Record<string, unknown>;
         if (old.payload.schema_version === 2) resultSchemaVersion = 2;
       } else {
-        let request: BulkRequest | undefined = claimRequest ?? undefined;
-        if (claimRequest === undefined) {
-          try {
-            request = parseBulkRequest(message);
-          } catch (error) {
-            if (!businessCode(error)) throw error;
-          }
-        }
         if (!request) {
           name = 'catalog.bulk.upsert.rejected';
           result = {
@@ -965,6 +1031,7 @@ export class CatalogBulkService {
                       rows,
                       authorization!,
                       message.correlation_id,
+                      imageAvailability,
                     );
                     await familyTx.execute(sql`SET CONSTRAINTS ALL IMMEDIATE`);
                     await familyTx.execute(sql`SET CONSTRAINTS ALL DEFERRED`);
