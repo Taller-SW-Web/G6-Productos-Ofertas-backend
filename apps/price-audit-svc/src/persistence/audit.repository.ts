@@ -27,6 +27,7 @@ import { parseFilters, type AuditFilters } from '../http/audit-query.js';
 
 type ExportArtifact = {
   artifactId: string;
+  reference?: string;
   discard: () => Promise<void>;
 };
 
@@ -260,7 +261,8 @@ export class AuditRepository {
             .set({
               status: 'COMPLETED',
               recordCount: rows.length,
-              downloadUrl: `audit-artifact:${artifact!.artifactId}`,
+              downloadUrl:
+                artifact!.reference ?? `audit-artifact:${artifact!.artifactId}`,
               completedAt: new Date(),
               updatedAt: new Date(),
             })

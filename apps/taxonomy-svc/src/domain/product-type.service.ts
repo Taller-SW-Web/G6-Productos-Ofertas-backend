@@ -39,7 +39,7 @@ export class ProductTypeService {
     tamanio: number,
     estado?: string,
   ): Promise<{
-    items: TipoProductoAdmin[];
+    items: (TipoProductoAdmin & { caracteristicasAsignadas: number })[];
     meta: {
       pagina: number;
       tamanio: number;
@@ -57,10 +57,25 @@ export class ProductTypeService {
         );
         const total = Number(totalResult.rows[0]?.total ?? 0);
         const filas = await tx.execute(
-          sql`SELECT id, nombre, estado, schema_version FROM taxonomy.product_types ${condicion} ORDER BY nombre, id LIMIT ${tamanio} OFFSET ${(pagina - 1) * tamanio}`,
+          sql`WITH page AS (
+            SELECT id, nombre, estado, schema_version FROM taxonomy.product_types ${condicion}
+            ORDER BY nombre, id LIMIT ${tamanio} OFFSET ${(pagina - 1) * tamanio}
+          ), counts AS (
+            SELECT a.tipo_producto_id, count(*)::int AS total
+            FROM taxonomy.product_type_characteristics a
+            JOIN page p ON p.id = a.tipo_producto_id
+            JOIN taxonomy.characteristics c ON c.id = a.caracteristica_id AND c.estado = 'ACTIVO'
+            WHERE a.estado = 'ACTIVO' GROUP BY a.tipo_producto_id
+          ) SELECT p.*, coalesce(c.total, 0)::int AS caracteristicas_asignadas
+            FROM page p LEFT JOIN counts c ON c.tipo_producto_id = p.id ORDER BY p.nombre, p.id`,
         );
         return {
-          items: filas.rows.map(mapear),
+          items: filas.rows.map((row) => {
+            const n = Number(row.caracteristicas_asignadas);
+            if (!Number.isSafeInteger(n) || n < 0)
+              throw new Error('CONTEO_INVALIDO');
+            return { ...mapear(row), caracteristicasAsignadas: n };
+          }),
           meta: {
             pagina,
             tamanio,

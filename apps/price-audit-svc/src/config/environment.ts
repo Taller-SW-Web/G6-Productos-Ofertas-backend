@@ -18,6 +18,7 @@ export interface AuditConfig {
   hotRetentionMonths: number;
   archiveRetentionYears: number;
   amqpUrl?: string;
+  exportStorage?: { url: string; key: string; bucket: string };
   exportDirectory?: string;
   exportFont?: string;
   databaseUrl: string;
@@ -180,6 +181,43 @@ export function validateEnvironment(env: NodeJS.ProcessEnv): AuditConfig {
       );
     }
   }
+  let exportStorage: AuditConfig['exportStorage'];
+  if (
+    env.AUDIT_STORAGE_URL ||
+    env.AUDIT_STORAGE_KEY ||
+    env.AUDIT_STORAGE_BUCKET
+  ) {
+    try {
+      const endpoint = new URL(env.AUDIT_STORAGE_URL ?? '');
+      if (
+        endpoint.username ||
+        endpoint.password ||
+        endpoint.search ||
+        endpoint.hash ||
+        endpoint.pathname !== '/' ||
+        (endpoint.protocol !== 'https:' &&
+          !(
+            nodeEnv === 'test' &&
+            endpoint.protocol === 'http:' &&
+            ['localhost', '127.0.0.1'].includes(endpoint.hostname)
+          )) ||
+        !env.AUDIT_STORAGE_KEY?.trim() ||
+        /[\r\n]/.test(env.AUDIT_STORAGE_KEY) ||
+        (env.AUDIT_STORAGE_BUCKET ?? 'price-audit-exports') !==
+          'price-audit-exports'
+      )
+        throw new Error();
+      exportStorage = {
+        url: endpoint.origin,
+        key: env.AUDIT_STORAGE_KEY,
+        bucket: 'price-audit-exports',
+      };
+    } catch {
+      throw new InvalidAuditConfig(
+        'Configuración privada AUDIT_STORAGE inválida.',
+      );
+    }
+  }
   const hotRetentionMonths = Number(env.AUDIT_HOT_RETENTION_MONTHS ?? '24');
   for (const key of ['AUDIT_EXPORT_DIRECTORY', 'AUDIT_EXPORT_FONT']) {
     const value = env[key];
@@ -205,6 +243,7 @@ export function validateEnvironment(env: NodeJS.ProcessEnv): AuditConfig {
     );
   return {
     ...(serviceBus ? { serviceBus } : {}),
+    ...(exportStorage ? { exportStorage } : {}),
     securityMode: securityMode as AuditConfig['securityMode'],
     ...(env.AUDIT_EXPORT_DIRECTORY
       ? { exportDirectory: env.AUDIT_EXPORT_DIRECTORY }

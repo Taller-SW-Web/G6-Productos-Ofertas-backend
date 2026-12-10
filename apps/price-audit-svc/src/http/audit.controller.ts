@@ -24,6 +24,7 @@ import { AuditHttpError, AuditHttpFilter } from './audit-http.error.js';
 export const AUDIT_EXPORT_WORKER = Symbol('AUDIT_EXPORT_WORKER');
 export interface AuditExportWorker {
   supports(format: string): boolean;
+  ready?(): Promise<boolean>;
   wake(): void;
   download(
     job: typeof exportJobs.$inferSelect,
@@ -126,8 +127,11 @@ export class AuditController {
       Object.entries(body).filter(([k, v]) => k !== 'formato' && v !== null),
     );
     const { filters } = parseFilters(query, false);
-    if (!this.worker?.supports(String(body.formato)))
-      throw new AuditHttpError(503, 'SERVICIO_NO_DISPONIBLE');
+    if (
+      !this.worker?.supports(String(body.formato)) ||
+      (this.worker.ready && !(await this.worker.ready()))
+    )
+      throw new AuditHttpError(503, 'EXPORTACION_NO_ADMITIDA');
     if (!request.auditActor) throw new AuditHttpError(401, 'TOKEN_INVALIDO');
     const job = await this.repository.createExport(
       filters,
@@ -139,23 +143,27 @@ export class AuditController {
   }
   @Get('exportaciones/:exportId') async exportJob(
     @Param('exportId') id: string,
+    @Req() request: Request & { auditActor?: string },
     @Query() query: Record<string, unknown>,
   ) {
     if (!uuid.test(id) || Object.keys(query).length)
       throw new AuditHttpError(400, 'VALIDACION');
     const job = await this.repository.exportJob(id);
-    if (!job) throw new AuditHttpError(404, 'LOTE_NO_ENCONTRADO');
+    if (!job || job.userId !== request.auditActor)
+      throw new AuditHttpError(404, 'LOTE_NO_ENCONTRADO');
     return wireJob(job);
   }
   @Get('exportaciones/:exportId/archivo') async file(
     @Param('exportId') id: string,
+    @Req() request: Request & { auditActor?: string },
     @Query() query: Record<string, unknown>,
     @Res() response: Response,
   ) {
     if (!uuid.test(id) || Object.keys(query).length)
       throw new AuditHttpError(400, 'VALIDACION');
     const job = await this.repository.exportJob(id);
-    if (!job) throw new AuditHttpError(404, 'LOTE_NO_ENCONTRADO');
+    if (!job || job.userId !== request.auditActor)
+      throw new AuditHttpError(404, 'LOTE_NO_ENCONTRADO');
     if (!this.worker || job.status !== 'COMPLETED')
       throw new AuditHttpError(503, 'SERVICIO_NO_DISPONIBLE');
     const file = await this.worker.download(job);

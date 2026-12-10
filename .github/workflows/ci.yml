@@ -218,6 +218,15 @@ jobs:
       env:
         G6_E2E_DOCS_PATH: ${{ github.workspace }}/.ci/G6-Productos-Ofertas-docs
       run: node tests/h5/run-catalog-bulk-inventory-postgres.mjs
+    - name: Verificar correcciones H6 con PostgreSQL 17 y Storage HTTP aislado
+      env:
+        PRICE_AUDIT_TEST_POSTGRES: '1'
+      run: >-
+        npx vitest run --config vitest.config.e2e.ts
+        apps/price-audit-svc/test/storage.postgres.e2e-spec.ts
+        apps/price-audit-svc/test/exports.postgres.e2e-spec.ts
+        apps/bulk-svc/test/inventory-return.postgres.e2e-spec.ts
+        apps/taxonomy-svc/test/product-type-count.postgres.e2e-spec.ts
   contratos:
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&

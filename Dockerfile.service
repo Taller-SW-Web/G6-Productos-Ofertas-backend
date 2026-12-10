@@ -28,6 +28,8 @@ COPY ops/observability ./ops/observability
 RUN npm ci --omit=dev && npm cache clean --force \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build --chown=node:node /app/dist ./dist
+COPY --chown=node:node apps/price-audit-svc/assets/font ./assets/audit-font
+ENV AUDIT_EXPORT_FONT=/app/assets/audit-font/Abel-Regular.ttf
 
 USER node
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
