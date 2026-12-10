@@ -187,8 +187,8 @@ function Assert-RollbackRehearsal {
     if ($current.apiRevision -ne '1' -or
         $forward.notes -cne "H6 revisión verificada $testApi;rev=2" -or
         $backward.notes -cne "H6 revisión verificada $testApi;rev=1" -or
-        ($forward['apiId'] -and $forward.apiId -ine "$apimPath/apis/$testApi;rev=2") -or
-        ($backward['apiId'] -and $backward.apiId -ine "$apimPath/apis/$testApi;rev=1") -or
+        $forward.apiId -ine "$apimPath/apis/$testApi" -or
+        $backward.apiId -ine "$apimPath/apis/$testApi" -or
         [DateTimeOffset]::Parse($forward.createdDateTime) -ge [DateTimeOffset]::Parse($backward.createdDateTime) -or
         [DateTimeOffset]::Parse($backward.createdDateTime) -lt [DateTimeOffset]::UtcNow.AddHours(-24)) {
         throw 'ARM no corrobora la transición y reversión del ensayo'
