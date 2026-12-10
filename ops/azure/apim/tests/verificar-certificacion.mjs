@@ -260,15 +260,21 @@ async function readAzureLogs(workspace, receipt, resourceId, accessToken, connec
   for (let index = 0; index < ids.length; index += 100) {
     const traceIds = JSON.stringify(ids.slice(index, index + 100));
     const query = 'let ids = dynamic(' + traceIds + ');\n' +
-      'union (AppRequests | where ' + scope + " | where OperationId in (ids) | project stream='request', traceId=OperationId, time=TimeGenerated, url=tostring(Url), status=tostring(ResultCode), message='', properties=Properties),\n" +
-      '(AppTraces | where ' + scope + " | where OperationId in (ids) | project stream='trace', traceId=OperationId, time=TimeGenerated, url='', status='', message=Message, properties=Properties),\n" +
-      '(AppDependencies | where ' + scope + " | where OperationId in (ids) | project stream='dependency', traceId=OperationId, time=TimeGenerated, url=tostring(Data), status=tostring(ResultCode), message='', properties=Properties)";
+      'union (AppRequests | where ' + scope + " | where OperationId in (ids) | project stream='request', traceId=OperationId, stamp=TimeGenerated, url=tostring(Url), status=tostring(ResultCode), message='', properties=Properties),\n" +
+      '(AppTraces | where ' + scope + " | where OperationId in (ids) | project stream='trace', traceId=OperationId, stamp=TimeGenerated, url='', status='', message=Message, properties=Properties),\n" +
+      '(AppDependencies | where ' + scope + " | where OperationId in (ids) | project stream='dependency', traceId=OperationId, stamp=TimeGenerated, url=tostring(Data), status=tostring(ResultCode), message='', properties=Properties)";
     const response = await fetch('https://api.loganalytics.io/v1/workspaces/' + workspace + '/query', {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(25_000),
       headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
       body: JSON.stringify({ query }),
     });
-    requireEvidence(response.ok, 'Azure Monitor rechazó la verificación HTTP ' + response.status);
+    if (!response.ok) {
+      const problem = await response.json();
+      const category = problem.error?.innererror?.code ?? problem.error?.code;
+      const failedToken = problem.error?.innererror?.token;
+      throw new Error('Azure Monitor rechazó la verificación HTTP ' + response.status +
+        (category ? ' ' + category : '') + (failedToken ? ' (' + failedToken + ')' : ''));
+    }
     const result = await response.json();
     requireEvidence(!result.error && result.tables?.length === 1, 'Azure Monitor devolvió evidencia parcial');
     const { columns, rows } = result.tables[0];
@@ -276,6 +282,7 @@ async function readAzureLogs(workspace, receipt, resourceId, accessToken, connec
       const row = Object.fromEntries(columns.map(({ name }, i) => [name, values[i]]));
       if (typeof row.properties === 'string') row.properties = JSON.parse(row.properties);
       row.properties ??= {};
+      row.time = row.stamp;
       entries.push(row);
     }
   }
