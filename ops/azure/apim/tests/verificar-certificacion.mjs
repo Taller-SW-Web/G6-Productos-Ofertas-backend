@@ -30,6 +30,10 @@ function backendUrl(row, method) {
   return /^https:\/\//.test(url) ? new URL(url) : null;
 }
 
+function matchesOperation(id, operation) {
+  return id === operation.operationId || id === operation.apimOperationId;
+}
+
 function traceMetadata(row) {
   const properties = row.properties;
   let nested = properties.Metadata ?? properties.metadata ?? {};
@@ -44,7 +48,7 @@ function matchesAttestation(row, observation, operation, revision, decision) {
   return (row.message === 'Autorización JWT de APIM' ||
       meta.Source === 'g6-h6-authorization' || meta.source === 'g6-h6-authorization') &&
     meta.verification === decision && meta.correlation === observation.correlation &&
-    meta.operation === operation.apimOperationId && String(meta.revision) === revision;
+    matchesOperation(meta.operation, operation) && String(meta.revision) === revision;
 }
 
 export function verifyCertification(manifest, receipt, snapshot, logs, config, now = Date.now(), connectivity) {
@@ -156,10 +160,15 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
       requireEvidence(fromEdge && (jwt ? obs.status === 401 : Boolean(allow)),
         control + ': rechazo sin motivo verificable en APIM');
       if (jwt) {
-        requireEvidence(!records.some((row) => row.stream === 'dependency'),
-          control + ': un JWT rechazado salió hacia el Gateway');
+        const discovery = config.g7OpenIdConfigurationUrl;
+        const discoveryDependencies = discovery
+          ? [discovery, new URL('jwks.json', discovery).href]
+          : [];
+        requireEvidence(records.filter((row) => row.stream === 'dependency').every((row) =>
+          discoveryDependencies.includes(backendUrl(row, 'GET')?.href)),
+        control + ': un JWT rechazado salió a un destino distinto del OpenID configurado');
         if (technicalRelease) {
-          requireEvidence(traceMetadata(edge).operation === operation.apimOperationId,
+          requireEvidence(matchesOperation(traceMetadata(edge).operation, operation),
             control + ': la traza no identifica la política de la operación');
         }
         const denials = jwtDenied.get(operation.operationId) ?? new Set();

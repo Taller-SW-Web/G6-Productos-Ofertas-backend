@@ -423,8 +423,15 @@ try {
     Set-ApiPolicy -Xml $ready.policy.OuterXml -ETag $ready.etag
     $sample = $manifest.operations | Where-Object { $_.method -ceq 'GET' -and $_.secured -and $_.path -notmatch '[{}]' } | Select-Object -First 1
     if (-not $sample) { throw 'No hay una lectura protegida para verificar la publicación' }
-    $probe = Invoke-WebRequest -Uri "https://$apimName.azure-api.net/api/v1$($sample.path)" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 20
-    if ($probe.StatusCode -ne 401) { throw "La lectura sin JWT respondió $($probe.StatusCode)" }
+    $probeStatus = 0
+    for ($attempt = 0; $attempt -lt 8; $attempt++) {
+        $probe = Invoke-WebRequest -Uri "https://$apimName.azure-api.net/api/v1$($sample.path)" -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 12
+        $probeStatus = $probe.StatusCode
+        if ($probeStatus -eq 401) { break }
+        if ($probeStatus -notin @(403,404,503)) { throw "Rechazo JWT inesperado: $probeStatus" }
+        Start-Sleep -Seconds 4
+    }
+    if ($probeStatus -ne 401) { throw "La lectura sin JWT respondió $probeStatus después de la propagación" }
     Write-Output "Revisión $revision actual y validación negativa de borde completada."
 } catch {
     $failure = $_
