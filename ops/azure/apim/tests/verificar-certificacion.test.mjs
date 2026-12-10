@@ -42,7 +42,7 @@ const request = {
 };
 const dependency = {
   stream: 'dependency', traceId, time: requestTime, status: '200',
-  url: 'https://gateway.example.com/api/v1/data/42', properties: {},
+  url: 'GET - https://gateway.example.com/api/v1/data/42', properties: {},
 };
 const trace = {
   stream: 'trace', traceId, time: requestTime, message: 'Autorización JWT de APIM',

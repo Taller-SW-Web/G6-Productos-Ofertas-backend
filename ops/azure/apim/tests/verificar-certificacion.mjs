@@ -23,6 +23,13 @@ function recordedHeader(properties, direction, header) {
   return key ? String(properties[key]) : '';
 }
 
+function backendUrl(row, method) {
+  if (row.stream !== 'dependency' || !row.url) return null;
+  const prefix = method + ' - ';
+  const url = row.url.startsWith(prefix) ? row.url.slice(prefix.length) : row.url;
+  return /^https:\/\//.test(url) ? new URL(url) : null;
+}
+
 function traceMetadata(row) {
   const properties = row.properties;
   let nested = properties.Metadata ?? properties.metadata ?? {};
@@ -111,10 +118,12 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
     const reason = edge ? String(traceMetadata(edge).reason ?? '') : '';
 
     if (obs.probe === 'operation') {
-      const backend = records.some((row) => row.stream === 'dependency' &&
-        row.url && new URL(row.url).origin === new URL(config.gatewayBackendUrl).origin &&
-        new URL(row.url).pathname === '/api/v1' + obs.path.slice(prefix.length) &&
-        Number(row.status) >= 200 && Number(row.status) < 300);
+      const backend = records.some((row) => {
+        const url = backendUrl(row, method);
+        return url?.origin === new URL(config.gatewayBackendUrl).origin &&
+          url.pathname === '/api/v1' + obs.path.slice(prefix.length) &&
+          Number(row.status) >= 200 && Number(row.status) < 300;
+      });
       requireEvidence(obs.status >= 200 && obs.status < 300 && backend, control + ': Gateway sin 2xx independiente');
       requireEvidence(allow && traceMetadata(allow).actor === obs.actor,
         control + ': falta la identidad validada por APIM');
@@ -208,7 +217,7 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
     requireEvidence(gatewayRecords.some((row) => row.stream === 'request' && Number(row.status) === 200 &&
       row.url === origin + '/h6-connectivity-verification/health' &&
       recordedHeader(row.properties, 'request', 'x-correlation-id') === connectivity.correlation) &&
-      gatewayRecords.some((row) => row.stream === 'dependency' && Number(row.status) === 200 && row.url === gatewayUrl),
+      gatewayRecords.some((row) => row.stream === 'dependency' && Number(row.status) === 200 && backendUrl(row, 'GET')?.href === gatewayUrl),
     'Azure no acredita el GET de conectividad del APIM al Gateway');
     return {
       technicalSecurityVerified: manifest.operations.length,
