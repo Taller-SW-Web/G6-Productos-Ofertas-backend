@@ -1,7 +1,27 @@
 import { CONTRACT_ROUTES } from './contract-routes.js';
+import { matchContractRoute } from './gateway-proxy.js';
 import { gatewayProblem, sendGatewayProblem } from './gateway-problem.js';
 
 describe('Gateway and provider problem boundaries (H-01)', () => {
+  it('P0-01 conserva rechazo de preadmisión de Audit exclusivamente en su operación', () => {
+    const audit = matchContractRoute(
+      'POST',
+      '/api/v1/auditoria-precios/exportaciones',
+    )!;
+    expect(
+      gatewayProblem(audit, 503, 'EXPORTACION_NO_ADMITIDA', 'provider'),
+    ).toEqual({ status: 503, code: 'EXPORTACION_NO_ADMITIDA' });
+    expect(
+      gatewayProblem(audit, 503, 'EXPORTACION_NO_ADMITIDA', 'gateway'),
+    ).toEqual({ status: 500, code: 'ERROR_INTERNO' });
+    const read = matchContractRoute(
+      'GET',
+      '/api/v1/auditoria-precios/exportaciones/job',
+    )!;
+    expect(
+      gatewayProblem(read, 503, 'EXPORTACION_NO_ADMITIDA', 'provider'),
+    ).toEqual({ status: 500, code: 'ERROR_INTERNO' });
+  });
   const commercialCheck = CONTRACT_ROUTES.find(
     (route) => route.operationId === 'verificarCantidadComercial',
   )!;

@@ -27,15 +27,17 @@ export class SupabaseAuditExportStorage {
   }
   private async request(path: string, init: RequestInit = {}) {
     try {
+      const headers = new Headers(init.headers);
+      headers.set('apikey', this.config.key);
+      // Opaque server keys are not JWTs. Supabase resolves apikey to service_role.
+      if (this.config.key.startsWith('sb_secret_'))
+        headers.delete('Authorization');
+      else headers.set('Authorization', `Bearer ${this.config.key}`);
       const response = await fetch(`${this.config.url}/storage/v1/${path}`, {
         ...init,
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
-        headers: {
-          apikey: this.config.key,
-          Authorization: `Bearer ${this.config.key}`,
-          ...init.headers,
-        },
+        headers,
       });
       if (!response.ok) {
         await response.body?.cancel();

@@ -202,6 +202,19 @@ jobs:
         G6_DOCS_ROOT: ${{ github.workspace }}/.ci/G6-Productos-Ofertas-docs
         CATALOG_POSTGRES_ONLY: '1'
       run: npm run test:e2e
+    - name: Obtener consumidor Frontend coordinado para P0-01
+      uses: actions/checkout@v4
+      with:
+        repository: Taller-SW-Web/G6-Productos-Ofertas-frontend
+        ref: refs/pull/127/head
+        path: .ci/frontend-h6
+        persist-credentials: 'false'
+    - name: Price Audit y Gateway HTTP hasta el adapter real de Frontend
+      env:
+        G6_FRONTEND_ROOT: ${{ github.workspace }}/.ci/frontend-h6
+      run: npx vitest run --config vitest.config.e2e.ts apps/api-gateway/test/audit-preadmission.e2e-spec.ts
+    - name: Certificar PDF y CSV con Supabase Storage real descartable
+      run: node scripts/ci/run-audit-storage-real.mjs
     - name: Certificar migraciones, search_path, índices FK y rollbacks H6 en PostgreSQL 17 descartable
       run: |
         mkdir -p .ci/evidence/h6-migrations
@@ -978,7 +991,7 @@ jobs:
         --enable-g5
         --g5-authorized
   contratos_h6_coordinados:
-    name: Contratos H6 coordinados (Docs PR #171)
+    name: Contratos H6 coordinados (Docs PR #173)
     runs-on: ubuntu-latest
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
@@ -986,11 +999,11 @@ jobs:
     steps:
     - name: Obtener código del backend
       uses: actions/checkout@v4
-    - name: Obtener Docs H6 coordinado (PR #171)
+    - name: Obtener Docs H6 coordinado (PR #173)
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: refs/pull/171/head
+        ref: refs/pull/173/head
         path: .ci/G6-Productos-Ofertas-docs-h6
         persist-credentials: 'false'
     - name: Configurar Node.js y Python 3.12

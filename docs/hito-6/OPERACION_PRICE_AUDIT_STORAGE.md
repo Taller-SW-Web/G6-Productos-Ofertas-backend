@@ -41,8 +41,14 @@ Revisar políticas existentes de storage.objects y privilegios de servicio. No a
 
 ## Certificación pendiente y reversión
 
-Los tests locales usan PostgreSQL 17 en Docker y doble HTTP de Storage. Falta servicio Supabase aislado real y prueba de revisión ACA. No declarar RESUELTO hasta evidencia de tester.
+La reauditoría incorpora Supabase Storage real local descartable, PostgreSQL 17 y pruebas CSV/PDF con ambas credenciales: sb_secret_ y service_role JWT. Las cuatro pruebas pasan privacidad, no sobrescritura, permisos, descarga y reinicio Nest. Ejecutar `node scripts/ci/run-audit-storage-real.mjs` con Docker y Node compatible; crea y detiene únicamente su stack temporal. No usa credenciales ni recursos de producción. Falta bucket de destino, secreto ACA, recorrido Gateway/G7 autorizado y prueba de cambio de revisión ACA. No declarar certificación productiva hasta esa evidencia.
 
 Conservar la revisión compatible con Storage al revertir frontend. Si se revierte backend a una imagen anterior, suspender nuevas admisiones y conservar los objetos para recuperación; la imagen anterior no entiende `audit-storage:`. No hay DDL para revertir ni autorización para eliminar el bucket o reescribir jobs. Los estados inciertos anteriores se revisan de forma asistida; nunca se limpian masivamente en sessionStorage.
 
 Referencias verificadas: [Storage privado](https://supabase.com/docs/guides/storage/buckets/fundamentals), [descarga autenticada](https://supabase.com/docs/reference/javascript/storage-from-download), [changelog](https://supabase.com/changelog). Documentación consultada el 2026-12-10; las claves quedan exclusivamente en servidor.
+
+## Credenciales y Gateway obligatorios (P1-01/P0-01)
+
+El adaptador envía todas las claves en `apikey`. Para `sb_secret_` omite Authorization porque no es JWT; para service_role JWT conserva Bearer. No usar clave publishable/anon ni reutilizar secretos de Bulk. Elegir la credencial backend aprobada por el operador y guardarla como secreto ACA. [Documentación de claves Supabase](https://supabase.com/docs/guides/getting-started/api-keys), consultada 2026-12-10.
+
+El release debe incluir **api-gateway**, price-audit-svc y Frontend coordinados: Gateway admite `EXPORTACION_NO_ADMITIDA` exclusivamente en el 503 del provider de crearExportacionAuditoriaPrecios mediante la extensión H6; no se modifica el snapshot congelado H5. El E2E `audit-preadmission.e2e-spec.ts` llega al adaptador real del Frontend. Mantener 503 genérico como incierto.

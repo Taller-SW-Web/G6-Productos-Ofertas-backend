@@ -13,6 +13,23 @@ const job = '11111111-1111-4111-8111-111111111111';
 const artifact = '22222222-2222-4222-8222-222222222222';
 afterEach(() => vi.unstubAllGlobals());
 describe('Storage privado de Auditoría', () => {
+  it.each(['sb_secret_local-fixture', 'legacy-server-fixture'])(
+    'usa headers correctos según tipo de clave (%s)',
+    async (key) => {
+      const fetcher = vi
+        .fn()
+        .mockResolvedValue(Response.json({ id: config.bucket, public: false }));
+      vi.stubGlobal('fetch', fetcher);
+      expect(
+        await new SupabaseAuditExportStorage({ ...config, key }).ready(),
+      ).toBe(true);
+      const headers = fetcher.mock.calls[0]![1].headers as Headers;
+      expect(headers.get('apikey')).toBe(key);
+      expect(headers.get('Authorization')).toBe(
+        key.startsWith('sb_secret_') ? null : `Bearer ${key}`,
+      );
+    },
+  );
   it('confirma bucket privado y rechaza el público o no disponible', async () => {
     const fetcher = vi
       .fn()
@@ -39,8 +56,10 @@ describe('Storage privado de Auditoría', () => {
     expect(fetcher.mock.calls[0]![1]).toMatchObject({
       method: 'POST',
       redirect: 'error',
-      headers: { 'x-upsert': 'false', apikey: config.key },
     });
+    const headers = fetcher.mock.calls[0]![1].headers as Headers;
+    expect(headers.get('x-upsert')).toBe('false');
+    expect(headers.get('apikey')).toBe(config.key);
     expect((await storage.get(key)).toString()).toBe('áéíóúñ');
     expect(fetcher.mock.calls[1]![0]).toContain(
       '/object/authenticated/price-audit-exports/',
