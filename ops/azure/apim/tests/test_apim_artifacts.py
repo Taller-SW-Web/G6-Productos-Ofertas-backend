@@ -471,6 +471,28 @@ class ApimPolicyTests(unittest.TestCase):
                 expected_gateway_sha=EXPECTED_GATEWAY_SHA,
             )
 
+    def test_official_revision_needs_full_coverage_and_operational_review(self):
+        parameters = {
+            "releaseRevision": "2", "releaseTestIps": ["8.8.8.8"],
+            "reuseExistingApim": True, "environmentTier": "production", "deploymentStage": "effective",
+            "expectedGatewayDigest": "sha256:" + "1" * 64, "expectedGatewayRevision": "api-gateway--0000009",
+            "g7RegistrationAnnotationsReviewed": True,
+        }
+        manifest = {
+            "gatewayParity": {"discrepancies": {}, "g7RegistrationAnnotations": ["leer"]},
+            "gatewayStaticRegistry": {"baseOperationCount": 1, "g5OverlayCount": 4},
+            "operations": [{"operationId": "leer", "environmentEnabled": True}],
+            "g5Flag": False,
+            "privateOperationIds": ["privada"],
+        }
+        PARAMS.validate_official_revision(parameters, manifest)
+        for invalid in ({"releaseTestIps": ["0.0.0.0"]}, {"releaseRevision": "1"},
+                        {"reuseExistingApim": False}, {"g7RegistrationAnnotationsReviewed": False}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                PARAMS.validate_official_revision({**parameters, **invalid}, manifest)
+        with self.assertRaisesRegex(ValueError, "inventario habilitado completo"):
+            PARAMS.validate_official_revision(parameters, {**manifest, "operations": []})
+
     def test_policies_are_valid_xml_and_keep_security_and_retry_controls(self):
         api_policy = (ROOT / "policies" / "api.xml").read_text(encoding="utf-8")
         secured_policy = (ROOT / "policies" / "operation-secured.xml").read_text(encoding="utf-8")
@@ -566,11 +588,12 @@ class ApimPolicyTests(unittest.TestCase):
     def test_candidate_api_and_named_values_do_not_use_operational_ids(self):
         bicep = (ROOT / "main.bicep").read_text(encoding="utf-8")
         secured = (ROOT / "policies" / "operation-secured.xml").read_text(encoding="utf-8")
-        self.assertIn("name: '${apimName}/${candidateApiName}'", bicep)
-        self.assertIn("path: candidateApiPath", bicep)
+        self.assertIn("name: '${apimName}/${apiResourceName}'", bicep)
+        self.assertIn("path: apiPath", bicep)
+        self.assertIn(" : candidateApiPath", bicep)
         self.assertNotIn("name: '${apimName}/g6-productos-ofertas'", bicep)
         for name in ("g7-openid-config-url", "g7-issuer", "g7-audience"):
-            self.assertIn(f"g6-h5-candidate-{name}", bicep)
+            self.assertIn(f"${{releaseNamespace}}-{name}", bicep)
         self.assertIn("{{g6-h5-candidate-g7-openid-config-url}}", secured)
         self.assertIn("{{g6-h5-candidate-g7-issuer}}", secured)
 
@@ -578,7 +601,7 @@ class ApimPolicyTests(unittest.TestCase):
         bicep = (ROOT / "main.bicep").read_text(encoding="utf-8")
         self.assertIn("Microsoft.ApiManagement/service/loggers@2022-08-01", bicep)
         logger_block = bicep.split("resource applicationInsightsLogger", 1)[1].split("resource apiDiagnostics", 1)[0]
-        self.assertIn("name: '${apimName}/g6-h5-candidate-applicationinsights'", logger_block)
+        self.assertIn("name: '${apimName}/${releaseNamespace}-applicationinsights'", logger_block)
         self.assertIn("apim", logger_block)
         self.assertIn("existingApim", logger_block)
         self.assertIn("loggerType: 'applicationInsights'", bicep)
@@ -697,7 +720,8 @@ class ApimPolicyTests(unittest.TestCase):
         api_policy = (ROOT / "policies" / "api.xml").read_text(encoding="utf-8")
         self.assertNotIn("rewrite-uri", api_policy)
         bicep = (ROOT / "main.bicep").read_text(encoding="utf-8")
-        self.assertIn("path: candidateApiPath", bicep)
+        self.assertIn("path: apiPath", bicep)
+        self.assertIn(" : candidateApiPath", bicep)
 
 
 class CompiledArmTests(unittest.TestCase):
@@ -804,6 +828,18 @@ class CompiledArmTests(unittest.TestCase):
             len(self.manifest["operations"]),
         )
 
+    def test_official_arm_selects_runtime_artifacts_and_restricted_revision(self):
+        self.assertEqual(
+            ARM.validate(self.template, self.filtered, self.manifest,
+                         EXPECTED_DOCS_SHA, EXPECTED_GATEWAY_SHA, g5_authorized=True, official=True),
+            len(self.manifest["operations"]),
+        )
+        unsafe = copy.deepcopy(self.template)
+        unsafe["variables"]["releaseAccess"] = ""
+        with self.assertRaisesRegex(ValueError, "barrera de homologación"):
+            ARM.validate(unsafe, self.filtered, self.manifest,
+                         EXPECTED_DOCS_SHA, EXPECTED_GATEWAY_SHA, g5_authorized=True, official=True)
+
     def test_compiled_arm_rejects_wrong_policy_hierarchy_or_dependencies(self):
         for change in ("name", "dependsOn"):
             mutated = copy.deepcopy(self.template)
@@ -823,7 +859,7 @@ class CompiledArmTests(unittest.TestCase):
 
     def test_compiled_arm_rejects_stale_manifest_or_private_route_leak(self):
         stale = copy.deepcopy(self.template)
-        symbol = stale["variables"]["operationsManifest"][len("[variables('") : -3]
+        symbol = stale["variables"]["operationsManifest"].split("variables('")[-1].split("'")[0]
         stale["variables"][symbol]["operations"][0]["operationId"] = "operacion-obsoleta"
         with self.assertRaisesRegex(ValueError, "manifiesto compilado"):
             ARM.validate(
@@ -1205,7 +1241,7 @@ class ApimClosureRequirementsTests(unittest.TestCase):
         self.assertIn("param reuseExistingApim bool", bicep_text)
         self.assertIn("param environmentTier string", bicep_text)
         self.assertIn("param rateProfiles object\n", bicep_text)
-        self.assertIn("var fixedFilteredOpenApiObject = loadJsonContent('./openapi/gateway-filtered.compact.json')", bicep_text)
+        self.assertIn("var fixedFilteredOpenApiObject = officialRelease ? releaseOpenApi : loadJsonContent('./openapi/gateway-filtered.compact.json')", bicep_text)
         self.assertIn("var fixedFilteredOpenApi = string(fixedFilteredOpenApiObject)", bicep_text)
         self.assertNotIn("loadTextContent('./openapi/gateway-filtered.json')", bicep_text)
         self.assertNotIn("param filteredOpenApi string", bicep_text)

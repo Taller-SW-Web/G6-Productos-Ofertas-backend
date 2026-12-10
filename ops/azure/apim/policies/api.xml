@@ -1,5 +1,6 @@
 <policies>
   <inbound>
+    {{release-access}}
     <base />
     <choose>
       <when condition="@(context.Request.Headers.TryGetValue(&quot;x-correlation-id&quot;, out var rawCorrelationHeaders) &amp;&amp; rawCorrelationHeaders.Length &gt; 1)">

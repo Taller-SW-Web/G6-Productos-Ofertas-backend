@@ -28,9 +28,60 @@ Usar la bandera G5 observada. El inventario conserva el estado del opt-in sin
 atribuir grants. En publicación efectiva, la autorización G5 sigue siendo
 independiente y el modo de paridad exige todas las operaciones habilitadas.
 El manifiesto registra clientes, scopes, audiencia, tipo de contenido de entrada,
-introspección y discrepancias por operación, incluidas las aprobaciones de
-Pricing y los registros de G7 pendientes. Mantener el resultado H6 separado de
+introspección y discrepancias por operación, incluidas las decisiones de
+Pricing y las anotaciones de G7 que requieren contraste. Mantener el resultado H6 separado de
 los artefactos históricos H5 que usa la validación existente.
+
+## Promoción oficial H6
+
+El comando de publicación usa la instancia Developer de Chile Central existente y
+el ID <code>g6-productos-ofertas</code>. La revisión de homologación se crea con
+restricción a las IPs aprobadas antes de importar operaciones. El Gateway directo
+conserva su configuración de ingress durante el procedimiento.
+
+1. Generar los artefactos desde los SHAs aprobados con <code>--gateway-proxy</code>
+   y <code>--effective-publish</code>. Seleccionar proveedores y G5 según el
+   entorno observado y autorizado. Usar los tres nombres
+   <code>gateway-filtered.json</code>, <code>gateway-filtered.compact.json</code> y
+   <code>operation-security.json</code> en el directorio de artefactos.
+2. En el JSON local de parámetros, indicar <code>deploymentStage=effective</code>,
+   <code>environmentTier=production</code>, <code>reuseExistingApim=true</code>,
+   <code>releaseRevision</code> mayor a 1, <code>releaseTestIps</code> IPv4
+   aprobadas, <code>expectedGatewayRevision</code>, <code>expectedGatewayDigest</code>,
+   referencias de aprobación, CORS y los hashes del manifiesto. Registrar
+   <code>g7RegistrationAnnotationsReviewed</code> después de contrastar evidencia.
+   Mantener la cadena de Application Insights en un archivo local protegido.
+   La identidad administrada de APIM necesita Monitoring Metrics Publisher
+   en el recurso aprobado. Check verifica la asignación mediante lectura.
+3. Llamar <code>scripts/Desplegar-APIM.ps1 -OfficialAction Check</code> con
+   <code>-SubscriptionId</code>, <code>-ParametersFile</code>,
+   <code>-ArtifactsDirectory</code>, <code>-ExpectedGatewaySha</code>,
+   <code>-ExpectedDocsSha</code> y <code>-ReleaseStateFile</code>.
+4. Ejecutar el mismo comando con <code>-OfficialAction Stage</code> y certificar
+   la revisión mediante la URL de revisión protegida. El estado local guarda la
+   revisión anterior y la política de acceso restringido.
+5. Ejecutar <code>node ops/azure/apim/tests/certificar-revision.mjs
+   manifest.json plan-local.json recibo.json</code> con casos aprobados y
+   credenciales de servidor en variables referenciadas por nombre. Cada caso
+   indica operación, path materializado, identidad, respuesta esperada y datos
+   de homologación cuando corresponda. El ejecutor registra las correlaciones
+   de la revisión sin persistir credenciales.
+   Proporcionar <code>-TestReceipt</code> al ejecutar
+   <code>-OfficialAction Promote</code>. El JSON vincula <code>revision</code>,
+   <code>operationSetSha256</code>, <code>gatewayDigest</code>,
+   <code>environment=azure-chile</code>, <code>capturedAtUtc</code> y un resultado
+   <code>PASS</code> con referencia de evidencia por operación. En
+   <code>operations[].actors</code> registrar <code>userBearer</code> y
+   <code>serviceBearer:&lt;cliente&gt;</code> según las alternativas probadas.
+   Registrar los controles <code>jwt</code>, <code>roles</code>, <code>scopes</code>,
+   <code>g5</code> cuando esté activo, <code>cors</code>, <code>correlation</code>,
+   <code>429</code>, <code>multipart</code>, <code>exports</code>,
+   <code>internalExcluded</code>, <code>gatewayConnectivity</code>,
+   <code>telemetry</code> y <code>rollback</code> con veredicto y referencia de
+   prueba real. El promotor vuelve a leer inventario y políticas de Azure.
+6. Usar <code>-OfficialAction Rollback</code> con el mismo
+   <code>-ReleaseStateFile</code> para restaurar la revisión previa. El comando
+   vuelve a restringir primero la revisión retirada y preserva el APIM.
 
 ## Contrato filtrado y manifiesto enriquecido (`APIM-C01`, `APIM-C03`)
 

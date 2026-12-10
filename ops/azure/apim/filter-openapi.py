@@ -654,6 +654,7 @@ def filter_spec(
     ]
 
     route_parity_blockers: dict[str, list[str]] = {}
+    g7_registration_annotations: list[str] = []
     for operation_id in sorted(candidate_ids):
         path, method, operation = operation_index[operation_id]
         meta, exclusion_reason = extract_operation_security_metadata(
@@ -678,7 +679,7 @@ def filter_spec(
             if operation_id in LEGACY_UNCONTRACTED and operation.get("x-status") == "provisional-internal":
                 differences.append("PRICING_CONTRACT_APPROVAL_PENDING")
             if operation.get("x-scope-registration-status") == "pending-security-registration":
-                differences.append("G7_SCOPE_REGISTRATION_PENDING")
+                g7_registration_annotations.append(operation_id)
             if differences:
                 route_parity_blockers[operation_id] = differences
             meta["gatewaySecurity"] = gateway_security
@@ -790,6 +791,7 @@ def filter_spec(
         external_contract_ids = operation_index.keys() - set(private_ids)
         manifest["gatewayParity"] = {
             "discrepancies": route_parity_blockers,
+            "g7RegistrationAnnotations": g7_registration_annotations,
             "contractOnlyOperationIds": sorted(external_contract_ids - gateway_ids - g5_ids),
             "g5DisabledOperationIds": sorted(g5_ids) if not enable_g5 else [],
         }
