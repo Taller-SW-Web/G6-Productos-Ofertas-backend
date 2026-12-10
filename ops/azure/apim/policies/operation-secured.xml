@@ -22,8 +22,7 @@
     <set-variable name="requiredScopesCsv" value="{{required-scopes}}" />
     <set-variable name="allowedClientsCsv" value="{{allowed-clients}}" />
     <set-variable name="m2mAudience" value="{{m2m-audience}}" />
-    <choose>
-      <when condition="@{
+    <set-variable name="authDenialReason" value="@{
         var jwt = (Jwt)context.Variables[&quot;jwt&quot;];
         var expectedType = (string)context.Variables[&quot;expectedIdentityType&quot;];
         var tokenType = jwt.Claims.GetValueOrDefault(&quot;tipo&quot;, string.Empty);
@@ -36,34 +35,46 @@
           if (!string.IsNullOrEmpty(reqRolesCsv)) {
             var requiredRoles = reqRolesCsv.Split(new[] {','}, StringSplitOptions.RemoveEmptyEntries);
             var tokenRoles = (jwt.Claims.GetValueOrDefault(&quot;roles&quot;, string.Empty)).Split(new[] {' ', ','}, StringSplitOptions.RemoveEmptyEntries);
-            if (!requiredRoles.Any(r => tokenRoles.Contains(r))) { return true; }
+            if (!requiredRoles.Any(r => tokenRoles.Contains(r))) { return &quot;role&quot;; }
           }
-          return false;
+          return string.Empty;
         }
 
         if (tokenType == &quot;servicio&quot; &amp;&amp; allowM2m) {
           var expectedAud = (string)context.Variables[&quot;m2mAudience&quot;];
           if (!string.IsNullOrEmpty(expectedAud)) {
             var audiences = jwt.Audiences ?? Enumerable.Empty&lt;string&gt;();
-            if (!audiences.Contains(expectedAud)) { return true; }
+            if (!audiences.Contains(expectedAud)) { return &quot;audience&quot;; }
           }
           var reqScopesCsv = (string)context.Variables[&quot;requiredScopesCsv&quot;];
           if (!string.IsNullOrEmpty(reqScopesCsv)) {
             var requiredScopes = reqScopesCsv.Split(new[] {','}, StringSplitOptions.RemoveEmptyEntries);
-            var tokenScopes = (jwt.Claims.GetValueOrDefault(&quot;scope&quot;, string.Empty) + &quot; &quot; + jwt.Claims.GetValueOrDefault(&quot;scp&quot;, string.Empty)).Split(new[] {' ', ','}, StringSplitOptions.RemoveEmptyEntries);
-            if (!requiredScopes.Any(s => tokenScopes.Contains(s))) { return true; }
+            var scopeValues = jwt.Claims.ContainsKey(&quot;scope&quot;) ? jwt.Claims[&quot;scope&quot;] : new string[0];
+            if (scopeValues.Length != 1) { return &quot;scope&quot;; }
+            var tokenScopes = scopeValues[0].Split(new[] {' '}, StringSplitOptions.RemoveEmptyEntries);
+            if (!requiredScopes.Any(s => tokenScopes.Contains(s))) { return &quot;scope&quot;; }
           }
           var clientsCsv = (string)context.Variables[&quot;allowedClientsCsv&quot;];
           if (!string.IsNullOrEmpty(clientsCsv)) {
             var allowed = clientsCsv.Split(new[] {','}, StringSplitOptions.RemoveEmptyEntries);
-            var clientId = jwt.Claims.GetValueOrDefault(&quot;client_id&quot;, jwt.Claims.GetValueOrDefault(&quot;azp&quot;, jwt.Subject ?? string.Empty));
-            if (!allowed.Contains(clientId)) { return true; }
+            var clientId = jwt.Subject ?? string.Empty;
+            if (!allowed.Contains(clientId)) { return &quot;client&quot;; }
           }
-          return false;
+          return string.Empty;
         }
 
-        return true;
-      }">
+        return &quot;identity&quot;;
+    }" />
+    <choose>
+      <when condition="@(!string.IsNullOrEmpty((string)context.Variables[&quot;authDenialReason&quot;]))">
+        <trace source="g6-h6-authorization" severity="information">
+          <message>Autorización JWT de APIM</message>
+          <metadata name="verification" value="deny" />
+          <metadata name="correlation" value="@((string)context.Variables[&quot;correlationId&quot;])" />
+          <metadata name="operation" value="@(context.Operation.Id)" />
+          <metadata name="revision" value="@(context.Api.Revision)" />
+          <metadata name="reason" value="@((string)context.Variables[&quot;authDenialReason&quot;])" />
+        </trace>
         <return-response>
           <set-status code="403" reason="Forbidden" />
           <set-header name="Content-Type" exists-action="override"><value>application/problem+json</value></set-header>
@@ -72,6 +83,17 @@
         </return-response>
       </when>
     </choose>
+    <trace source="g6-h6-authorization" severity="information">
+      <message>Autorización JWT de APIM</message>
+      <metadata name="verification" value="allow" />
+      <metadata name="correlation" value="@((string)context.Variables[&quot;correlationId&quot;])" />
+      <metadata name="operation" value="@(context.Operation.Id)" />
+      <metadata name="revision" value="@(context.Api.Revision)" />
+      <metadata name="actor" value="@{
+        var jwt = (Jwt)context.Variables[&quot;jwt&quot;];
+        return jwt.Claims.GetValueOrDefault(&quot;tipo&quot;, string.Empty) == &quot;servicio&quot; ? &quot;serviceBearer:&quot; + jwt.Subject : &quot;userBearer&quot;;
+      }" />
+    </trace>
     <rate-limit-by-key calls="{{burst-calls}}" renewal-period="{{burst-window-seconds}}" counter-key="@((string)context.Variables[&quot;rateIdentity&quot;] + &quot;:{{operation-id}}&quot;)" />
     <quota-by-key calls="{{quota-calls}}" renewal-period="{{quota-window-seconds}}" counter-key="@((string)context.Variables[&quot;rateIdentity&quot;] + &quot;:{{operation-id}}&quot;)" />
   </inbound>

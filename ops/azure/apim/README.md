@@ -9,6 +9,94 @@ No aplicar la plantilla ni interpretar un `what-if` vacío como APIM operativo.
 
 Este paquete prepara la importación, el manifiesto de seguridad enriquecido, perfiles de protección parametrizados y las políticas de Azure API Management (`Developer` clásico para laboratorio o reutilización de instancia compatible mediante `reuseExistingApim`). No crea ni muta recursos Azure: el despliegue requiere aprobación operativa y parámetros de red, identidad, observabilidad y cuotas acreditados.
 
+## Inventario de recuperación H6
+
+Usar el registro del commit que sirve el Gateway. El archivo del proxy identifica
+los registros base y G5. En la vista previa coordinada de H6 también incorpora
+los registros adicionales que ese proxy enruta.
+
+```powershell
+python ops/azure/apim/filter-openapi.py `
+  --gateway-proxy "$gatewayCheckout/apps/api-gateway/src/routing/gateway-proxy.ts" `
+  --openapi "$docsCheckout/contratos/http/openapi.yaml" `
+  --gateway-sha $gatewaySha --docs-sha $docsSha --enable-g5 `
+  --output "$artifactDir/gateway-openapi.json" `
+  --manifest "$artifactDir/operation-security.json"
+```
+
+Usar la bandera G5 observada. El inventario conserva el estado del opt-in sin
+atribuir grants. En publicación efectiva, la autorización G5 sigue siendo
+independiente y el modo de paridad exige todas las operaciones habilitadas.
+El manifiesto registra clientes, scopes, audiencia, tipo de contenido de entrada,
+introspección y discrepancias por operación, incluidas las decisiones de
+Pricing y las anotaciones de G7 que requieren contraste. Mantener el resultado H6 separado de
+los artefactos históricos H5 que usa la validación existente.
+
+## Promoción oficial H6
+
+El comando de publicación usa la instancia Developer de Chile Central existente y
+el ID <code>g6-productos-ofertas</code>. La revisión de homologación se crea con
+restricción a las IPs aprobadas antes de importar operaciones. El Gateway directo
+conserva su configuración de ingress durante el procedimiento.
+
+1. Generar los artefactos desde los SHAs aprobados con <code>--gateway-proxy</code>
+   y <code>--effective-publish</code>. Seleccionar proveedores y G5 según el
+   entorno observado y autorizado. Usar los tres nombres
+   <code>gateway-filtered.json</code>, <code>gateway-filtered.compact.json</code> y
+   <code>operation-security.json</code> en el directorio de artefactos.
+2. En el JSON local de parámetros, indicar <code>deploymentStage=effective</code>,
+   <code>environmentTier=production</code>, <code>reuseExistingApim=true</code>,
+   <code>releaseRevision</code> mayor a 1, <code>releaseTestIps</code> IPv4
+   aprobadas, <code>expectedGatewayRevision</code>, <code>expectedGatewayDigest</code>,
+   referencias de aprobación, CORS y los hashes del manifiesto. Registrar
+   <code>g7RegistrationAnnotationsReviewed</code> después de contrastar evidencia.
+   Mantener la cadena de Application Insights en un archivo local protegido.
+   La identidad administrada de APIM necesita Monitoring Metrics Publisher
+   en el recurso aprobado. Check verifica la asignación mediante lectura.
+3. Llamar <code>scripts/Desplegar-APIM.ps1 -OfficialAction Check</code> con
+   <code>-SubscriptionId</code>, <code>-ParametersFile</code>,
+   <code>-ArtifactsDirectory</code>, <code>-ExpectedGatewaySha</code>,
+   <code>-ExpectedDocsSha</code> y <code>-ReleaseStateFile</code>.
+4. Ejecutar el mismo comando con <code>-OfficialAction Stage</code> y certificar
+   la revisión mediante la URL de revisión protegida. El estado local guarda la
+   revisión anterior y la política de acceso restringido. Si ARM termina el
+   despliegue y se interrumpe la verificación local, usar
+   <code>-OfficialAction VerifyStage</code> para revalidar Azure y actualizar el
+   estado de la revisión protegida sin importar de nuevo el catálogo.
+5. Ejecutar <code>node ops/azure/apim/tests/certificar-revision.mjs
+   manifest.json plan-local.json recibo.json</code> con casos aprobados y
+   credenciales de servidor en variables referenciadas por nombre. Cada caso
+   indica operación, path materializado, identidad, respuesta esperada y datos
+   de homologación cuando corresponda. El ejecutor registra las correlaciones
+   de la revisión sin persistir credenciales.
+   Cada observación registra identificador de traza y correlación, hora,
+   operación, estado y método. El plan usa los casos <code>operation</code>,
+   <code>jwtMissing</code>, <code>jwtInvalid</code>, <code>jwtExpired</code>,
+   <code>role</code>, <code>scope</code>, <code>audience</code>, <code>client</code>,
+   <code>rateBurst</code>, <code>quota</code>, <code>cors</code> e <code>internal</code>.
+   Los casos de mutación siguen exigiendo datos de homologación y una referencia
+   de autorización. Las credenciales permanecen en variables privadas de servidor.
+   Ejecutar <code>-OfficialAction RehearseRollback</code> para verificar las
+   transiciones ARM en una API aislada y vacía de la misma instancia.
+   Con <code>-TestReceipt</code>, <code>-OfficialAction Promote</code> comprueba
+   el inventario, la huella de las políticas y el resultado del ensayo de
+   reversión. Obtiene directamente las solicitudes, dependencias del Gateway
+   y decisiones de JWT desde el workspace Azure y exige la cobertura completa.
+6. Usar <code>-OfficialAction Rollback</code> con el mismo
+   <code>-ReleaseStateFile</code> para restaurar la revisión previa. El comando
+   vuelve a restringir primero la revisión retirada y preserva el APIM.
+
+La decisión H6 admite <code>releaseAcceptance=H6_TECHNICAL</code> con
+<code>humanFunctionalResult=NO_EJECUTADO_POR_DECISION_DEL_RESPONSABLE</code>.
+En ese modo el promotor exige dos rechazos en Azure por cada operación, para
+JWT inexistente e inválido, y la ejecución local de la misma expresión JWT
+que se obtuvo de las políticas de Azure, con identidades sintéticas. También
+verifica CORS, las exclusiones, el ensayo de rollback y la conectividad APIM
+→ Gateway usando un GET de <code>/health</code> en la API aislada y protegida.
+<code>gateway-connectivity.json</code> identifica la traza corroborada por
+Azure Monitor. Los resultados funcionales humanos y técnicos se informan por
+separado. Los grants y controles de la API conservan el contrato operativo.
+
 ## Contrato filtrado y manifiesto enriquecido (`APIM-C01`, `APIM-C03`)
 
 `filter-openapi.py` separa explícitamente:

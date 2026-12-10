@@ -4,6 +4,7 @@
 import argparse
 from datetime import datetime, timezone
 import importlib.util
+from ipaddress import IPv4Address
 import json
 import re
 from pathlib import Path
@@ -89,6 +90,41 @@ def validate_aca_network_evidence(gateway_app: dict, aca_env: dict, expected_cid
         raise ValueError("Evidencia Azure CLI no acredita bloqueo de rutas directas alternativas")
 
 
+def validate_official_revision(parameters: dict, manifest: dict) -> None:
+    revision = parameters.get("releaseRevision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[1-9][0-9]{0,7}", revision) or int(revision) < 2:
+        raise ValueError("releaseRevision debe identificar una revisión posterior a la inicial")
+    if parameters.get("reuseExistingApim") is not True or parameters.get("environmentTier") != "production":
+        raise ValueError("La revisión oficial exige reutilizar APIM y declarar el entorno productivo")
+    if parameters.get("deploymentStage") != "effective":
+        raise ValueError("La revisión oficial solo admite el despliegue efectivo")
+    test_ips = parameters.get("releaseTestIps")
+    if not isinstance(test_ips, list) or not test_ips:
+        raise ValueError("Faltan las IPs exactas de homologación")
+    for ip in test_ips:
+        if not isinstance(ip, str) or not IPv4Address(ip).is_global:
+            raise ValueError("La IP de homologación debe ser una dirección pública exacta")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", str(parameters.get("expectedGatewayDigest", ""))):
+        raise ValueError("Falta el digest de la imagen activa del Gateway")
+    if not re.fullmatch(r"api-gateway--[a-z0-9-]+", str(parameters.get("expectedGatewayRevision", ""))):
+        raise ValueError("Falta la revisión activa del Gateway")
+    if not isinstance(parameters.get("g7RegistrationAnnotationsReviewed"), bool) or not parameters["g7RegistrationAnnotationsReviewed"]:
+        raise ValueError("Falta revisar las anotaciones G7 contra la evidencia")
+    parity = manifest.get("gatewayParity")
+    if not isinstance(parity, dict) or parity.get("discrepancies") != {}:
+        raise ValueError("La revisión oficial exige un inventario sin discrepancias de Gateway")
+    registry = manifest.get("gatewayStaticRegistry", {})
+    expected = registry.get("baseOperationCount", 0) + (
+        registry.get("g5OverlayCount", 0) if manifest.get("g5Flag") else 0
+    )
+    rows = manifest.get("operations", [])
+    if not expected or len(rows) != expected or not all(op.get("environmentEnabled") is True for op in rows):
+        raise ValueError("La revisión oficial requiere el inventario habilitado completo")
+    private_ids = set(manifest.get("privateOperationIds", []))
+    if private_ids & {op["operationId"] for op in rows}:
+        raise ValueError("El inventario oficial contiene operaciones internas")
+
+
 def validate(
     parameters: dict,
     filtered_openapi: dict,
@@ -106,6 +142,9 @@ def validate(
         raise ValueError("deploymentStage debe ser 'infrastructure' o 'effective'")
 
     is_effective = deployment_stage == "effective"
+    official = bool(parameters.get("releaseRevision"))
+    if official:
+        validate_official_revision(parameters, manifest)
     if is_effective and (
         manifest.get("publicationMode") != "effective"
         or manifest.get("effectivePublication", {}).get("authorized") is not True
@@ -116,8 +155,6 @@ def validate(
         )
 
     required_keys = [
-        "candidateApiName",
-        "candidateApiPath",
         "environmentTier",
         "expectedSubscriptionId",
         "expectedResourceGroup",
@@ -141,21 +178,24 @@ def validate(
         "expectedOperationSetSha256",
         "expectedFilteredOpenApiSha256",
     ]
-    if is_effective:
+    if not official:
+        required_keys.extend(["candidateApiName", "candidateApiPath"])
+    if is_effective and not official:
         required_keys.append("expectedApimOriginCidrs")
 
     for key in required_keys:
         if key not in parameters:
             raise ValueError(f"Falta parámetro obligatorio: {key}")
 
-    if not isinstance(parameters["candidateApiName"], str) or not re.fullmatch(
-        r"g6-h5-[a-z0-9-]{1,60}", parameters["candidateApiName"]
-    ):
-        raise ValueError("candidateApiName debe ser un ID aislado g6-h5-*")
-    if not isinstance(parameters["candidateApiPath"], str) or not re.fullmatch(
-        r"h5-[a-z0-9-]+/api/v1", parameters["candidateApiPath"]
-    ):
-        raise ValueError("candidateApiPath debe estar bajo h5-*/api/v1")
+    if not official:
+        if not isinstance(parameters["candidateApiName"], str) or not re.fullmatch(
+            r"g6-h5-[a-z0-9-]{1,60}", parameters["candidateApiName"]
+        ):
+            raise ValueError("candidateApiName debe ser un ID aislado g6-h5-*")
+        if not isinstance(parameters["candidateApiPath"], str) or not re.fullmatch(
+            r"h5-[a-z0-9-]+/api/v1", parameters["candidateApiPath"]
+        ):
+            raise ValueError("candidateApiPath debe estar bajo h5-*/api/v1")
 
     tier = parameters["environmentTier"]
     if tier not in {"lab", "production"}:
@@ -165,7 +205,7 @@ def validate(
         raise ValueError("Falta operationalApprovalRef aprobado por Castilla/Infra")
 
     expected_cidrs = parameters.get("expectedApimOriginCidrs", [])
-    if is_effective and (
+    if is_effective and not official and (
         not isinstance(expected_cidrs, list)
         or not expected_cidrs
         or any(not isinstance(c, str) or not c.strip() for c in expected_cidrs)
@@ -196,7 +236,18 @@ def validate(
     gateway_app = cli_evidence["gatewayApp"]
     if gateway_app.get("resourceId") != parameters["expectedGatewayResourceId"]:
         raise ValueError("gatewayApp.resourceId de evidencia Azure CLI no coincide con expectedGatewayResourceId")
-    if is_effective:
+    if official:
+        gateway_url = urlparse(parameters["gatewayBackendUrl"])
+        if (
+            gateway_app.get("external") is not True
+            or gateway_app.get("allowInsecure") is not False
+            or gateway_app.get("fqdn") != gateway_url.hostname
+            or gateway_app.get("revision") != parameters["expectedGatewayRevision"]
+            or gateway_app.get("imageDigest") != parameters["expectedGatewayDigest"]
+            or gateway_app.get("g5Enabled") is not manifest.get("g5Flag")
+        ):
+            raise ValueError("La revisión oficial difiere de la evidencia vigente del Gateway")
+    elif is_effective:
         validate_aca_network_evidence(gateway_app, cli_evidence["acaEnvironment"], expected_cidrs)
 
     if manifest.get("docsSha") != expected_docs_sha:

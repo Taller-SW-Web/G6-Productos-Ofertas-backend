@@ -64,12 +64,27 @@ param candidateApiName string = 'g6-h5-candidate'
 @description('Ruta de ensayo aislada; no reemplaza api/v1.')
 param candidateApiPath string = 'h5-candidate/api/v1'
 
-var operationsManifest = loadJsonContent('./openapi/operation-security.json')
-var fixedFilteredOpenApiObject = loadJsonContent('./openapi/gateway-filtered.compact.json')
+@description('Revisión oficial no actual. Vacío conserva el carril histórico.')
+param releaseRevision string = ''
+@description('IPs IPv4 exactas desde las que se certifica la revisión oficial.')
+param releaseTestIps array = []
+@description('Manifiesto efectivo de la revisión real del Gateway.')
+param releaseManifest object = {}
+@description('OpenAPI filtrado correspondiente al manifiesto efectivo.')
+param releaseOpenApi object = {}
+
+var officialRelease = !empty(releaseRevision)
+var apiResourceName = officialRelease ? 'g6-productos-ofertas;rev=${releaseRevision}' : candidateApiName
+var apiPath = officialRelease ? 'api/v1' : candidateApiPath
+var releaseNamespace = officialRelease ? 'g6-h6-r${releaseRevision}' : 'g6-h5-candidate'
+var operationsManifest = officialRelease ? releaseManifest : loadJsonContent('./openapi/operation-security.json')
+var fixedFilteredOpenApiObject = officialRelease ? releaseOpenApi : loadJsonContent('./openapi/gateway-filtered.compact.json')
 var fixedFilteredOpenApi = string(fixedFilteredOpenApiObject)
-var publicationGatePassed = operationsManifest.publicationMode == 'effective' && operationsManifest.effectivePublication.authorized == true && operationsManifest.operationSetSha256 == expectedOperationSetSha256 && operationsManifest.filteredOpenApiCanonicalSha256 == expectedFilteredOpenApiSha256
+var releaseConditions = !officialRelease || (reuseExistingApim && environmentTier == 'production' && !empty(releaseTestIps) && contains(operationsManifest, 'gatewayParity'))
+var publicationGatePassed = releaseConditions && operationsManifest.publicationMode == 'effective' && operationsManifest.effectivePublication.authorized == true && operationsManifest.operationSetSha256 == expectedOperationSetSha256 && operationsManifest.filteredOpenApiCanonicalSha256 == expectedFilteredOpenApiSha256
 var authorizedOperations = (deploymentStage == 'effective' && publicationGatePassed) ? filter(operationsManifest.operations, op => op.environmentEnabled == true) : []
 var corsOriginNodes = join(map(corsAllowedOrigins, origin => '<origin>${xmlEscape(origin)}</origin>'), '')
+var releaseAccess = officialRelease ? '<ip-filter action="allow">${join(map(releaseTestIps, ip => '<address>${xmlEscape(ip)}</address>'), '')}</ip-filter>' : ''
 var apiPolicyTemplate = loadTextContent('./policies/api.xml')
 var securedOperationPolicyTemplate = loadTextContent('./policies/operation-secured.xml')
 var publicOperationPolicyTemplate = loadTextContent('./policies/operation-public.xml')
@@ -102,58 +117,59 @@ resource existingApim 'Microsoft.ApiManagement/service@2022-08-01' existing = if
 }
 
 resource api 'Microsoft.ApiManagement/service/apis@2022-08-01' = if (publicationGatePassed && !empty(authorizedOperations)) {
-  name: '${apimName}/${candidateApiName}'
+  name: '${apimName}/${apiResourceName}'
   dependsOn: [
     apim
     existingApim
   ]
   properties: {
     displayName: 'G6 Productos y Ofertas'
-    path: candidateApiPath
+    path: apiPath
     protocols: [
       'https'
     ]
     serviceUrl: gatewayBackendUrl
     subscriptionRequired: false
     format: 'openapi+json'
+    translateRequiredQueryParameters: officialRelease ? 'query' : 'template'
     value: fixedFilteredOpenApi
   }
 }
 
 resource openIdNamedValue 'Microsoft.ApiManagement/service/namedValues@2022-08-01' = if (publicationGatePassed && !empty(authorizedOperations)) {
-  name: '${apimName}/g6-h5-candidate-g7-openid-config-url'
+  name: '${apimName}/${releaseNamespace}-g7-openid-config-url'
   dependsOn: [
     apim
     existingApim
   ]
   properties: {
-    displayName: 'g6-h5-candidate-g7-openid-config-url'
+    displayName: '${releaseNamespace}-g7-openid-config-url'
     value: g7OpenIdConfigurationUrl
     secret: false
   }
 }
 
 resource issuerNamedValue 'Microsoft.ApiManagement/service/namedValues@2022-08-01' = if (publicationGatePassed && !empty(authorizedOperations)) {
-  name: '${apimName}/g6-h5-candidate-g7-issuer'
+  name: '${apimName}/${releaseNamespace}-g7-issuer'
   dependsOn: [
     apim
     existingApim
   ]
   properties: {
-    displayName: 'g6-h5-candidate-g7-issuer'
+    displayName: '${releaseNamespace}-g7-issuer'
     value: g7Issuer
     secret: false
   }
 }
 
 resource audienceNamedValue 'Microsoft.ApiManagement/service/namedValues@2022-08-01' = if (publicationGatePassed && !empty(authorizedOperations)) {
-  name: '${apimName}/g6-h5-candidate-g7-audience'
+  name: '${apimName}/${releaseNamespace}-g7-audience'
   dependsOn: [
     apim
     existingApim
   ]
   properties: {
-    displayName: 'g6-h5-candidate-g7-audience'
+    displayName: '${releaseNamespace}-g7-audience'
     value: g7Audience
     secret: false
   }
@@ -164,12 +180,12 @@ resource apiPolicy 'Microsoft.ApiManagement/service/apis/policies@2022-08-01' = 
   name: 'policy'
   properties: {
     format: 'rawxml'
-    value: replace(apiPolicyTemplate, '{{cors-origin-elements}}', corsOriginNodes)
+    value: replace(replace(apiPolicyTemplate, '{{cors-origin-elements}}', corsOriginNodes), '{{release-access}}', releaseAccess)
   }
 }
 
 resource operationPolicies 'Microsoft.ApiManagement/service/apis/operations/policies@2022-08-01' = [for operation in authorizedOperations: {
-  name: '${apimName}/${candidateApiName}/${operation.apimOperationId}/policy'
+  name: '${apimName}/${apiResourceName}/${operation.apimOperationId}/policy'
   dependsOn: [
     api
     openIdNamedValue
@@ -191,7 +207,7 @@ resource operationPolicies 'Microsoft.ApiManagement/service/apis/operations/poli
                         replace(
                           replace(
                             replace(
-                              operation.secured ? securedOperationPolicyTemplate : publicOperationPolicyTemplate,
+                              operation.secured ? replace(securedOperationPolicyTemplate, 'g6-h5-candidate-', '${releaseNamespace}-') : publicOperationPolicyTemplate,
                               '{{audience-check-element}}',
                               operation.audienceRequired ? '<audiences><audience>${xmlEscape(empty(operation.audience) ? g7Audience : operation.audience)}</audience></audiences>' : ''
                             ),
@@ -235,7 +251,7 @@ resource operationPolicies 'Microsoft.ApiManagement/service/apis/operations/poli
 }]
 
 resource applicationInsightsLogger 'Microsoft.ApiManagement/service/loggers@2022-08-01' = if (deploymentStage == 'infrastructure' || (publicationGatePassed && !empty(authorizedOperations))) {
-  name: '${apimName}/g6-h5-candidate-applicationinsights'
+  name: '${apimName}/${releaseNamespace}-applicationinsights'
   dependsOn: [
     apim
     existingApim
@@ -253,18 +269,27 @@ resource applicationInsightsLogger 'Microsoft.ApiManagement/service/loggers@2022
 
 resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-08-01' = if (publicationGatePassed && !empty(authorizedOperations)) {
   parent: api
-  name: 'g6-h5-candidate-applicationinsights'
+  name: 'applicationinsights'
   properties: {
     alwaysLog: 'allErrors'
+    operationNameFormat: 'name'
+    verbosity: 'information'
+    logClientIp: false
     loggerId: applicationInsightsLogger.id
     sampling: {
       samplingType: 'fixed'
-      percentage: 10
+      percentage: officialRelease ? 100 : 10
     }
     frontend: {
       request: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0
@@ -273,6 +298,12 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
       response: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0
@@ -283,6 +314,12 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
       request: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0
@@ -291,6 +328,12 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
       response: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0

@@ -76,8 +76,55 @@ def _scan_route_blocks(contents: str) -> list[str]:
     return blocks
 
 
-def read_registry(path: Path) -> list[dict[str, str]]:
+def _registry_strings(block: str, key: str) -> list[str]:
+    match = re.search(rf"^\s*{key}:\s*\[([^\]]*)\]", block, re.MULTILINE)
+    if match is None:
+        if re.search(rf"^\s*{key}:", block, re.MULTILINE):
+            raise ValueError(f"El registro debe declarar {key} como una lista literal")
+        return []
+    entries = [value.strip() for value in match[1].split(",") if value.strip()]
+    return [_registry_literal(value, key) for value in entries]
+
+
+def _registry_literal(value: str, key: str) -> str:
+    if not re.fullmatch(r"""(['"])[A-Za-z0-9.:/+_-]+\1""", value):
+        raise ValueError(f"El registro debe declarar {key} como un valor literal")
+    return value[1:-1]
+
+
+def _runtime_metadata(block: str, role: str | None) -> dict:
+    def scalar(key: str) -> str | None:
+        match = re.search(rf"^\s*{key}:\s*([^,\n]+),", block, re.MULTILINE)
+        return _registry_literal(match[1].strip(), key) if match else None
+
+    if not re.search(r"^\s*security:\s*\[", block, re.MULTILINE):
+        raise ValueError("El registro debe declarar security por operación")
+    schemes = _registry_strings(block, "security")
+    introspection = re.search(r"^\s*introspection:\s*(true|false),", block, re.MULTILINE)
+    if introspection is None:
+        raise ValueError("El registro debe declarar introspection por operación")
+    scope = scalar("scope")
+    return {
+        "schemes": sorted(schemes),
+        "roles": [role or "GESTOR_COMERCIAL"] if "userBearer" in schemes else [],
+        "scopes": [scope] if scope else [],
+        "audience": scalar("audience"),
+        "clients": sorted(_registry_strings(block, "clients")),
+        "introspection": introspection[1] == "true",
+        "requestTypes": sorted(_registry_strings(block, "requestTypes")),
+    }
+
+
+def read_registry(path: Path, *, export_name: str | None = None) -> list[dict]:
     contents = path.read_text(encoding="utf-8")
+    if export_name:
+        declaration = re.search(
+            rf"\bexport\s+const\s+{re.escape(export_name)}\b[^=]*=\s*(\[)",
+            contents,
+        )
+        if declaration is None:
+            raise ValueError(f"No se encontró el registro exportado {export_name} en {path}")
+        contents = contents[declaration.start(1):]
     entries = []
     for block in _scan_route_blocks(contents):
         method_match = METHOD_PROP.search(block)
@@ -94,6 +141,10 @@ def read_registry(path: Path) -> list[dict[str, str]]:
                 "operationId": op_match.group(1),
                 **({"service": service_match.group(1)} if service_match else {}),
                 **({"role": role_match.group(1)} if role_match else {}),
+                **(
+                    {"gatewaySecurity": _runtime_metadata(block, role_match[1] if role_match else None)}
+                    if export_name else {}
+                ),
             }
         )
     operation_ids = [entry["operationId"] for entry in entries]
@@ -102,6 +153,59 @@ def read_registry(path: Path) -> list[dict[str, str]]:
     if len(operation_ids) != len(set(operation_ids)):
         raise ValueError(f"operationId duplicado en {path}")
     return entries
+
+
+def read_proxy_registries(proxy: Path) -> tuple[list[dict], list[dict]]:
+    """Follow the two route arrays that matchContractRoute actually uses."""
+    contents = proxy.read_text(encoding="utf-8")
+    imports = {
+        name.strip(): module
+        for names, module in re.findall(
+            r"""import\s+\{([^{}]+)\}\s+from\s+['"]\./([\w-]+)\.js['"]""",
+            contents,
+        )
+        for name in names.split(",")
+        if re.fullmatch(r"\w+", name.strip())
+    }
+
+    def routed_arrays(name: str) -> list[str]:
+        match = re.search(rf"\bconst\s+{name}\s*=\s*\[([^\]]+)\]", contents)
+        if match is None:
+            raise ValueError(f"No se encontró el registro de rutas {name} en {proxy}")
+        entries = [entry.strip() for entry in match[1].split(",") if entry.strip()]
+        if not entries or any(not re.fullmatch(r"\.\.\.\w+", entry) for entry in entries):
+            raise ValueError(f"Formato de registro de rutas desconocido en {name}")
+        names = [entry[3:] for entry in entries]
+        if len(names) != len(set(names)) or not set(names) <= imports.keys():
+            raise ValueError(f"Importaciones de registros incompletas o duplicadas en {name}")
+        return names
+
+    base = routed_arrays("routes")
+    with_g5 = routed_arrays("routesWithG5H5")
+    if [name for name in with_g5 if name in base] != base:
+        raise ValueError("El perfil G5 debe preservar los registros base y su orden")
+
+    def load(names: list[str]) -> list[dict]:
+        return [
+            entry for name in names
+            for entry in read_registry(proxy.with_name(f"{imports[name]}.ts"), export_name=name)
+        ]
+
+    return load(base), load([name for name in with_g5 if name not in base])
+
+
+def gateway_parity_differences(gateway: dict, contract: dict, metadata: dict) -> list[str]:
+    """Assess the documented security alternative against the deployed routing registration."""
+    contract_fields = {
+        "schemes": metadata["authSchemes"],
+        "roles": metadata["roles"],
+        "scopes": metadata["scopes"],
+        "audience": metadata["audience"],
+        "clients": metadata["allowedClients"],
+        "introspection": metadata["introspectionRequired"],
+        "requestTypes": sorted((contract.get("requestBody") or {}).get("content", {})),
+    }
+    return [key for key, value in contract_fields.items() if gateway[key] != value]
 
 
 def normalize_apim_operation_id(operation_id: str) -> str:
@@ -430,7 +534,9 @@ def validate_artifact_pair(filtered: dict, manifest: dict) -> None:
             audience = op_obj.get("x-service-audience")
             alternatives = operation.get("securityAlternatives", [])
             if (
-                manifest.get("g5Authorized") is not True
+                (manifest.get("g5Authorized") is not True and (
+                    manifest.get("publicationMode") == "effective" or "gatewayParity" not in manifest
+                ))
                 or operation.get("secured") is not True
                 or declared_schemes != ["serviceBearer"]
                 or operation.get("identityType") != "m2m"
@@ -452,8 +558,8 @@ def validate_artifact_pair(filtered: dict, manifest: dict) -> None:
 
 def filter_spec(
     source: dict,
-    gateway_routes: list[dict[str, str]],
-    g5_routes: list[dict[str, str]],
+    gateway_routes: list[dict],
+    g5_routes: list[dict],
     enable_g5: bool,
     docs_sha: str,
     gateway_sha: str,
@@ -466,12 +572,13 @@ def filter_spec(
     exposure_config: dict | None = None,
     effective_publish: bool = False,
     allow_human_only_when_m2m_pending: bool = False,
+    require_gateway_parity: bool = False,
 ) -> tuple[dict, dict]:
     if security_profile == "PUBLIC_READ_ONLY":
         raise ValueError("PUBLIC_READ_ONLY retirado bajo política universal G7")
     if security_profile not in KNOWN_SECURITY_PROFILES:
         raise ValueError(f"securityProfile no reconocido: {security_profile!r}")
-    if enable_g5 and not g5_authorized:
+    if enable_g5 and not g5_authorized and (effective_publish or not require_gateway_parity):
         raise ValueError(
             "El flag --enable-g5 por sí solo no autoriza publicación operativa; se requiere --g5-authorized explícito"
         )
@@ -502,7 +609,15 @@ def filter_spec(
         raise ValueError("Una ruta interna aparece en el registro público del Gateway")
 
     uncontracted = gateway_ids & LEGACY_UNCONTRACTED
-    candidate_ids = (gateway_ids - LEGACY_UNCONTRACTED) | (g5_ids if enable_g5 else set())
+    if require_gateway_parity:
+        # Preserve historical artifact reproduction. The live audit uses the current contract.
+        uncontracted -= operation_index.keys()
+        combined_routes = gateway_routes + g5_routes
+        if len({route["operationId"] for route in combined_routes}) != len(combined_routes):
+            raise ValueError("operationId duplicado entre registros del Gateway")
+        if len({(route["method"], route["path"]) for route in combined_routes}) != len(combined_routes):
+            raise ValueError("Método/ruta duplicado entre registros del Gateway")
+    candidate_ids = (gateway_ids - uncontracted) | (g5_ids if enable_g5 else set())
     route_index = {route["operationId"]: route for route in gateway_routes + g5_routes}
     missing = candidate_ids - operation_index.keys()
     if missing:
@@ -538,6 +653,8 @@ def filter_spec(
         {"operationId": lid, "reason": "LEGACY_PRICING_EXCLUDED"} for lid in sorted(uncontracted)
     ]
 
+    route_parity_blockers: dict[str, list[str]] = {}
+    g7_registration_annotations: list[str] = []
     for operation_id in sorted(candidate_ids):
         path, method, operation = operation_index[operation_id]
         meta, exclusion_reason = extract_operation_security_metadata(
@@ -556,6 +673,18 @@ def filter_spec(
             g5_authorized=g5_authorized,
             allow_human_only_when_m2m_pending=allow_human_only_when_m2m_pending,
         )
+        if require_gateway_parity:
+            gateway_security = route_index[operation_id]["gatewaySecurity"]
+            differences = gateway_parity_differences(gateway_security, operation, meta)
+            if operation_id in LEGACY_UNCONTRACTED and operation.get("x-status") == "provisional-internal":
+                differences.append("PRICING_CONTRACT_APPROVAL_PENDING")
+            if operation.get("x-scope-registration-status") == "pending-security-registration":
+                g7_registration_annotations.append(operation_id)
+            if differences:
+                route_parity_blockers[operation_id] = differences
+            meta["gatewaySecurity"] = gateway_security
+            meta["contractStatus"] = operation.get("x-status")
+            meta["parityDifferences"] = differences
         candidate_operations.append(meta)
         if exclusion_reason:
             excluded_operations.append({"operationId": operation_id, "reason": exclusion_reason})
@@ -570,6 +699,15 @@ def filter_spec(
         blocked_reasons.append("NO_ENABLED_PROVIDERS_OR_ALLOWLIST")
     if not published_ids:
         blocked_reasons.append("NO_AUTHORIZED_OPERATIONS")
+
+    if effective_publish and require_gateway_parity:
+        omitted = (gateway_ids | (g5_ids if enable_g5 else set())) - set(published_ids)
+        if omitted or route_parity_blockers:
+            raise ValueError(
+                "Publicación integral bloqueada: "
+                f"operaciones omitidas={sorted(omitted)}; "
+                f"discrepancias={json.dumps(route_parity_blockers, sort_keys=True)}"
+            )
 
     if effective_publish and enable_g5 and not g5_ids.issubset(published_ids):
         raise ValueError(f"Publicación G5 incompleta: {sorted(g5_ids - set(published_ids))}")
@@ -644,11 +782,27 @@ def filter_spec(
             "excludedOperations": sorted(excluded_operations, key=lambda x: (x["operationId"], x["reason"])),
         },
         "privateOperationIds": sorted(private_ids),
+        "privateOperations": [
+            {
+                "operationId": operation_id,
+                "path": operation_index[operation_id][0],
+                "method": operation_index[operation_id][1].upper(),
+            }
+            for operation_id in sorted(private_ids)
+        ],
         "excludedUncontractedLegacyOperationIds": sorted(uncontracted),
         "operations": emitted_operations,
         "operationSetSha256": operation_set_hash,
         "filteredOpenApiCanonicalSha256": canonical_sha256(filtered),
     }
+    if require_gateway_parity:
+        external_contract_ids = operation_index.keys() - set(private_ids)
+        manifest["gatewayParity"] = {
+            "discrepancies": route_parity_blockers,
+            "g7RegistrationAnnotations": g7_registration_annotations,
+            "contractOnlyOperationIds": sorted(external_contract_ids - gateway_ids - g5_ids),
+            "g5DisabledOperationIds": sorted(g5_ids) if not enable_g5 else [],
+        }
     validate_artifact_pair(filtered, manifest)
     return filtered, manifest
 
@@ -656,8 +810,10 @@ def filter_spec(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--openapi", type=Path, required=True)
-    parser.add_argument("--gateway-routes", type=Path, required=True)
-    parser.add_argument("--g5-routes", type=Path, required=True)
+    registry_input = parser.add_mutually_exclusive_group(required=True)
+    registry_input.add_argument("--gateway-routes", type=Path)
+    registry_input.add_argument("--gateway-proxy", type=Path)
+    parser.add_argument("--g5-routes", type=Path)
     parser.add_argument("--docs-sha", required=True)
     parser.add_argument("--gateway-sha", required=True)
     parser.add_argument("--enable-g5", action="store_true", help="Opt-in explícito, desactivado por defecto")
@@ -673,11 +829,19 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()
 
+    if args.gateway_proxy and args.g5_routes:
+        parser.error("--gateway-proxy descubre el registro G5 directamente")
+    if args.gateway_routes and not args.g5_routes:
+        parser.error("--gateway-routes requiere --g5-routes")
+    gateway_routes, g5_routes = (
+        read_proxy_registries(args.gateway_proxy) if args.gateway_proxy
+        else (read_registry(args.gateway_routes), read_registry(args.g5_routes))
+    )
     source = yaml.safe_load(args.openapi.read_text(encoding="utf-8"))
     filtered, manifest = filter_spec(
         source,
-        read_registry(args.gateway_routes),
-        read_registry(args.g5_routes),
+        gateway_routes,
+        g5_routes,
         args.enable_g5,
         args.docs_sha,
         args.gateway_sha,
@@ -688,6 +852,7 @@ def main() -> None:
         public_provider_exceptions=args.public_provider_exceptions,
         effective_publish=args.effective_publish,
         allow_human_only_when_m2m_pending=args.allow_human_only_when_m2m_pending,
+        require_gateway_parity=args.gateway_proxy is not None,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
