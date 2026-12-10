@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidateSet('Check','Stage','VerifyStage','Promote','Rollback','RehearseRollback')][string]$Action = 'Check',
@@ -236,18 +236,89 @@ function Assert-Receipt {
     if ($LASTEXITCODE) { throw 'Azure Monitor no corroboró la certificación de toda la revisión' }
 }
 
+function Assert-RollbackTarget {
+    param([string]$TargetRevisionId)
+    $targetUrl = "$armBase/apis/$TargetRevisionId"
+    $targetReply = Invoke-ApimArm $targetUrl -AllowMissing
+    if (-not $targetReply -or -not $targetReply.value -or -not $targetReply.value.properties) {
+        throw "La revisión destino de rollback no existe en Azure: $TargetRevisionId"
+    }
+    $targetProps = $targetReply.value.properties
+    if ($targetProps.path -ne 'api/v1' -or $targetProps.serviceUrl -ne $params.gatewayBackendUrl -or
+        $targetProps.subscriptionRequired -ne $false) {
+        throw "La revisión destino $TargetRevisionId no coincide con la configuración comercial esperada"
+    }
+
+    $operations = @{}
+    $page = "$targetUrl/operations"
+    while ($page) {
+        $list = (Invoke-ApimArm $page).value
+        foreach ($row in $list.value) {
+            if ($operations.ContainsKey($row.name)) { throw 'Identificador APIM duplicado en revisión destino' }
+            $operations[$row.name] = $row.properties
+        }
+        $next = $list['nextLink']
+        $page = $null
+        if ($next) {
+            $nextPage = [uri]::new([uri]'https://management.azure.com', [string]$next)
+            $listPath = ([uri]"$targetUrl/operations").AbsolutePath
+            if ([uri]::UnescapeDataString($nextPage.AbsolutePath) -ine [uri]::UnescapeDataString($listPath) -or
+                -not $nextPage.Query) { throw 'Paginación fuera del inventario de la revisión destino' }
+            $page = "$targetUrl/operations$($nextPage.Query)"
+        }
+    }
+
+    if ($operations.Count -eq 0) {
+        throw "La revisión destino $TargetRevisionId está vacía (0 operaciones); rollback abortado para evitar 404"
+    }
+    if ($operations.Count -ne $manifest.operations.Count) {
+        throw "La revisión destino $TargetRevisionId tiene $($operations.Count) operaciones; se esperaban $($manifest.operations.Count)"
+    }
+
+    $globalPolicy = Invoke-ApimArm "$targetUrl/policies/policy?format=rawxml" -AllowMissing
+    if (-not $globalPolicy -or -not $globalPolicy.value -or -not $globalPolicy.value.properties.value) {
+        throw "La revisión destino $TargetRevisionId no tiene política global"
+    }
+
+    foreach ($expected in $manifest.operations) {
+        $current = $operations[$expected.apimOperationId]
+        if (-not $current -or $current.method -cne $expected.method -or $current.urlTemplate -cne $expected.path) {
+            throw "Operación incompatible o faltante en revisión destino ${TargetRevisionId}: $($expected.operationId)"
+        }
+        $opPolicy = Invoke-ApimArm "$targetUrl/operations/$($expected.apimOperationId)/policies/policy?format=rawxml" -AllowMissing
+        if (-not $opPolicy -or -not $opPolicy.value -or -not $opPolicy.value.properties.value) {
+            throw "Falta política en revisión destino ${TargetRevisionId} para $($expected.operationId)"
+        }
+        [xml]$parsed = $opPolicy.value.properties.value
+        if (-not $parsed.SelectSingleNode('/policies/inbound/base')) {
+            throw "Política incompleta en revisión destino ${TargetRevisionId} para $($expected.operationId)"
+        }
+        if ($expected.secured -and -not $parsed.SelectSingleNode('/policies/inbound/validate-jwt')) {
+            throw "Falta validación JWT en revisión destino ${TargetRevisionId} para $($expected.operationId)"
+        }
+    }
+}
+
+function Invoke-SafeRollback {
+    param([hashtable]$Saved)
+    if ($Saved.apimPath -ne $apimPath -or $Saved.target -ne $revisionId -or $Saved.previous -notmatch '^g6-productos-ofertas;rev=[1-9][0-9]{0,7}$') {
+        throw 'El registro de reversión corresponde a otro despliegue'
+    }
+    if ((Invoke-ApimArm $apiUrl).value.properties.apiRevision -ne $revision) { throw 'La revisión objetivo no recibe el tráfico actual' }
+    Assert-RollbackTarget -TargetRevisionId $Saved.previous
+    Set-ApiPolicy -Xml $Saved.restrictedPolicy -ETag '*'
+    [void](Set-CurrentRevision $Saved.previous)
+    Write-Output "Revisión anterior restaurada: $($Saved.previous)"
+}
+
+if ($MyInvocation.InvocationName -eq '.') { return }
+
 $armToken = Invoke-AzCommand @('account','get-access-token','--subscription',"$SubscriptionId",'--resource','https://management.azure.com/','--query','accessToken','-o','tsv')
 if (-not $armToken) { throw 'No hay sesión de administración disponible' }
 
 if ($Action -eq 'Rollback') {
     $saved = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json -AsHashtable
-    if ($saved.apimPath -ne $apimPath -or $saved.target -ne $revisionId -or $saved.previous -notmatch '^g6-productos-ofertas;rev=[1-9][0-9]{0,7}$') {
-        throw 'El registro de reversión corresponde a otro despliegue'
-    }
-    if ((Invoke-ApimArm $apiUrl).value.properties.apiRevision -ne $revision) { throw 'La revisión objetivo no recibe el tráfico actual' }
-    Set-ApiPolicy -Xml $saved.restrictedPolicy -ETag '*'
-    [void](Set-CurrentRevision $saved.previous)
-    Write-Output "Revisión anterior restaurada: $($saved.previous)"
+    Invoke-SafeRollback -Saved $saved
     return
 }
 

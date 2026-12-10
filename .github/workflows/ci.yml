@@ -991,6 +991,9 @@ jobs:
     - name: Evaluar los claims de APIM con identidades sintéticas
       shell: pwsh
       run: ./ops/azure/apim/tests/Probar-ClaimsAPIM.ps1 -ManifestPath (Join-Path $env:RUNNER_TEMP 'apim-h6-with-g5-manifest.json')
+    - name: Probar preflight y seguridad de rollback APIM
+      shell: pwsh
+      run: ./ops/azure/apim/tests/Test-RollbackRevision.ps1
     - name: Compilar Bicep versionado para las pruebas de regresión
       run: |
         az bicep install
