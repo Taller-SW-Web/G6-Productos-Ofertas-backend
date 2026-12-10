@@ -40,7 +40,10 @@ function matchesAttestation(row, observation, operation, revision, decision) {
     meta.operation === operation.apimOperationId && String(meta.revision) === revision;
 }
 
-export function verifyCertification(manifest, receipt, snapshot, logs, config, now = Date.now()) {
+export function verifyCertification(manifest, receipt, snapshot, logs, config, now = Date.now(), connectivity) {
+  const technicalRelease = config.releaseAcceptance === 'H6_TECHNICAL' &&
+    config.humanFunctionalResult === 'NO_EJECUTADO_POR_DECISION_DEL_RESPONSABLE';
+  requireEvidence(!config.releaseAcceptance || technicalRelease, 'Criterio de certificación no autorizado');
   requireEvidence(receipt.environment === 'azure-chile' && receipt.revision === config.releaseRevision &&
     receipt.operationSetSha256 === manifest.operationSetSha256 &&
     receipt.gatewayDigest === config.expectedGatewayDigest &&
@@ -59,6 +62,7 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
   const seen = new Set();
   const covered = new Map();
   const matchedInternal = new Set();
+  const jwtDenied = new Map();
   const controls = new Set();
   const indexed = new Map();
   for (const log of logs) {
@@ -142,6 +146,17 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
       const jwt = obs.probe.startsWith('jwt');
       requireEvidence(fromEdge && (jwt ? obs.status === 401 : Boolean(allow)),
         control + ': rechazo sin motivo verificable en APIM');
+      if (jwt) {
+        requireEvidence(!records.some((row) => row.stream === 'dependency'),
+          control + ': un JWT rechazado salió hacia el Gateway');
+        if (technicalRelease) {
+          requireEvidence(traceMetadata(edge).operation === operation.apimOperationId,
+            control + ': la traza no identifica la política de la operación');
+        }
+        const denials = jwtDenied.get(operation.operationId) ?? new Set();
+        denials.add(obs.probe);
+        jwtDenied.set(operation.operationId, denials);
+      }
       if (obs.probe === 'rateBurst') {
         requireEvidence(obs.status === 429 && recordedHeader(request.properties, 'response', 'retry-after'),
           control + ': falta Retry-After');
@@ -166,6 +181,44 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
     controls.add(obs.probe);
   }
 
+  if (technicalRelease) {
+    let humanOmitted = 0;
+    let servicePending = 0;
+    for (const operation of manifest.operations) {
+      const denials = jwtDenied.get(operation.operationId);
+      requireEvidence(operation.secured && denials?.has('jwtMissing') && denials.has('jwtInvalid'),
+        'Faltan ambos rechazos reales para ' + operation.operationId);
+      if (operation.authSchemes.includes('userBearer') && !covered.get(operation.operationId)?.has('userBearer')) {
+        humanOmitted++;
+      }
+      if (operation.authSchemes.includes('serviceBearer') && !operation.allowedClients.every((client) =>
+        covered.get(operation.operationId)?.has('serviceBearer:' + client))) {
+        servicePending++;
+      }
+    }
+    requireEvidence(privateRows.size === 5 && matchedInternal.size === privateRows.size && controls.has('cors'),
+      'Faltan el preflight CORS o las cinco exclusiones internas de Azure');
+    requireEvidence(connectivity && correlationPattern.test(connectivity.correlation) &&
+      connectivity.traceId === connectivity.correlation.replaceAll('-', '') &&
+      Date.now() - parseTime(connectivity.requestedAtUtc) <= maxAgeMs,
+    'Falta una prueba reciente de conectividad de APIM al Gateway');
+    const gatewayUrl = new URL('/health', config.gatewayBackendUrl).href;
+    const gatewayRecords = (indexed.get(connectivity.traceId) ?? []).filter((row) =>
+      Math.abs(parseTime(row.time) - parseTime(connectivity.requestedAtUtc)) < 120_000);
+    requireEvidence(gatewayRecords.some((row) => row.stream === 'request' && Number(row.status) === 200 &&
+      row.url === origin + '/h6-connectivity-verification/health' &&
+      recordedHeader(row.properties, 'request', 'x-correlation-id') === connectivity.correlation) &&
+      gatewayRecords.some((row) => row.stream === 'dependency' && Number(row.status) === 200 && row.url === gatewayUrl),
+    'Azure no acredita el GET de conectividad del APIM al Gateway');
+    return {
+      technicalSecurityVerified: manifest.operations.length,
+      internalExcluded: matchedInternal.size,
+      observations: seen.size,
+      humanFunctional: { status: config.humanFunctionalResult, omittedOperations: humanOmitted },
+      serviceFunctional: { status: servicePending ? 'PENDIENTE_PRUEBAS_AUTENTICADAS' : 'EJECUTADO', pendingOperations: servicePending },
+    };
+  }
+
   for (const operation of manifest.operations) {
     const expected = new Set([
       ...(operation.authSchemes.includes('userBearer') ? ['userBearer'] : []),
@@ -184,11 +237,12 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
   return { verifiedOperations: covered.size, internalExcluded: matchedInternal.size, observations: seen.size };
 }
 
-async function readAzureLogs(workspace, receipt, resourceId, accessToken) {
+async function readAzureLogs(workspace, receipt, resourceId, accessToken, connectivity) {
   requireEvidence(correlationPattern.test(workspace) &&
     /^\/subscriptions\/[a-f0-9-]+\/resourceGroups\/[\w.-]+\/providers\/Microsoft\.Insights\/components\/[\w.-]+$/i.test(resourceId),
   'El destino de Azure Monitor es inválido');
-  const ids = receipt.observations.map(({ traceId }) => {
+  const observations = connectivity ? [...receipt.observations, connectivity] : receipt.observations;
+  const ids = observations.map(({ traceId }) => {
     requireEvidence(/^[a-f0-9]{32}$/.test(traceId), 'Identificador de Azure Monitor inválido');
     return traceId;
   });
@@ -221,15 +275,16 @@ async function readAzureLogs(workspace, receipt, resourceId, accessToken) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [manifestFile, receiptFile, stateFile, parametersFile, workspace] = process.argv.slice(2);
+    const [manifestFile, receiptFile, stateFile, parametersFile, workspace, connectivityFile] = process.argv.slice(2);
     const [manifest, receipt, state, config] = await Promise.all(
       [manifestFile, receiptFile, stateFile, parametersFile].map(async (file) => JSON.parse(await readFile(file, 'utf8'))),
     );
     let token = '';
     for await (const chunk of process.stdin) token += chunk;
     requireEvidence(token.trim() && receipt.observations?.length, 'Falta la sesión de Azure Monitor o el recibo');
-    const logs = await readAzureLogs(workspace, receipt, config.applicationInsightsResourceId, token.trim());
-    console.log(JSON.stringify(verifyCertification(manifest, receipt, state, logs, config)));
+    const connectivity = connectivityFile ? JSON.parse(await readFile(connectivityFile, 'utf8')) : undefined;
+    const logs = await readAzureLogs(workspace, receipt, config.applicationInsightsResourceId, token.trim(), connectivity);
+    console.log(JSON.stringify(verifyCertification(manifest, receipt, state, logs, config, Date.now(), connectivity)));
   } catch (error) {
     console.error('Certificación no verificada. ' + error.message);
     process.exitCode = 1;

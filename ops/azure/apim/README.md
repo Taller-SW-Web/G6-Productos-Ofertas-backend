@@ -86,6 +86,17 @@ conserva su configuración de ingress durante el procedimiento.
    <code>-ReleaseStateFile</code> para restaurar la revisión previa. El comando
    vuelve a restringir primero la revisión retirada y preserva el APIM.
 
+La decisión H6 admite <code>releaseAcceptance=H6_TECHNICAL</code> con
+<code>humanFunctionalResult=NO_EJECUTADO_POR_DECISION_DEL_RESPONSABLE</code>.
+En ese modo el promotor exige dos rechazos en Azure por cada operación, para
+JWT inexistente e inválido, y la ejecución local de la misma expresión JWT
+que se obtuvo de las políticas de Azure, con identidades sintéticas. También
+verifica CORS, las exclusiones, el ensayo de rollback y la conectividad APIM
+→ Gateway usando un GET de <code>/health</code> en la API aislada y protegida.
+<code>gateway-connectivity.json</code> identifica la traza corroborada por
+Azure Monitor. Los resultados funcionales humanos y técnicos se informan por
+separado. Los grants y controles de la API conservan el contrato operativo.
+
 ## Contrato filtrado y manifiesto enriquecido (`APIM-C01`, `APIM-C03`)
 
 `filter-openapi.py` separa explícitamente:

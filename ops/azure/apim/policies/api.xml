@@ -91,6 +91,7 @@
           <message>Rechazo del borde APIM</message>
           <metadata name="correlation" value="@((string)context.Variables[&quot;errorCorrelationId&quot;])" />
           <metadata name="revision" value="@(context.Api.Revision)" />
+          <metadata name="operation" value="@(context.Operation.Id)" />
           <metadata name="reason" value="@{
             if (context.LastError == null) { return string.Empty; }
             if (context.LastError.Source == &quot;validate-jwt&quot;) {

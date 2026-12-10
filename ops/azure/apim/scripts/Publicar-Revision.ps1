@@ -119,6 +119,14 @@ function Assert-Staged {
     }
     if ($operations.Count -ne $manifest.operations.Count) { throw 'El inventario real tiene una cantidad distinta' }
     $hashes = [System.Collections.Generic.List[string]]::new()
+    [xml]$securedTemplate = Get-Content -LiteralPath (Join-Path $root 'policies/operation-secured.xml') -Raw
+    $claimSelector = '/policies/inbound/set-variable[@name="authDenialReason"]'
+    $canonicalClaims = $securedTemplate.SelectSingleNode($claimSelector).GetAttribute('value') -replace '\s+', ' '
+    foreach ($entry in @{issuer=$params.g7Issuer;'openid-config-url'=$params.g7OpenIdConfigurationUrl;audience=$params.g7Audience}.GetEnumerator()) {
+        $name = "g6-h6-r$revision-g7-$($entry.Key)"
+        $named = (Invoke-ApimArm "$armBase/namedValues/$name").value.properties
+        if ($named.value -cne $entry.Value) { throw "El Named Value de G7 difiere: $name" }
+    }
     foreach ($expected in $manifest.operations) {
         $current = $operations[$expected.apimOperationId]
         if (-not $current -or $current.method -cne $expected.method -or $current.urlTemplate -cne $expected.path) {
@@ -132,7 +140,16 @@ function Assert-Staged {
         }
         if ($expected.secured) {
             $jwt = $parsed.SelectSingleNode('/policies/inbound/validate-jwt')
-            if (-not $jwt) { throw "Política JWT ausente: $($expected.operationId)" }
+            $claims = $parsed.SelectSingleNode($claimSelector)
+            if (-not $jwt -or -not $claims -or
+                ($claims.GetAttribute('value') -replace '\s+', ' ') -cne $canonicalClaims -or
+                $jwt.GetAttribute('header-name') -cne 'Authorization' -or $jwt.GetAttribute('require-scheme') -cne 'Bearer' -or
+                $jwt.GetAttribute('require-expiration-time') -eq 'false' -or $jwt.GetAttribute('require-signed-tokens') -eq 'false' -or
+                $jwt.GetAttribute('failed-validation-httpcode') -ne '401' -or
+                $jwt.SelectSingleNode('openid-config').GetAttribute('url') -cne "{{g6-h6-r$revision-g7-openid-config-url}}" -or
+                $jwt.SelectSingleNode('issuers/issuer').InnerText -cne "{{g6-h6-r$revision-g7-issuer}}") {
+                throw "Política JWT distinta para $($expected.operationId)"
+            }
             $required = @{
                 expectedIdentityType=$expected.identityType; requiredRolesCsv=($expected.roles -join ',')
                 requiredScopesCsv=($expected.scopes -join ','); allowedClientsCsv=($expected.allowedClients -join ',')
@@ -181,18 +198,27 @@ function Assert-RollbackRehearsal {
     }
     $testApi = 'g6-h6-rollback-check'
     $uri = "$armBase/apis/$testApi"
-    $current = (Invoke-ApimArm $uri).value.properties
-    $forward = (Invoke-ApimArm "$uri/releases/$($rehearsal.forward)").value.properties
-    $backward = (Invoke-ApimArm "$uri/releases/$($rehearsal.backward)").value.properties
-    if ($current.apiRevision -ne '1' -or
-        $forward.notes -cne "H6 revisión verificada $testApi;rev=2" -or
-        $backward.notes -cne "H6 revisión verificada $testApi;rev=1" -or
-        $forward.apiId -ine "$apimPath/apis/$testApi" -or
-        $backward.apiId -ine "$apimPath/apis/$testApi" -or
-        [DateTimeOffset]::Parse($forward.createdDateTime) -ge [DateTimeOffset]::Parse($backward.createdDateTime) -or
-        [DateTimeOffset]::Parse($backward.createdDateTime) -lt [DateTimeOffset]::UtcNow.AddHours(-24)) {
-        throw 'ARM no corrobora la transición y reversión del ensayo'
+    for ($attempt=0; $attempt -lt 5; $attempt++) {
+        $current = (Invoke-ApimArm $uri).value.properties
+        $forwardReply = Invoke-ApimArm "$uri/releases/$($rehearsal.forward)" -AllowMissing
+        $backwardReply = Invoke-ApimArm "$uri/releases/$($rehearsal.backward)" -AllowMissing
+        if ($forwardReply -and $backwardReply) {
+            $forward = $forwardReply.value.properties
+            $backward = $backwardReply.value.properties
+            $forwardDate = [DateTimeOffset]$forward.createdDateTime
+            $backwardDate = [DateTimeOffset]$backward.createdDateTime
+            if ($current.apiRevision -eq '1' -and
+                $forward.notes -ceq "H6 revisión verificada $testApi;rev=2" -and
+                $backward.notes -ceq "H6 revisión verificada $testApi;rev=1" -and
+                $forward.apiId -ieq "$apimPath/apis/$testApi" -and
+                $backward.apiId -ieq "$apimPath/apis/$testApi" -and
+                $forwardDate -le $backwardDate -and $forwardDate -ge [DateTimeOffset]::UtcNow.AddHours(-24)) {
+                return
+            }
+        }
+        Start-Sleep -Seconds 3
     }
+    throw 'ARM no corrobora la transición y reversión del ensayo'
 }
 
 function Assert-Receipt {
@@ -201,7 +227,12 @@ function Assert-Receipt {
                                     '-g',$group,'-n','law-g6-apim-chile','--query','customerId','-o','tsv')
     $monitorToken = Invoke-AzCommand @('account','get-access-token','--subscription',"$SubscriptionId",
                                       '--resource','https://api.loganalytics.io','--query','accessToken','-o','tsv')
-    $monitorToken | node (Join-Path $root 'tests/verificar-certificacion.mjs') $manifestPath $TestReceipt $StateFile $ParametersFile $workspace
+    $verificationArgs = @($manifestPath, $TestReceipt, $StateFile, $ParametersFile, $workspace)
+    if ($params['releaseAcceptance'] -eq 'H6_TECHNICAL') {
+        & (Join-Path $root 'tests/Probar-ClaimsAPIM.ps1') -ManifestPath $manifestPath
+        $verificationArgs += (Join-Path $ArtifactsDirectory 'gateway-connectivity.json')
+    }
+    $monitorToken | node (Join-Path $root 'tests/verificar-certificacion.mjs') @verificationArgs
     if ($LASTEXITCODE) { throw 'Azure Monitor no corroboró la certificación de toda la revisión' }
 }
 
