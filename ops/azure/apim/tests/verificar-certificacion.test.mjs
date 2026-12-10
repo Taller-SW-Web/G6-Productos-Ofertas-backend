@@ -37,7 +37,8 @@ function verify(logs, proof = receipt) {
 const request = {
   stream: 'request', traceId, time: requestTime, status: '200',
   url: 'https://apim-g6-productos-chile.azure-api.net/api/v1;rev=2/data/42',
-  properties: { 'HTTP Method': 'GET', 'Response-x-correlation-id': correlation },
+  properties: { 'HTTP Method': 'GET', 'API Revision': '2', 'Request-x-correlation-id': correlation,
+    'Response-x-correlation-id': correlation },
 };
 const dependency = {
   stream: 'dependency', traceId, time: requestTime, status: '200',
@@ -59,7 +60,7 @@ test('exige que Azure verifique backend, actor y correlación de la misma solici
   assert.throws(() => verify([request, trace]), /Gateway sin 2xx/);
   assert.throws(() => verify([request, dependency, { ...trace, properties: { ...trace.properties, actor: 'wrong' } }]),
     /falta la identidad/);
-  assert.throws(() => verify([{ ...request, properties: { 'HTTP Method': 'GET' } }, dependency, trace]),
+  assert.throws(() => verify([{ ...request, properties: { ...request.properties, 'Response-x-correlation-id': '' } }, dependency, trace]),
     /correlación no volvió/);
   assert.throws(() => verify([request, dependency, trace]), /cinco operaciones internas/);
 });

@@ -91,13 +91,20 @@ export function verifyCertification(manifest, receipt, snapshot, logs, config, n
       Math.abs(parseTime(row.time) - requested) < 120_000);
     const requests = records.filter((row) => row.stream === 'request' &&
       row.url && new URL(row.url).origin === origin && new URL(row.url).pathname === obs.path &&
-      Number(row.status) === obs.status && row.properties['HTTP Method'] === method);
+      Number(row.status) === obs.status && row.properties['HTTP Method'] === method &&
+      String(row.properties['API Revision']) === receipt.revision &&
+      recordedHeader(row.properties, 'request', 'x-correlation-id') === obs.correlation);
     requireEvidence(requests.length === 1, control + ': falta la solicitud independiente en Application Insights');
     const request = requests[0];
     const traces = records.filter((row) => row.stream === 'trace');
     const deny = traces.find((row) => matchesAttestation(row, obs, operation, receipt.revision, 'deny'));
     const allow = traces.find((row) => matchesAttestation(row, obs, operation, receipt.revision, 'allow'));
-    const reason = String(request.properties['Last Error Reason'] ?? request.properties.LastErrorReason ?? '');
+    const edge = traces.find((row) => {
+      const meta = traceMetadata(row);
+      return row.message === 'Rechazo del borde APIM' &&
+        meta.correlation === obs.correlation && String(meta.revision) === receipt.revision;
+    });
+    const reason = edge ? String(traceMetadata(edge).reason ?? '') : '';
 
     if (obs.probe === 'operation') {
       const backend = records.some((row) => row.stream === 'dependency' &&

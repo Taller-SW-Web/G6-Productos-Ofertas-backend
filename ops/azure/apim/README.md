@@ -59,7 +59,10 @@ conserva su configuración de ingress durante el procedimiento.
    <code>-ExpectedDocsSha</code> y <code>-ReleaseStateFile</code>.
 4. Ejecutar el mismo comando con <code>-OfficialAction Stage</code> y certificar
    la revisión mediante la URL de revisión protegida. El estado local guarda la
-   revisión anterior y la política de acceso restringido.
+   revisión anterior y la política de acceso restringido. Si ARM termina el
+   despliegue y se interrumpe la verificación local, usar
+   <code>-OfficialAction VerifyStage</code> para revalidar Azure y actualizar el
+   estado de la revisión protegida sin importar de nuevo el catálogo.
 5. Ejecutar <code>node ops/azure/apim/tests/certificar-revision.mjs
    manifest.json plan-local.json recibo.json</code> con casos aprobados y
    credenciales de servidor en variables referenciadas por nombre. Cada caso

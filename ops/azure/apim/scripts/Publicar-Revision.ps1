@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Check','Stage','Promote','Rollback','RehearseRollback')][string]$Action = 'Check',
+    [ValidateSet('Check','Stage','VerifyStage','Promote','Rollback','RehearseRollback')][string]$Action = 'Check',
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [Parameter(Mandatory)][string]$ParametersFile,
     [Parameter(Mandatory)][string]$ArtifactsDirectory,
@@ -40,7 +40,14 @@ function Invoke-AzCommand {
 
 function Invoke-ApimArm {
     param([string]$Url, [string]$Method = 'GET', [hashtable]$Body, [switch]$AllowMissing, [string]$IfMatch)
-    if ($Url -notlike "$armBase/*" -and $Url -ne $armBase) { throw 'Admin URL inesperada' }
+    $uri = [uri]::new([uri]'https://management.azure.com', $Url)
+    $path = [uri]::UnescapeDataString($uri.AbsolutePath).TrimEnd('/')
+    if ($uri.Scheme -ne 'https' -or $uri.Host -ne 'management.azure.com' -or $uri.Port -ne 443 -or
+        $uri.UserInfo -or $uri.Fragment -or
+        ($path -ine $apimPath -and -not $path.StartsWith("$apimPath/", [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'Admin URL inesperada'
+    }
+    $Url = $uri.AbsoluteUri
     if ($Url -notmatch 'api-version=') {
         $separator = if ($Url.Contains('?')) { '&' } else { '?' }
         $Url += "${separator}api-version=$apiVersion"
@@ -71,7 +78,7 @@ function Set-CurrentRevision {
     param([string]$TargetId, [string]$ReleaseApiId = $apiId)
     $releaseId = 'h6-' + [guid]::NewGuid().ToString('n')
     $releaseUrl = "$armBase/apis/$ReleaseApiId/releases/$releaseId"
-    [void](Invoke-ApimArm $releaseUrl 'PUT' @{ properties=@{apiId="$apimPath/apis/$TargetId"} })
+    [void](Invoke-ApimArm $releaseUrl 'PUT' @{ properties=@{apiId="$apimPath/apis/$TargetId";notes="H6 revisión verificada $TargetId"} })
     for ($i=0; $i -lt 10; $i++) {
         $current = (Invoke-ApimArm "$armBase/apis/$ReleaseApiId").value.properties.apiRevision
         if ("$ReleaseApiId;rev=$current" -eq $TargetId) { return $releaseId }
@@ -100,7 +107,15 @@ function Assert-Staged {
             if ($operations.ContainsKey($row.name)) { throw 'Identificador APIM duplicado' }
             $operations[$row.name] = $row.properties
         }
-        $page = $list['nextLink']
+        $next = $list['nextLink']
+        $page = $null
+        if ($next) {
+            $nextPage = [uri]::new([uri]'https://management.azure.com', [string]$next)
+            $listPath = ([uri]"$revisionUrl/operations").AbsolutePath
+            if ([uri]::UnescapeDataString($nextPage.AbsolutePath) -ine [uri]::UnescapeDataString($listPath) -or
+                -not $nextPage.Query) { throw 'Paginación fuera del inventario de la revisión protegida' }
+            $page = "$revisionUrl/operations$($nextPage.Query)"
+        }
     }
     if ($operations.Count -ne $manifest.operations.Count) { throw 'El inventario real tiene una cantidad distinta' }
     $hashes = [System.Collections.Generic.List[string]]::new()
@@ -169,8 +184,11 @@ function Assert-RollbackRehearsal {
     $current = (Invoke-ApimArm $uri).value.properties
     $forward = (Invoke-ApimArm "$uri/releases/$($rehearsal.forward)").value.properties
     $backward = (Invoke-ApimArm "$uri/releases/$($rehearsal.backward)").value.properties
-    if ($current.apiRevision -ne '1' -or $forward.apiId -ine "$apimPath/apis/$testApi;rev=2" -or
-        $backward.apiId -ine "$apimPath/apis/$testApi;rev=1" -or
+    if ($current.apiRevision -ne '1' -or
+        $forward.notes -cne "H6 revisión verificada $testApi;rev=2" -or
+        $backward.notes -cne "H6 revisión verificada $testApi;rev=1" -or
+        ($forward['apiId'] -and $forward.apiId -ine "$apimPath/apis/$testApi;rev=2") -or
+        ($backward['apiId'] -and $backward.apiId -ine "$apimPath/apis/$testApi;rev=1") -or
         [DateTimeOffset]::Parse($forward.createdDateTime) -ge [DateTimeOffset]::Parse($backward.createdDateTime) -or
         [DateTimeOffset]::Parse($backward.createdDateTime) -lt [DateTimeOffset]::UtcNow.AddHours(-24)) {
         throw 'ARM no corrobora la transición y reversión del ensayo'
@@ -299,12 +317,29 @@ if ($Action -eq 'Stage') {
         foreach ($file in @($template,$armParams,$importPath)) { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
     }
+}
+
+if ($Action -in @('Stage','VerifyStage')) {
+    $baseRevision = (Invoke-ApimArm $apiUrl).value.properties.apiRevision
+    if ($baseRevision -eq $revision) { throw 'La revisión protegida ya recibe el tráfico principal' }
+    $deployment = Invoke-AzCommand @('deployment','group','show','--subscription',"$SubscriptionId",
+        '-g',$group,'-n',"g6-apim-revision-$revision",'--query','properties','-o','json') |
+        ConvertFrom-Json -AsHashtable
+    if ($deployment.provisioningState -ne 'Succeeded') { throw 'La revisión no tiene un despliegue ARM completado' }
     $verified = Assert-Staged
-    @{ apimPath=$apimPath; target=$revisionId; previous="$apiId;rev=$baseRevision"; restrictedPolicy=$verified.policy.OuterXml
-        stagedAtUtc=[DateTimeOffset]::UtcNow.ToString('o'); policySha256=$verified.policySha256
+    $stageState = @{apimPath=$apimPath; target=$revisionId; previous="$apiId;rev=$baseRevision"
+        restrictedPolicy=$verified.policy.OuterXml; policySha256=$verified.policySha256
+        stagedAtUtc=[DateTimeOffset]::UtcNow.ToString('o'); armDeploymentAtUtc=[string]$deployment.timestamp
         operationSetSha256=$manifest.operationSetSha256; gatewayDigest=$params.expectedGatewayDigest
-    } |
-        ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $StateFile -Encoding utf8NoBOM
+    }
+    if (Test-Path -LiteralPath $StateFile) {
+        $prior = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json -AsHashtable
+        if ($prior.target -eq $revisionId -and $prior.apimPath -eq $apimPath -and
+            $prior.operationSetSha256 -eq $manifest.operationSetSha256 -and $prior['rollbackRehearsal']) {
+            $stageState.rollbackRehearsal = $prior.rollbackRehearsal
+        }
+    }
+    $stageState | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $StateFile -Encoding utf8NoBOM
     Write-Output "El conjunto completo quedó en la revisión protegida $revision. La revisión actual es $baseRevision."
     return
 }

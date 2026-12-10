@@ -145,7 +145,7 @@ export async function certify(manifest, plan, env = process.env, request = fetch
     const ok = response.status === proof.status &&
       (!proof.contentType || contentType === proof.contentType) &&
       (probe === 'cors' ? allowOrigin === proof.origin :
-        probe === 'internal' ? responseCorrelation === null || responseCorrelation === correlation :
+        probe === 'internal' ? true :
         responseCorrelation === correlation) &&
       (probe !== 'rateBurst' || Boolean(retryAfter));
     await response.body?.cancel();

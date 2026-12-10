@@ -86,6 +86,27 @@
       <value>@((string)context.Variables[&quot;errorCorrelationId&quot;])</value>
     </set-header>
     <choose>
+      <when condition="@(context.Api != null &amp;&amp; context.Operation != null &amp;&amp; context.LastError != null)">
+        <trace source="g6-h6-edge" severity="information">
+          <message>Rechazo del borde APIM</message>
+          <metadata name="correlation" value="@((string)context.Variables[&quot;errorCorrelationId&quot;])" />
+          <metadata name="revision" value="@(context.Api.Revision)" />
+          <metadata name="reason" value="@{
+            if (context.LastError == null) { return string.Empty; }
+            if (context.LastError.Source == &quot;validate-jwt&quot;) {
+              if (!context.Request.Headers.ContainsKey(&quot;Authorization&quot;)) { return &quot;TokenMissing&quot;; }
+              var message = context.LastError.Message ?? string.Empty;
+              if (message.IndexOf(&quot;expir&quot;, StringComparison.OrdinalIgnoreCase) &gt;= 0) { return &quot;TokenExpired&quot;; }
+              if (message.IndexOf(&quot;audience&quot;, StringComparison.OrdinalIgnoreCase) &gt;= 0) { return &quot;TokenAudienceInvalid&quot;; }
+              return &quot;TokenInvalid&quot;;
+            }
+            var reason = context.LastError.Reason ?? string.Empty;
+            return reason == &quot;RateLimitExceeded&quot; || reason == &quot;QuotaExceeded&quot; ? reason : string.Empty;
+          }" />
+        </trace>
+      </when>
+    </choose>
+    <choose>
       <when condition="@(context.LastError != null &amp;&amp; context.LastError.Source == &quot;validate-jwt&quot; &amp;&amp; context.Response != null &amp;&amp; context.Response.StatusCode == 401)">
         <set-header name="Content-Type" exists-action="override">
           <value>application/problem+json</value>

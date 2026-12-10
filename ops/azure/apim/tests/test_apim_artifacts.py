@@ -513,7 +513,7 @@ class ApimPolicyTests(unittest.TestCase):
         root = ElementTree.fromstring(api_policy)
         on_error = root.find("./on-error")
         self.assertIsNotNone(on_error)
-        when_node = on_error.find("./choose/when")
+        when_node = next((node for node in on_error.findall("./choose/when") if node.find("set-body") is not None), None)
         self.assertIsNotNone(when_node)
         condition = when_node.attrib.get("condition", "")
         # Debe filtrar estrictamente por Source == "validate-jwt" y StatusCode == 401
@@ -569,7 +569,7 @@ class ApimPolicyTests(unittest.TestCase):
         self.assertIn('context.Variables["errorCorrelationId"]', body_text)
 
         # 4) No transforma 403, 429 ni otros errores ajenos a validate-jwt
-        when_nodes = on_error.findall("./choose/when")
+        when_nodes = [node for node in on_error.findall("./choose/when") if node.find("set-body") is not None]
         self.assertEqual(len(when_nodes), 1)
         cond = when_nodes[0].attrib.get("condition", "")
         self.assertIn('context.LastError.Source == "validate-jwt"', cond)
