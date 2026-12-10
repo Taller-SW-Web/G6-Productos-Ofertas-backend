@@ -20,7 +20,7 @@ param(
     [string]$AppInsightsName = "appi-g6-apim-chile",
     [string]$ExpectedDocsSha = "5f30802129ba4bbc0674dcc5878f10065f443118",
     [string]$ExpectedGatewaySha = "097dac1bf4a8dcf5c6e799742d2df340f6d893d5",
-    [ValidateSet("Check", "Stage", "Promote", "Rollback")][string]$OfficialAction,
+    [ValidateSet("Check", "Stage", "Promote", "Rollback", "RehearseRollback")][string]$OfficialAction,
     [string]$ArtifactsDirectory,
     [string]$ReleaseStateFile,
     [string]$TestReceipt

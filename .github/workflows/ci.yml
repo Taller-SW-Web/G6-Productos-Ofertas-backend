@@ -982,6 +982,12 @@ jobs:
         name: inventarios-apim-h6
         path: ${{ runner.temp }}/apim-h6-*.json
         if-no-files-found: error
+    - name: Configurar Node para certificar el promotor de APIM
+      uses: actions/setup-node@v4
+      with:
+        node-version: 24.15.0
+    - name: Probar evidencia y regresiones de certificación APIM
+      run: node --test ops/azure/apim/tests/*.test.mjs
     - name: Compilar Bicep versionado para las pruebas de regresión
       run: |
         az bicep install

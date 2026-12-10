@@ -278,7 +278,7 @@ class FilterOpenApiTests(unittest.TestCase):
 
     def test_policy_uses_gateway_claims_for_technical_identity(self):
         root = ElementTree.parse(ROOT / "policies" / "operation-secured.xml")
-        policy = "\n".join(element.get("condition", "") for element in root.iter("when"))
+        policy = root.find(".//set-variable[@name='authDenialReason']").attrib["value"]
         self.assertIn('jwt.Claims.ContainsKey("scope")', policy)
         self.assertIn("scopeValues.Length != 1", policy)
         self.assertIn("scopeValues[0].Split(new[] {' '}", policy)

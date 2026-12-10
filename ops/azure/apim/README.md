@@ -66,19 +66,19 @@ conserva su configuración de ingress durante el procedimiento.
    indica operación, path materializado, identidad, respuesta esperada y datos
    de homologación cuando corresponda. El ejecutor registra las correlaciones
    de la revisión sin persistir credenciales.
-   Proporcionar <code>-TestReceipt</code> al ejecutar
-   <code>-OfficialAction Promote</code>. El JSON vincula <code>revision</code>,
-   <code>operationSetSha256</code>, <code>gatewayDigest</code>,
-   <code>environment=azure-chile</code>, <code>capturedAtUtc</code> y un resultado
-   <code>PASS</code> con referencia de evidencia por operación. En
-   <code>operations[].actors</code> registrar <code>userBearer</code> y
-   <code>serviceBearer:&lt;cliente&gt;</code> según las alternativas probadas.
-   Registrar los controles <code>jwt</code>, <code>roles</code>, <code>scopes</code>,
-   <code>g5</code> cuando esté activo, <code>cors</code>, <code>correlation</code>,
-   <code>429</code>, <code>multipart</code>, <code>exports</code>,
-   <code>internalExcluded</code>, <code>gatewayConnectivity</code>,
-   <code>telemetry</code> y <code>rollback</code> con veredicto y referencia de
-   prueba real. El promotor vuelve a leer inventario y políticas de Azure.
+   Cada observación registra identificador de traza y correlación, hora,
+   operación, estado y método. El plan usa los casos <code>operation</code>,
+   <code>jwtMissing</code>, <code>jwtInvalid</code>, <code>jwtExpired</code>,
+   <code>role</code>, <code>scope</code>, <code>audience</code>, <code>client</code>,
+   <code>rateBurst</code>, <code>quota</code>, <code>cors</code> e <code>internal</code>.
+   Los casos de mutación siguen exigiendo datos de homologación y una referencia
+   de autorización. Las credenciales permanecen en variables privadas de servidor.
+   Ejecutar <code>-OfficialAction RehearseRollback</code> para verificar las
+   transiciones ARM en una API aislada y vacía de la misma instancia.
+   Con <code>-TestReceipt</code>, <code>-OfficialAction Promote</code> comprueba
+   el inventario, la huella de las políticas y el resultado del ensayo de
+   reversión. Obtiene directamente las solicitudes, dependencias del Gateway
+   y decisiones de JWT desde el workspace Azure y exige la cobertura completa.
 6. Usar <code>-OfficialAction Rollback</code> con el mismo
    <code>-ReleaseStateFile</code> para restaurar la revisión previa. El comando
    vuelve a restringir primero la revisión retirada y preserva el APIM.

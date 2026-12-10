@@ -272,15 +272,24 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
   name: 'applicationinsights'
   properties: {
     alwaysLog: 'allErrors'
+    operationNameFormat: 'name'
+    verbosity: 'information'
+    logClientIp: false
     loggerId: applicationInsightsLogger.id
     sampling: {
       samplingType: 'fixed'
-      percentage: 10
+      percentage: officialRelease ? 100 : 10
     }
     frontend: {
       request: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0
@@ -289,6 +298,12 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
       response: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0
@@ -299,6 +314,12 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
       request: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0
@@ -307,6 +328,12 @@ resource apiDiagnostics 'Microsoft.ApiManagement/service/apis/diagnostics@2022-0
       response: {
         headers: [
           'x-correlation-id'
+          'content-type'
+          'origin'
+          'access-control-request-method'
+          'access-control-allow-origin'
+          'retry-after'
+          'content-disposition'
         ]
         body: {
           bytes: 0

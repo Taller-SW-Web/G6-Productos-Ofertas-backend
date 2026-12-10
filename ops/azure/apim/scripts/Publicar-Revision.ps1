@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Check','Stage','Promote','Rollback')][string]$Action = 'Check',
+    [ValidateSet('Check','Stage','Promote','Rollback','RehearseRollback')][string]$Action = 'Check',
     [Parameter(Mandatory)][guid]$SubscriptionId,
     [Parameter(Mandatory)][string]$ParametersFile,
     [Parameter(Mandatory)][string]$ArtifactsDirectory,
@@ -68,22 +68,28 @@ function Set-ApiPolicy {
 }
 
 function Set-CurrentRevision {
-    param([string]$TargetId)
+    param([string]$TargetId, [string]$ReleaseApiId = $apiId)
     $releaseId = 'h6-' + [guid]::NewGuid().ToString('n')
-    [void](Invoke-ApimArm "$apiUrl/releases/$releaseId" 'PUT' @{ properties=@{apiId="$apimPath/apis/$TargetId"} })
+    $releaseUrl = "$armBase/apis/$ReleaseApiId/releases/$releaseId"
+    [void](Invoke-ApimArm $releaseUrl 'PUT' @{ properties=@{apiId="$apimPath/apis/$TargetId"} })
     for ($i=0; $i -lt 10; $i++) {
-        $current = (Invoke-ApimArm $apiUrl).value.properties.apiRevision
-        if ("$apiId;rev=$current" -eq $TargetId) { return }
+        $current = (Invoke-ApimArm "$armBase/apis/$ReleaseApiId").value.properties.apiRevision
+        if ("$ReleaseApiId;rev=$current" -eq $TargetId) { return $releaseId }
         Start-Sleep -Seconds 3
     }
     throw 'Azure no confirmó la revisión actual'
+}
+
+function Get-PolicyHash([string]$Value) {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($Value.Trim())
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
 }
 
 function Assert-Staged {
     param([switch]$AllowCurrent)
     $staged = (Invoke-ApimArm $revisionUrl).value.properties
     if ($staged.path -ne 'api/v1' -or $staged.serviceUrl -ne $params.gatewayBackendUrl -or
-        $staged.subscriptionRequired -ne $false -or ($staged.isCurrent -and -not $AllowCurrent)) {
+        $staged.subscriptionRequired -ne $false -or ($staged['isCurrent'] -and -not $AllowCurrent)) {
         throw 'La revisión de Azure no coincide con la revisión protegida esperada'
     }
     $operations = @{}
@@ -97,12 +103,14 @@ function Assert-Staged {
         $page = $list['nextLink']
     }
     if ($operations.Count -ne $manifest.operations.Count) { throw 'El inventario real tiene una cantidad distinta' }
+    $hashes = [System.Collections.Generic.List[string]]::new()
     foreach ($expected in $manifest.operations) {
         $current = $operations[$expected.apimOperationId]
         if (-not $current -or $current.method -cne $expected.method -or $current.urlTemplate -cne $expected.path) {
             throw "Operación distinta en Azure: $($expected.operationId)"
         }
         $policy = (Invoke-ApimArm "$revisionUrl/operations/$($expected.apimOperationId)/policies/policy?format=rawxml").value.properties.value
+        $hashes.Add("$($expected.apimOperationId):$(Get-PolicyHash $policy)")
         [xml]$parsed = $policy
         if (-not $parsed.SelectSingleNode('/policies/inbound/base') -or $policy -match '\{\{(?:operation-id|required-roles|required-scopes|allowed-clients)\}\}') {
             throw "Política incompleta: $($expected.operationId)"
@@ -121,6 +129,22 @@ function Assert-Staged {
                     throw "Autorización APIM distinta para $($expected.operationId): $($entry.Key)"
                 }
             }
+            $profile = $params.rateProfiles[$expected.rateProfile]
+            $burst = $parsed.SelectSingleNode('/policies/inbound/rate-limit-by-key')
+            $quota = $parsed.SelectSingleNode('/policies/inbound/quota-by-key')
+            $concurrency = $parsed.SelectSingleNode('/policies/backend/limit-concurrency')
+            $counterKey = '@((string)context.Variables["rateIdentity"] + ":' + $expected.operationId + '")'
+            if (-not $burst -or -not $quota -or $burst.GetAttribute('calls') -ne [string]$profile.burstCalls -or
+                $burst.GetAttribute('renewal-period') -ne [string]$profile.burstWindowSeconds -or
+                $quota.GetAttribute('calls') -ne [string]$profile.quotaCalls -or
+                $quota.GetAttribute('renewal-period') -ne [string]$profile.quotaWindowSeconds -or
+                $burst.GetAttribute('counter-key') -cne $counterKey -or $quota.GetAttribute('counter-key') -cne $counterKey -or
+                ($profile.maxConcurrency -eq 0 -and $concurrency) -or
+                ($profile.maxConcurrency -gt 0 -and (-not $concurrency -or
+                    $concurrency.GetAttribute('max-count') -ne [string]$profile.maxConcurrency -or
+                    $concurrency.GetAttribute('key') -cne $counterKey))) {
+                throw "Perfil de protección distinto: $($expected.operationId)"
+            }
         }
     }
     $global = Invoke-ApimArm "$revisionUrl/policies/policy?format=rawxml"
@@ -129,43 +153,38 @@ function Assert-Staged {
     if (-not $guard) { throw 'La revisión no conserva la barrera de homologación' }
     $ips = @($guard.SelectNodes('address') | ForEach-Object InnerText)
     if (Compare-Object @($params.releaseTestIps) $ips) { throw 'La barrera de homologación tiene IPs distintas' }
-    return @{ policy=$xml; guard=$guard; etag=$global.etag }
+    $hashes.Add("api:$(Get-PolicyHash $global.value.properties.value)")
+    return @{ policy=$xml; guard=$guard; etag=$global.etag; policySha256=(Get-PolicyHash ($hashes -join [char]10)) }
+}
+
+function Assert-RollbackRehearsal {
+    param([hashtable]$Saved)
+    $rehearsal = $Saved['rollbackRehearsal']
+    if (-not $rehearsal -or $rehearsal.forward -notmatch '^h6-[a-f0-9]{32}$' -or
+        $rehearsal.backward -notmatch '^h6-[a-f0-9]{32}$' -or $rehearsal.forward -eq $rehearsal.backward) {
+        throw 'Falta un ensayo de reversión registrado en Azure'
+    }
+    $testApi = 'g6-h6-rollback-check'
+    $uri = "$armBase/apis/$testApi"
+    $current = (Invoke-ApimArm $uri).value.properties
+    $forward = (Invoke-ApimArm "$uri/releases/$($rehearsal.forward)").value.properties
+    $backward = (Invoke-ApimArm "$uri/releases/$($rehearsal.backward)").value.properties
+    if ($current.apiRevision -ne '1' -or $forward.apiId -ine "$apimPath/apis/$testApi;rev=2" -or
+        $backward.apiId -ine "$apimPath/apis/$testApi;rev=1" -or
+        [DateTimeOffset]::Parse($forward.createdDateTime) -ge [DateTimeOffset]::Parse($backward.createdDateTime) -or
+        [DateTimeOffset]::Parse($backward.createdDateTime) -lt [DateTimeOffset]::UtcNow.AddHours(-24)) {
+        throw 'ARM no corrobora la transición y reversión del ensayo'
+    }
 }
 
 function Assert-Receipt {
     if (-not $TestReceipt) { throw 'Falta el comprobante de certificación real de la revisión' }
-    $receipt = Get-Content -LiteralPath $TestReceipt -Raw | ConvertFrom-Json -AsHashtable
-    if ($receipt.revision -ne $revision -or $receipt.operationSetSha256 -ne $manifest.operationSetSha256 -or
-        $receipt.gatewayDigest -ne $params.expectedGatewayDigest -or $receipt.environment -ne 'azure-chile') {
-        throw 'La certificación corresponde a otro conjunto o entorno'
-    }
-    $captured = [DateTimeOffset]::Parse([string]$receipt.capturedAtUtc)
-    if ($captured -gt [DateTimeOffset]::UtcNow -or $captured -lt [DateTimeOffset]::UtcNow.AddHours(-24)) {
-        throw 'La certificación está vencida'
-    }
-    $expected = @($manifest.operations | ForEach-Object operationId)
-    $passing = @($receipt.operations | Where-Object { $_.result -eq 'PASS' -and $_.evidenceRef } | ForEach-Object operationId)
-    if ($passing.Count -ne $expected.Count -or (Compare-Object $expected $passing)) {
-        throw 'Falta certificación real de una o más operaciones'
-    }
-    $receiptByOperation = @{}
-    foreach ($item in $receipt.operations) { $receiptByOperation.Add($item.operationId, $item) }
-    foreach ($operation in $manifest.operations) {
-        $actors = @()
-        if ($operation.authSchemes -contains 'userBearer') { $actors += 'userBearer' }
-        if ($operation.authSchemes -contains 'serviceBearer') {
-            $actors += @($operation.allowedClients | ForEach-Object { "serviceBearer:$_" })
-        }
-        if ($actors.Count -gt 0 -and (Compare-Object $actors @($receiptByOperation[$operation.operationId].actors))) {
-            throw "Certificación incompleta de identidades: $($operation.operationId)"
-        }
-    }
-    foreach ($control in @('jwt','roles','scopes','g5','cors','correlation','429','multipart','exports','internalExcluded','gatewayConnectivity','telemetry','rollback')) {
-        if ($control -eq 'g5' -and -not $manifest.g5Flag) { continue }
-        if ($receipt.controls[$control].result -ne 'PASS' -or -not $receipt.controls[$control].evidenceRef) {
-            throw "Falta evidencia real de $control"
-        }
-    }
+    $workspace = Invoke-AzCommand @('monitor','log-analytics','workspace','show','--subscription',"$SubscriptionId",
+                                    '-g',$group,'-n','law-g6-apim-chile','--query','customerId','-o','tsv')
+    $monitorToken = Invoke-AzCommand @('account','get-access-token','--subscription',"$SubscriptionId",
+                                      '--resource','https://api.loganalytics.io','--query','accessToken','-o','tsv')
+    $monitorToken | node (Join-Path $root 'tests/verificar-certificacion.mjs') $manifestPath $TestReceipt $StateFile $ParametersFile $workspace
+    if ($LASTEXITCODE) { throw 'Azure Monitor no corroboró la certificación de toda la revisión' }
 }
 
 $armToken = Invoke-AzCommand @('account','get-access-token','--subscription',"$SubscriptionId",'--resource','https://management.azure.com/','--query','accessToken','-o','tsv')
@@ -178,7 +197,7 @@ if ($Action -eq 'Rollback') {
     }
     if ((Invoke-ApimArm $apiUrl).value.properties.apiRevision -ne $revision) { throw 'La revisión objetivo no recibe el tráfico actual' }
     Set-ApiPolicy -Xml $saved.restrictedPolicy -ETag '*'
-    Set-CurrentRevision $saved.previous
+    [void](Set-CurrentRevision $saved.previous)
     Write-Output "Revisión anterior restaurada: $($saved.previous)"
     return
 }
@@ -230,18 +249,30 @@ if ($Action -eq 'Stage') {
         throw 'La ruta base no coincide o la revisión objetivo ya es actual'
     }
     $existing = Invoke-ApimArm $revisionUrl -AllowMissing
-    if ($existing) { throw 'La revisión existe. Selecciona un número nuevo para mantener la revisión anterior intacta' }
-    [void](Invoke-AzCommand @('apim','api','revision','create','--subscription',"$SubscriptionId",'--resource-group',$group,'--service-name',$apimName,'--api-id',$apiId,'--api-revision',$revision,'-o','none'))
-    $ipNodes = ($params.releaseTestIps | ForEach-Object { "<address>$_</address>" }) -join ''
-    $shield = '<policies><inbound><ip-filter action="allow">' + $ipNodes + '</ip-filter><base /></inbound><backend><base /></backend><outbound><base /></outbound><on-error><base /></on-error></policies>'
-    $clonedPolicy = Invoke-ApimArm "$revisionUrl/policies/policy?format=rawxml" -AllowMissing
-    $clonedETag = if ($clonedPolicy) { $clonedPolicy.etag } else { '' }
-    Set-ApiPolicy -Xml $shield -ETag $clonedETag
+    if ($existing) {
+        if ($existing.value.properties['isCurrent'] -or $existing.value.properties.path -ne 'api/v1' -or
+            $existing.value.properties.serviceUrl -ne $params.gatewayBackendUrl) {
+            throw 'La revisión existente no se puede reutilizar'
+        }
+        [xml]$existingPolicy = (Invoke-ApimArm "$revisionUrl/policies/policy?format=rawxml").value.properties.value
+        $existingGuard = $existingPolicy.SelectSingleNode('/policies/inbound/*[1][self::ip-filter and @action="allow"]')
+        if (-not $existingGuard -or (Compare-Object @($params.releaseTestIps) @($existingGuard.SelectNodes('address') | ForEach-Object InnerText))) {
+            throw 'La revisión existente no coincide con la protección aprobada'
+        }
+    } else {
+        [void](Invoke-AzCommand @('apim','api','revision','create','--subscription',"$SubscriptionId",'--resource-group',$group,'--service-name',$apimName,'--api-id',$apiId,'--api-revision',$revision,'-o','none'))
+        $ipNodes = ($params.releaseTestIps | ForEach-Object { "<address>$_</address>" }) -join ''
+        $shield = '<policies><inbound><ip-filter action="allow">' + $ipNodes + '</ip-filter><base /></inbound><backend><base /></backend><outbound><base /></outbound><on-error><base /></on-error></policies>'
+        $clonedPolicy = Invoke-ApimArm "$revisionUrl/policies/policy?format=rawxml" -AllowMissing
+        $clonedETag = if ($clonedPolicy) { $clonedPolicy.etag } else { '' }
+        Set-ApiPolicy -Xml $shield -ETag $clonedETag
+    }
 
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('g6-apim-' + [guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Path $temp | Out-Null
     $template = Join-Path $temp 'main.json'
     $armParams = Join-Path $temp 'parameters.json'
+    $importPath = Join-Path $temp 'apim-import.json'
     try {
         [void](Invoke-AzCommand @('bicep','build','--file',(Join-Path $root 'main.bicep'),'--outfile',$template))
         $verifier = @('--mode','release-structure','--template',$template,'--filtered-openapi',$openApiPath,
@@ -255,7 +286,9 @@ if ($Action -eq 'Stage') {
             if ($params.ContainsKey($key)) { $values[$key] = @{ value=$params[$key] } }
         }
         $values.releaseManifest = @{value=$manifest}
-        $values.releaseOpenApi = @{value=(Get-Content -LiteralPath $compactPath -Raw | ConvertFrom-Json -AsHashtable)}
+        python (Join-Path $root 'export-apim-openapi.py') --input $compactPath --output $importPath --revision-title "G6 Productos y Ofertas"
+        if ($LASTEXITCODE) { throw 'No se pudo adaptar el contrato aprobado para el importador de APIM' }
+        $values.releaseOpenApi = @{value=(Get-Content -LiteralPath $importPath -Raw | ConvertFrom-Json -AsHashtable)}
         $values.apimName = @{value=$apimName}
         @{ '$schema'='https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'; contentVersion='1.0.0.0'; parameters=$values } |
             ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $armParams -Encoding utf8NoBOM
@@ -263,28 +296,64 @@ if ($Action -eq 'Stage') {
         [void](Invoke-AzCommand (@('deployment','group','validate') + $deploy))
         [void](Invoke-AzCommand (@('deployment','group','create','--mode','Incremental','--name',"g6-apim-revision-$revision") + $deploy))
     } finally {
-        foreach ($file in @($template,$armParams)) { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
+        foreach ($file in @($template,$armParams,$importPath)) { if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file } }
         if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp }
     }
     $verified = Assert-Staged
-    @{ apimPath=$apimPath; target=$revisionId; previous="$apiId;rev=$baseRevision"; restrictedPolicy=$verified.policy.OuterXml } |
+    @{ apimPath=$apimPath; target=$revisionId; previous="$apiId;rev=$baseRevision"; restrictedPolicy=$verified.policy.OuterXml
+        stagedAtUtc=[DateTimeOffset]::UtcNow.ToString('o'); policySha256=$verified.policySha256
+        operationSetSha256=$manifest.operationSetSha256; gatewayDigest=$params.expectedGatewayDigest
+    } |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $StateFile -Encoding utf8NoBOM
     Write-Output "El conjunto completo quedó en la revisión protegida $revision. La revisión actual es $baseRevision."
     return
 }
 
-Assert-Receipt
 $saved = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json -AsHashtable
 $currentRev = (Invoke-ApimArm $apiUrl).value.properties.apiRevision
 if ($saved.apimPath -ne $apimPath -or $saved.target -ne $revisionId -or $saved.previous -ne "$apiId;rev=$currentRev") {
     throw 'El estado vigente difiere del registro de reversión'
 }
+if ($Action -eq 'RehearseRollback') {
+    $testApi = 'g6-h6-rollback-check'
+    $uri = "$armBase/apis/$testApi"
+    $rehearsalApi = Invoke-ApimArm $uri -AllowMissing
+    if (-not $rehearsalApi) {
+        [void](Invoke-ApimArm $uri 'PUT' @{properties=@{
+            displayName='G6 H6 rollback rehearsal'; path='h6-rollback-verification'; protocols=@('https')
+            subscriptionRequired=$true
+        }})
+    }
+    if ((Invoke-ApimArm $uri).value.properties.path -ne 'h6-rollback-verification' -or
+        @((Invoke-ApimArm "$uri/operations").value.value).Count -gt 0) {
+        throw 'El API de ensayo de rollback tiene operaciones o ruta inesperadas'
+    }
+    $testRevision = Invoke-ApimArm "$uri;rev=2" -AllowMissing
+    if (-not $testRevision) {
+        [void](Invoke-AzCommand @('apim','api','revision','create','--subscription',"$SubscriptionId",
+            '--resource-group',$group,'--service-name',$apimName,'--api-id',$testApi,'--api-revision','2','-o','none'))
+    }
+    if (@((Invoke-ApimArm "$uri;rev=2/operations").value.value).Count -gt 0) {
+        throw 'La revisión del ensayo de rollback tiene operaciones'
+    }
+    $forward = Set-CurrentRevision "$testApi;rev=2" $testApi
+    $backward = Set-CurrentRevision "$testApi;rev=1" $testApi
+    $saved.rollbackRehearsal = @{forward=$forward;backward=$backward}
+    Assert-RollbackRehearsal $saved
+    $saved | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $StateFile -Encoding utf8NoBOM
+    Write-Output "Azure confirma la transición y reversión aislada: $forward / $backward."
+    return
+}
+
 $ready = Assert-Staged
+if ($ready.policySha256 -cne $saved.policySha256) { throw 'Las políticas cambiaron después del Stage' }
+Assert-RollbackRehearsal $saved
+Assert-Receipt
 $restricted = $ready.policy.OuterXml
 $gate = $ready.guard
 [void]$gate.ParentNode.RemoveChild($gate)
 try {
-    Set-CurrentRevision $revisionId
+    [void](Set-CurrentRevision $revisionId)
     Set-ApiPolicy -Xml $ready.policy.OuterXml -ETag $ready.etag
     $sample = $manifest.operations | Where-Object { $_.method -ceq 'GET' -and $_.secured -and $_.path -notmatch '[{}]' } | Select-Object -First 1
     if (-not $sample) { throw 'No hay una lectura protegida para verificar la publicación' }
@@ -295,7 +364,7 @@ try {
     $failure = $_
     Set-ApiPolicy -Xml $restricted -ETag '*'
     if ((Invoke-ApimArm $apiUrl).value.properties.apiRevision -eq $revision) {
-        Set-CurrentRevision $saved.previous
+        [void](Set-CurrentRevision $saved.previous)
     }
     throw $failure
 }

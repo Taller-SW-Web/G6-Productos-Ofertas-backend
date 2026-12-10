@@ -57,9 +57,18 @@ def main() -> None:
         default=Path(__file__).resolve().parent / "openapi" / "gateway-filtered.compact.json",
     )
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--revision-title",
+        help="Mantiene los metadatos inmutables de una revisión protegida.",
+    )
     args = parser.parse_args()
     spec = json.loads(args.input.read_text(encoding="utf-8"))
     normalized = normalize_oas_for_apim(spec)
+    if args.revision_title:
+        normalized["info"] = {
+            "title": args.revision_title,
+            "version": normalized["info"]["version"],
+        }
     args.output.write_text(json.dumps(normalized, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"Exportado OpenAPI 3.0.3 compatible con APIM: {args.output}")
 

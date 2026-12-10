@@ -782,6 +782,14 @@ def filter_spec(
             "excludedOperations": sorted(excluded_operations, key=lambda x: (x["operationId"], x["reason"])),
         },
         "privateOperationIds": sorted(private_ids),
+        "privateOperations": [
+            {
+                "operationId": operation_id,
+                "path": operation_index[operation_id][0],
+                "method": operation_index[operation_id][1].upper(),
+            }
+            for operation_id in sorted(private_ids)
+        ],
         "excludedUncontractedLegacyOperationIds": sorted(uncontracted),
         "operations": emitted_operations,
         "operationSetSha256": operation_set_hash,
