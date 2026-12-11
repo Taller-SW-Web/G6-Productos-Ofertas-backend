@@ -35,6 +35,21 @@ def resolve_arm_variable(variables: dict, value: object, *, label: str) -> dict:
     return current
 
 
+def resolve_release_input(variables: dict, label: str, parameter: str, artifact: dict, *, official: bool) -> dict:
+    expression = variables.get(label)
+    choice = re.fullmatch(
+        rf"\[if\(variables\('officialRelease'\), parameters\('{parameter}'\), variables\('([^']+)'\)\)\]",
+        str(expression),
+    )
+    if choice:
+        if official:
+            return artifact
+        expression = f"[variables('{choice[1]}')]"
+    elif official:
+        raise ValueError(f"{label} no consume el parámetro de la revisión oficial")
+    return resolve_arm_variable(variables, expression, label=label)
+
+
 def load_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -47,6 +62,7 @@ def validate(
     expected_gateway_sha,
     *,
     g5_authorized=False,
+    official=False,
 ):
     FILTER.validate_artifact_pair(filtered, manifest)
     filter_metadata = filtered.get("x-apim-filter", {})
@@ -65,15 +81,25 @@ def validate(
         raise ValueError("operationPolicies no es un recurso policy de operación APIM")
     if policy.get("copy", {}).get("count") != "[length(variables('authorizedOperations'))]":
         raise ValueError("El bucle de políticas no está ligado a authorizedOperations")
-    expected_name = "[format('{0}/{1}/{2}/policy', parameters('apimName'), parameters('candidateApiName'), variables('authorizedOperations')[copyIndex()].apimOperationId)]"
+    api_variable = "variables('apiResourceName')" if "apiResourceName" in variables else "parameters('candidateApiName')"
+    expected_name = "[format('{0}/{1}/{2}/policy', parameters('apimName'), " + api_variable + ", variables('authorizedOperations')[copyIndex()].apimOperationId)]"
     if policy.get("name") != expected_name:
         raise ValueError("La jerarquía ARM de policy no usa APIM/API/apimOperationId/policy sobre authorizedOperations")
     required_dependencies = {"api", "openIdNamedValue", "issuerNamedValue", "audienceNamedValue"}
     if not required_dependencies.issubset(set(policy.get("dependsOn", []))):
         raise ValueError("Faltan dependencias de API o named values en las políticas")
 
-    manifest_expression = variables.get("operationsManifest")
-    compiled_manifest = resolve_arm_variable(variables, manifest_expression, label="operationsManifest")
+    compiled_manifest = resolve_release_input(variables, "operationsManifest", "releaseManifest", manifest, official=official)
+    if official:
+        expected_api_name = "[if(variables('officialRelease'), format('g6-productos-ofertas;rev={0}', parameters('releaseRevision')), parameters('candidateApiName'))]"
+        expected_path = "[if(variables('officialRelease'), 'api/v1', parameters('candidateApiPath'))]"
+        if variables.get("apiResourceName") != expected_api_name or variables.get("apiPath") != expected_path:
+            raise ValueError("El ARM no fija api/v1 sobre una revisión oficial")
+        if resources.get("api", {}).get("properties", {}).get("path") != "[variables('apiPath')]":
+            raise ValueError("El ARM no usa la ruta oficial calculada")
+        shield = resources.get("apiPolicy", {}).get("properties", {}).get("value", "")
+        if "variables('releaseAccess')" not in shield or "ip-filter" not in variables.get("releaseAccess", ""):
+            raise ValueError("El ARM no conserva la barrera de homologación")
     if compiled_manifest != manifest:
         raise ValueError("El manifiesto compilado no corresponde al artefacto suministrado")
     if not manifest.get("operations"):
@@ -100,16 +126,12 @@ def validate(
         raise ValueError("El recurso API en ARM debe consumir variables('fixedFilteredOpenApi') fijado")
     if variables.get("fixedFilteredOpenApi") != "[string(variables('fixedFilteredOpenApiObject'))]":
         raise ValueError("fixedFilteredOpenApi debe serializar fixedFilteredOpenApiObject")
-    compiled_openapi = resolve_arm_variable(
-        variables,
-        variables.get("fixedFilteredOpenApiObject"),
-        label="fixedFilteredOpenApiObject",
-    )
+    compiled_openapi = resolve_release_input(variables, "fixedFilteredOpenApiObject", "releaseOpenApi", filtered, official=official)
     if FILTER.canonical_sha256(compiled_openapi) != manifest.get("filteredOpenApiCanonicalSha256"):
         raise ValueError("El OpenAPI embebido en ARM (fixedFilteredOpenApiObject) no coincide con el SHA canónico del manifiesto")
     if compiled_openapi != filtered:
         raise ValueError("El OpenAPI embebido en ARM no coincide exactamente con gateway-filtered.json")
-    if set(manifest.get("excludedUncontractedLegacyOperationIds", [])) != set(FILTER.LEGACY_UNCONTRACTED):
+    if not official and set(manifest.get("excludedUncontractedLegacyOperationIds", [])) != set(FILTER.LEGACY_UNCONTRACTED):
         raise ValueError("Las exclusiones legacy de Pricing no corresponden al contrato")
     if len(filtered.get("paths", {})) == 0:
         raise ValueError("El OpenAPI filtrado está vacío")
@@ -166,12 +188,12 @@ def validate_source_artifacts(
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--template", type=Path, required=True)
-    parser.add_argument("--source-openapi", type=Path, required=True)
-    parser.add_argument("--gateway-routes", type=Path, required=True)
-    parser.add_argument("--g5-routes", type=Path, required=True)
+    parser.add_argument("--source-openapi", type=Path)
+    parser.add_argument("--gateway-routes", type=Path)
+    parser.add_argument("--g5-routes", type=Path)
     parser.add_argument("--expected-docs-sha", required=True)
     parser.add_argument("--expected-gateway-sha", required=True)
-    parser.add_argument("--mode", choices=("effective", "candidate"), default="effective")
+    parser.add_argument("--mode", choices=("effective", "candidate", "release-structure"), default="effective")
     parser.add_argument("--security-profile", default="UNSPECIFIED")
     parser.add_argument("--enabled-providers", nargs="*", default=[])
     parser.add_argument("--authorized-public-allowlist", nargs="*", default=[])
@@ -184,6 +206,13 @@ def main():
     args = parser.parse_args()
     filtered = load_json(args.filtered_openapi)
     manifest = load_json(args.manifest)
+    if args.mode == "release-structure":
+        count = validate(load_json(args.template), filtered, manifest, args.expected_docs_sha,
+                         args.expected_gateway_sha, g5_authorized=args.g5_authorized, official=True)
+        print(f"ARM de revisión oficial: {count} operaciones; estructura verificada")
+        return
+    if not (args.source_openapi and args.gateway_routes and args.g5_routes):
+        parser.error("El modo histórico requiere las tres fuentes del artefacto")
     validate_source_artifacts(
         args.source_openapi,
         args.gateway_routes,

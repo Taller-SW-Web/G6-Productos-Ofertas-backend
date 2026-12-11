@@ -19,7 +19,11 @@ param(
     [string]$Location = "chilecentral",
     [string]$AppInsightsName = "appi-g6-apim-chile",
     [string]$ExpectedDocsSha = "5f30802129ba4bbc0674dcc5878f10065f443118",
-    [string]$ExpectedGatewaySha = "097dac1bf4a8dcf5c6e799742d2df340f6d893d5"
+    [string]$ExpectedGatewaySha = "097dac1bf4a8dcf5c6e799742d2df340f6d893d5",
+    [ValidateSet("Check", "Stage", "VerifyStage", "Promote", "Rollback", "RehearseRollback")][string]$OfficialAction,
+    [string]$ArtifactsDirectory,
+    [string]$ReleaseStateFile,
+    [string]$TestReceipt
 )
 
 Set-StrictMode -Version Latest
@@ -29,7 +33,21 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $apimRoot = Split-Path -Parent $scriptDir
 $bicepFile = Join-Path $apimRoot "main.bicep"
 
+if ($OfficialAction) {
+    if (-not $ArtifactsDirectory -or -not $ReleaseStateFile) {
+        throw "El despliegue oficial requiere ArtifactsDirectory y ReleaseStateFile."
+    }
+    $releaseOptions = @{
+        Action=$OfficialAction; SubscriptionId=$SubscriptionId; ParametersFile=$ParametersFile
+        ArtifactsDirectory=$ArtifactsDirectory; GatewaySha=$ExpectedGatewaySha; DocsSha=$ExpectedDocsSha
+        StateFile=$ReleaseStateFile; TestReceipt=$TestReceipt
+    }
+    & (Join-Path $scriptDir "Publicar-Revision.ps1") @releaseOptions
+    return
+}
+
 az account set --subscription $SubscriptionId
+if ($LASTEXITCODE) { throw "No se pudo seleccionar la suscripción de Azure." }
 
 # Verificar soft-delete previo antes de recrear
 $deleted = az apim deletedservice list --query "[?name=='$ApimName']" -o json | ConvertFrom-Json
@@ -44,6 +62,7 @@ python (Join-Path $apimRoot "validate-parameters.py") $ParametersFile `
     --manifest (Join-Path $apimRoot "openapi\operation-security.json") `
     --expected-docs-sha $ExpectedDocsSha `
     --expected-gateway-sha $ExpectedGatewaySha
+if ($LASTEXITCODE) { throw "La validación de APIM falló." }
 
 $deploymentName = "apim-g6-$DeploymentStage-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 Write-Host "[Desplegar-APIM] Ejecutando Bicep deployment '$deploymentName'..."
@@ -54,6 +73,7 @@ az deployment group create `
     --parameters "@$ParametersFile" `
     --parameters deploymentStage=$DeploymentStage `
     -o json
+if ($LASTEXITCODE) { throw "El despliegue de APIM falló." }
 
 $principalId = az apim show -g $ResourceGroup -n $ApimName --query identity.principalId -o tsv
 $appInsightsId = az monitor app-insights component show -g $ResourceGroup -a $AppInsightsName --query id -o tsv

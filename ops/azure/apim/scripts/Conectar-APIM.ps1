@@ -18,13 +18,18 @@ param(
     [string]$GatewayAppName = "api-gateway",
     [string]$ApiId = "g6-productos-ofertas",
     [string]$RollbackFile = "$env:TEMP\api-gateway-ip-restrictions-rollback.json",
-    [switch]$RollbackOnly
+    [switch]$RollbackOnly,
+    [switch]$ApplyGatewayRestrictions
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+if (-not $RollbackOnly -and -not $ApplyGatewayRestrictions) {
+    throw "El despliegue oficial preserva el Gateway directo. Usa Publicar-Revision.ps1 para publicar en APIM."
+}
 az account set --subscription $SubscriptionId
+if ($LASTEXITCODE) { throw "No se pudo seleccionar la suscripción de Azure." }
 
 function Restore-GatewayIpRestrictions {
     param([string]$Rg, [string]$App, [array]$Rules)

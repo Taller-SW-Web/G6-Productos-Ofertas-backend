@@ -169,6 +169,124 @@ class FilterOpenApiTests(unittest.TestCase):
             FILTER.filter_spec(collision_source, registry, self.g5_routes, False, "d", "g")
 
 
+    def test_proxy_discovers_extra_registries_in_both_runtime_profiles(self):
+        route = """{
+            method: 'GET',
+            path: '/api/v1/ejemplo',
+            operationId: 'OPERATION',
+            service: 'catalog-svc',
+            security: ['serviceBearer'],
+            scope: 'catalogo:leer',
+            audience: 'api-productos',
+            clients: ['modulo-marketplace'],
+            introspection: false,
+            requestTypes: [],
+        }"""
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            for name in ("base", "g5", "h6"):
+                (directory / f"{name}.ts").write_text(
+                    "const OTHER = ['otro registro'];\n"
+                    f"export const {name.upper()}: readonly ContractRoute[] = [" +
+                    route.replace("OPERATION", name) + "];",
+                    encoding="utf-8",
+                )
+            proxy = directory / "gateway-proxy.ts"
+            proxy.write_text(
+                "import { BASE } from './base.js';\n"
+                "import { G5 } from './g5.js';\n"
+                "import { H6, OTHER } from './h6.js';\n"
+                "const routes = [...BASE, ...H6].sort(order);\n"
+                "const routesWithG5H5 = [...BASE, ...G5, ...H6].sort(order);\n",
+                encoding="utf-8",
+            )
+            base, overlay = FILTER.read_proxy_registries(proxy)
+            self.assertEqual([op["operationId"] for op in base], ["base", "h6"])
+            self.assertEqual([op["operationId"] for op in overlay], ["g5"])
+            self.assertEqual(overlay[0]["gatewaySecurity"]["clients"], ["modulo-marketplace"])
+            proxy.write_text(proxy.read_text(encoding="utf-8").replace(
+                "[...BASE, ...G5, ...H6]", "[...BASE, ...G5]"
+            ), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "preservar los registros base"):
+                FILTER.read_proxy_registries(proxy)
+
+    def test_release_audit_includes_pricing_and_blocks_incomplete_publication(self):
+        pricing = "obtenerDefinicionPrecioProductoAdministracion"
+        self.source["paths"]["/precios"] = {"get": {
+            "operationId": pricing,
+            "x-status": "provisional-internal",
+            "security": [{"userBearer": []}],
+        }}
+        route = {
+            "operationId": pricing,
+            "method": "GET",
+            "path": "/api/v1/precios",
+            "service": "pricing-svc",
+            "gatewaySecurity": {
+                "schemes": ["userBearer"],
+                "roles": ["GESTOR_COMERCIAL"],
+                "scopes": [],
+                "audience": None,
+                "clients": [],
+                "introspection": False,
+                "requestTypes": [],
+            },
+        }
+        options = {
+            "security_profile": "G7_AUTHENTICATED",
+            "enabled_providers": ["pricing-svc"],
+            "require_gateway_parity": True,
+        }
+        _, manifest = FILTER.filter_spec(self.source, [route], [], False, "docs", "gateway", **options)
+        self.assertEqual([operation["operationId"] for operation in manifest["operations"]], [pricing])
+        self.assertEqual(
+            manifest["gatewayParity"]["discrepancies"][pricing], ["PRICING_CONTRACT_APPROVAL_PENDING"]
+        )
+        with self.assertRaisesRegex(ValueError, "PRICING_CONTRACT_APPROVAL_PENDING"):
+            FILTER.filter_spec(self.source, [route], [], False, "docs", "gateway", effective_publish=True, **options)
+
+        self.source["paths"]["/precios"]["get"]["x-status"] = "approved-g6"
+        route["gatewaySecurity"]["requestTypes"] = ["multipart/form-data"]
+        with self.assertRaisesRegex(ValueError, "requestTypes"):
+            FILTER.filter_spec(self.source, [route], [], False, "docs", "gateway", effective_publish=True, **options)
+
+        route["gatewaySecurity"]["requestTypes"] = []
+        _, manifest = FILTER.filter_spec(
+            self.source, [route], [], False, "docs", "gateway", effective_publish=True, **options
+        )
+        self.assertTrue(manifest["effectivePublication"]["authorized"])
+
+    def test_g5_inventory_records_flag_without_asserting_grants(self):
+        route = {**self.g5_routes[0], "service": "promotions-svc", "gatewaySecurity": {
+            "schemes": ["serviceBearer"],
+            "roles": [],
+            "scopes": ["cupones:consumir"],
+            "audience": "api-productos",
+            "clients": ["modulo-ventas"],
+            "introspection": False,
+            "requestTypes": [],
+        }}
+        _, manifest = FILTER.filter_spec(
+            self.source, [], [route], True, "docs", "gateway", require_gateway_parity=True
+        )
+        self.assertFalse(manifest["g5Authorized"])
+        self.assertEqual(manifest["operations"][0]["operationId"], "g5-operacion")
+        self.assertFalse(manifest["operations"][0]["environmentEnabled"])
+        with self.assertRaisesRegex(ValueError, "g5-authorized"):
+            FILTER.filter_spec(self.source, [], [route], True, "docs", "gateway",
+                               require_gateway_parity=True, effective_publish=True)
+
+    def test_policy_uses_gateway_claims_for_technical_identity(self):
+        root = ElementTree.parse(ROOT / "policies" / "operation-secured.xml")
+        policy = root.find(".//set-variable[@name='authDenialReason']").attrib["value"]
+        self.assertIn('jwt.Claims.ContainsKey("scope")', policy)
+        self.assertIn("scopeValues.Length != 1", policy)
+        self.assertIn("scopeValues[0].Split(new[] {' '}", policy)
+        self.assertIn("var clientId = jwt.Subject", policy)
+        for alias in ('"client_id"', '"azp"', '"scp"'):
+            self.assertNotIn(alias, policy)
+
+
 class ApimPolicyTests(unittest.TestCase):
     def setUp(self):
         from datetime import datetime, timezone
@@ -353,6 +471,28 @@ class ApimPolicyTests(unittest.TestCase):
                 expected_gateway_sha=EXPECTED_GATEWAY_SHA,
             )
 
+    def test_official_revision_needs_full_coverage_and_operational_review(self):
+        parameters = {
+            "releaseRevision": "2", "releaseTestIps": ["8.8.8.8"],
+            "reuseExistingApim": True, "environmentTier": "production", "deploymentStage": "effective",
+            "expectedGatewayDigest": "sha256:" + "1" * 64, "expectedGatewayRevision": "api-gateway--0000009",
+            "g7RegistrationAnnotationsReviewed": True,
+        }
+        manifest = {
+            "gatewayParity": {"discrepancies": {}, "g7RegistrationAnnotations": ["leer"]},
+            "gatewayStaticRegistry": {"baseOperationCount": 1, "g5OverlayCount": 4},
+            "operations": [{"operationId": "leer", "environmentEnabled": True}],
+            "g5Flag": False,
+            "privateOperationIds": ["privada"],
+        }
+        PARAMS.validate_official_revision(parameters, manifest)
+        for invalid in ({"releaseTestIps": ["0.0.0.0"]}, {"releaseRevision": "1"},
+                        {"reuseExistingApim": False}, {"g7RegistrationAnnotationsReviewed": False}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                PARAMS.validate_official_revision({**parameters, **invalid}, manifest)
+        with self.assertRaisesRegex(ValueError, "inventario habilitado completo"):
+            PARAMS.validate_official_revision(parameters, {**manifest, "operations": []})
+
     def test_policies_are_valid_xml_and_keep_security_and_retry_controls(self):
         api_policy = (ROOT / "policies" / "api.xml").read_text(encoding="utf-8")
         secured_policy = (ROOT / "policies" / "operation-secured.xml").read_text(encoding="utf-8")
@@ -373,7 +513,7 @@ class ApimPolicyTests(unittest.TestCase):
         root = ElementTree.fromstring(api_policy)
         on_error = root.find("./on-error")
         self.assertIsNotNone(on_error)
-        when_node = on_error.find("./choose/when")
+        when_node = next((node for node in on_error.findall("./choose/when") if node.find("set-body") is not None), None)
         self.assertIsNotNone(when_node)
         condition = when_node.attrib.get("condition", "")
         # Debe filtrar estrictamente por Source == "validate-jwt" y StatusCode == 401
@@ -429,7 +569,7 @@ class ApimPolicyTests(unittest.TestCase):
         self.assertIn('context.Variables["errorCorrelationId"]', body_text)
 
         # 4) No transforma 403, 429 ni otros errores ajenos a validate-jwt
-        when_nodes = on_error.findall("./choose/when")
+        when_nodes = [node for node in on_error.findall("./choose/when") if node.find("set-body") is not None]
         self.assertEqual(len(when_nodes), 1)
         cond = when_nodes[0].attrib.get("condition", "")
         self.assertIn('context.LastError.Source == "validate-jwt"', cond)
@@ -448,11 +588,12 @@ class ApimPolicyTests(unittest.TestCase):
     def test_candidate_api_and_named_values_do_not_use_operational_ids(self):
         bicep = (ROOT / "main.bicep").read_text(encoding="utf-8")
         secured = (ROOT / "policies" / "operation-secured.xml").read_text(encoding="utf-8")
-        self.assertIn("name: '${apimName}/${candidateApiName}'", bicep)
-        self.assertIn("path: candidateApiPath", bicep)
+        self.assertIn("name: '${apimName}/${apiResourceName}'", bicep)
+        self.assertIn("path: apiPath", bicep)
+        self.assertIn(" : candidateApiPath", bicep)
         self.assertNotIn("name: '${apimName}/g6-productos-ofertas'", bicep)
         for name in ("g7-openid-config-url", "g7-issuer", "g7-audience"):
-            self.assertIn(f"g6-h5-candidate-{name}", bicep)
+            self.assertIn(f"${{releaseNamespace}}-{name}", bicep)
         self.assertIn("{{g6-h5-candidate-g7-openid-config-url}}", secured)
         self.assertIn("{{g6-h5-candidate-g7-issuer}}", secured)
 
@@ -460,7 +601,7 @@ class ApimPolicyTests(unittest.TestCase):
         bicep = (ROOT / "main.bicep").read_text(encoding="utf-8")
         self.assertIn("Microsoft.ApiManagement/service/loggers@2022-08-01", bicep)
         logger_block = bicep.split("resource applicationInsightsLogger", 1)[1].split("resource apiDiagnostics", 1)[0]
-        self.assertIn("name: '${apimName}/g6-h5-candidate-applicationinsights'", logger_block)
+        self.assertIn("name: '${apimName}/${releaseNamespace}-applicationinsights'", logger_block)
         self.assertIn("apim", logger_block)
         self.assertIn("existingApim", logger_block)
         self.assertIn("loggerType: 'applicationInsights'", bicep)
@@ -579,7 +720,8 @@ class ApimPolicyTests(unittest.TestCase):
         api_policy = (ROOT / "policies" / "api.xml").read_text(encoding="utf-8")
         self.assertNotIn("rewrite-uri", api_policy)
         bicep = (ROOT / "main.bicep").read_text(encoding="utf-8")
-        self.assertIn("path: candidateApiPath", bicep)
+        self.assertIn("path: apiPath", bicep)
+        self.assertIn(" : candidateApiPath", bicep)
 
 
 class CompiledArmTests(unittest.TestCase):
@@ -686,6 +828,18 @@ class CompiledArmTests(unittest.TestCase):
             len(self.manifest["operations"]),
         )
 
+    def test_official_arm_selects_runtime_artifacts_and_restricted_revision(self):
+        self.assertEqual(
+            ARM.validate(self.template, self.filtered, self.manifest,
+                         EXPECTED_DOCS_SHA, EXPECTED_GATEWAY_SHA, g5_authorized=True, official=True),
+            len(self.manifest["operations"]),
+        )
+        unsafe = copy.deepcopy(self.template)
+        unsafe["variables"]["releaseAccess"] = ""
+        with self.assertRaisesRegex(ValueError, "barrera de homologación"):
+            ARM.validate(unsafe, self.filtered, self.manifest,
+                         EXPECTED_DOCS_SHA, EXPECTED_GATEWAY_SHA, g5_authorized=True, official=True)
+
     def test_compiled_arm_rejects_wrong_policy_hierarchy_or_dependencies(self):
         for change in ("name", "dependsOn"):
             mutated = copy.deepcopy(self.template)
@@ -705,7 +859,7 @@ class CompiledArmTests(unittest.TestCase):
 
     def test_compiled_arm_rejects_stale_manifest_or_private_route_leak(self):
         stale = copy.deepcopy(self.template)
-        symbol = stale["variables"]["operationsManifest"][len("[variables('") : -3]
+        symbol = stale["variables"]["operationsManifest"].split("variables('")[-1].split("'")[0]
         stale["variables"][symbol]["operations"][0]["operationId"] = "operacion-obsoleta"
         with self.assertRaisesRegex(ValueError, "manifiesto compilado"):
             ARM.validate(
@@ -1087,7 +1241,7 @@ class ApimClosureRequirementsTests(unittest.TestCase):
         self.assertIn("param reuseExistingApim bool", bicep_text)
         self.assertIn("param environmentTier string", bicep_text)
         self.assertIn("param rateProfiles object\n", bicep_text)
-        self.assertIn("var fixedFilteredOpenApiObject = loadJsonContent('./openapi/gateway-filtered.compact.json')", bicep_text)
+        self.assertIn("var fixedFilteredOpenApiObject = officialRelease ? releaseOpenApi : loadJsonContent('./openapi/gateway-filtered.compact.json')", bicep_text)
         self.assertIn("var fixedFilteredOpenApi = string(fixedFilteredOpenApiObject)", bicep_text)
         self.assertNotIn("loadTextContent('./openapi/gateway-filtered.json')", bicep_text)
         self.assertNotIn("param filteredOpenApi string", bicep_text)
