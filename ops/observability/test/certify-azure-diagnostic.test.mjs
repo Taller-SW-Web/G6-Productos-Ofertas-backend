@@ -165,11 +165,17 @@ test('certify-azure.ps1 end-to-end integration with mocked az CLI (no real Azure
       const digest = 'a'.repeat(64);
       const psCmd = `
         $ErrorActionPreference = 'Stop'
+        $script:sleepCount = 0
+        function Start-Sleep {
+          param([int]$Seconds = 0, [int]$Milliseconds = 0)
+          $script:sleepCount++
+          if ($script:sleepCount -gt 5) { throw "Mocked Start-Sleep exceeded max iterations" }
+        }
         function az {
           $cmd = $args -join ' '
           $global:LASTEXITCODE = 0
           if ($cmd -match 'containerapp env show') { return '{"id":"/subs/1/rg/r/env/e","destination":"azure-monitor"}' }
-          if ($cmd -match 'monitor diagnostic-settings show') { return '{"name":"g6-h6-centralized-logs","properties":{"workspaceId":"/subs/1/rg/r/ws/w","logs":[{"category":"ContainerAppConsoleLogs","enabled":true},{"category":"ContainerAppSystemLogs","enabled":true}]}}' }
+          if ($cmd -match 'monitor diagnostic-settings (show|list)') { return '{"name":"g6-h6-centralized-logs","properties":{"workspaceId":"/subs/1/rg/r/ws/w","logs":[{"category":"ContainerAppConsoleLogs","enabled":true},{"category":"ContainerAppSystemLogs","enabled":true}]}}' }
           if ($cmd -match 'monitor log-analytics workspace show') { return '{"id":"/subs/1/rg/r/ws/w","customerId":"ws-123"}' }
           if ($cmd -match 'containerapp list') {
             $svcs = @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc','price-audit-svc','promotions-svc','api-gateway')
@@ -193,9 +199,10 @@ test('certify-azure.ps1 end-to-end integration with mocked az CLI (no real Azure
             return '[{"name":"svc--1","properties":{"active":true,"replicas":1,"healthState":"Healthy","runningState":"Running"}}]'
           }
           if ($cmd -match 'containerapp revision show') {
-            $n = ($args | Where-Object { $_ -match '--1$' }) | Select-Object -First 1
-            $s = $n -replace '--1$',''
+            $n = ($args | Where-Object { $_ -match '--[0-9]+$' }) | Select-Object -First 1
+            $s = $n -replace '--[0-9]+$',''
             $envList = @(@{name='G6_OTEL_ENABLED';value='true'},@{name='G6_OTEL_EXPORTER';value='azure'},@{name='G6_OTEL_ENVIRONMENT';value='azure-chile'},@{name='G6_OTEL_SAMPLING_RATIO';value='0.1'},@{name='G6_SERVICE_VERSION';value='1f5d2bb5023fafd798ea149dbac08fbd71fc9413'},@{name='APPLICATIONINSIGHTS_CONNECTION_STRING';secretRef='appinsights-connection-string'})
+            if ($s -eq 'api-gateway') { $envList += @{name='G6_OTEL_TRUST_INCOMING';value='false'} }
             if ($s -eq 'price-audit-svc') { $envList += @(@{name='MESSAGING_PROVIDER';value='AZURE_SERVICE_BUS'},@{name='G6_SERVICE_BUS_PILOT_ENABLED';value='true'},@{name='G6_SERVICE_BUS_PRODUCTION_ENABLED';value='true'},@{name='SERVICE_BUS_NAMESPACE_FQDN';value='g6-sb-h5-chile-261127.servicebus.windows.net'}) }
             return (@{ name=$n; properties=@{ active=$true; replicas=1; healthState='Healthy'; runningState='Running'; provisioningState='Provisioned'; template=@{ containers=@(@{ name=$s; image="ghcr.io/taller-sw-web/g6-productos-ofertas-backend/$s@sha256:${digest}"; env=$envList }) } } } | ConvertTo-Json -Depth 8 -Compress)
           }
@@ -233,19 +240,24 @@ test('certify-azure.ps1 end-to-end integration with mocked az CLI (no real Azure
           }
           throw "Unmocked az command: $cmd"
         }
-        & ./ops/observability/certify-azure.ps1 -Sha '1f5d2bb5023fafd798ea149dbac08fbd71fc9413' -ResourceGroup 'rg-g6-aca-chile' -Workspace 'law-g6-apim-chile' -EnvironmentName 'env-g6-phase1-chile' -ReportPath '${reportPath.replace(/\\/g, '\\\\')}'
+        & ./ops/observability/certify-azure.ps1 -Sha '1f5d2bb5023fafd798ea149dbac08fbd71fc9413' -ResourceGroup 'rg-g6-aca-chile' -Workspace 'law-g6-apim-chile' -EnvironmentName 'env-g6-phase1-chile' -IngestionWaitMinutes 1 -ReportPath '${reportPath.replace(/\\/g, '\\\\')}'
       `;
-      const res = spawnSync('pwsh', ['-NoProfile', '-Command', psCmd], { encoding: 'utf8' });
+      const t0 = Date.now();
+      const res = spawnSync('pwsh', ['-NoProfile', '-Command', psCmd], { encoding: 'utf8', timeout: 30000 });
+      const durationMs = Date.now() - t0;
       const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8').replace(/^\uFEFF/, '')) : null;
-      return { status: res.status, stdout: res.stdout, stderr: res.stderr, report };
+      return { status: res.status, durationMs, stdout: res.stdout, stderr: res.stderr, report };
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
   };
 
+  const logScenario = (name, r) => console.log(`[SCENARIO] ${name}: exit=${r.status} status=${r.report?.status} duration=${r.durationMs}ms`);
+
   const r6 = runScenario({});
+  logScenario('6/9 console', r6);
   const failed6 = Object.entries(r6.report?.checks || {}).filter(([, v]) => v?.status === 'FAIL').map(([k, v]) => [k, v]);
-  assert.equal(r6.status, 0, `6/9 failed: ${JSON.stringify(failed6)} ${r6.stderr}`);
+  assert.equal(r6.status, 0, `6/9 failed: err=${JSON.stringify(r6.report?.checks?.certificationError)} checks=${JSON.stringify(failed6)} ${r6.stderr}`);
   assert.equal(r6.report.status, 'PARTIAL');
   assert.equal(r6.report.checks.centralizedConsole.status, 'PARTIAL_NO_CONSOLE_OUTPUT');
   assert.deepEqual([...r6.report.checks.centralizedConsole.missingServices].sort(), ['api-gateway', 'price-audit-svc', 'promotions-svc']);
@@ -276,4 +288,5 @@ test('certify-azure.ps1 end-to-end integration with mocked az CLI (no real Azure
   const rDupR16 = runScenario({ duplicateR16: true });
   assert.equal(rDupR16.status, 1);
   assert.equal(rDupR16.report.status, 'FAIL');
+  assert.equal(rDupR16.report.checks.priceAuditR16Consumer.status, 'FAIL');
 });
