@@ -268,7 +268,7 @@ chile_explicit_multiple_service() {
   [[ "$destination" == chile-shared && "$gateway_route_profile" != g5-labelled ]] || return 1
   if [[ "$service" == api-gateway ]]; then return 0; fi
   mode="$(jq -r '.properties.configuration.activeRevisionsMode // empty' "$json")"
-  [[ "$service" == price-audit-svc && "$mode" == Multiple ]]
+  [[ ( "$service" == price-audit-svc || "$service" == promotions-svc ) && "$mode" == Multiple ]]
 }
 verify_chile_scale() {
   local json="$1" min max
@@ -474,7 +474,7 @@ verify_chile_served_revision() {
   ready="$(jq -r '.properties.latestReadyRevisionName // empty' "$app_file")"
   traffic="$(jq -c '.properties.configuration.ingress.traffic // []' "$app_file")"
   case "$service:$mode" in
-    api-gateway:Multiple|promotions-svc:Single|bulk-svc:Single|bulk-svc:Multiple|catalog-svc:Single|catalog-svc:Multiple|combos-svc:Single|combos-svc:Multiple|inventory-svc:Single|inventory-svc:Multiple|price-audit-svc:Single|price-audit-svc:Multiple|pricing-svc:Single|pricing-svc:Multiple|taxonomy-svc:Single|taxonomy-svc:Multiple) ;;
+    api-gateway:Multiple|promotions-svc:Single|promotions-svc:Multiple|bulk-svc:Single|bulk-svc:Multiple|catalog-svc:Single|catalog-svc:Multiple|combos-svc:Single|combos-svc:Multiple|inventory-svc:Single|inventory-svc:Multiple|price-audit-svc:Single|price-audit-svc:Multiple|pricing-svc:Single|pricing-svc:Multiple|taxonomy-svc:Single|taxonomy-svc:Multiple) ;;
     *) return 1 ;;
   esac
   [[ -n "$latest" && "$ready" == "$latest" ]] || return 1
@@ -687,7 +687,7 @@ verify_chile_transition_traffic() {
   latest="$(jq -r '.properties.latestRevisionName // empty' <<< "$app_json")"
   traffic="$(jq -c '.properties.configuration.ingress.traffic // []' <<< "$app_json")"
   case "$service:$mode" in
-    api-gateway:Multiple|promotions-svc:Single|bulk-svc:Single|bulk-svc:Multiple|catalog-svc:Single|catalog-svc:Multiple|combos-svc:Single|combos-svc:Multiple|inventory-svc:Single|inventory-svc:Multiple|price-audit-svc:Single|price-audit-svc:Multiple|pricing-svc:Single|pricing-svc:Multiple|taxonomy-svc:Single|taxonomy-svc:Multiple) ;;
+    api-gateway:Multiple|promotions-svc:Single|promotions-svc:Multiple|bulk-svc:Single|bulk-svc:Multiple|catalog-svc:Single|catalog-svc:Multiple|combos-svc:Single|combos-svc:Multiple|inventory-svc:Single|inventory-svc:Multiple|price-audit-svc:Single|price-audit-svc:Multiple|pricing-svc:Single|pricing-svc:Multiple|taxonomy-svc:Single|taxonomy-svc:Multiple) ;;
     *) return 1 ;;
   esac
   [[ -n "$latest" ]] || return 1

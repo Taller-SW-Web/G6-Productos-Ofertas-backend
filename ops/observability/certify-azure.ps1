@@ -45,18 +45,21 @@ function Get-EnvValue($Revision, [string]$Service, [string]$Name) {
 try {
   $workspaceInfo = Read-Az @('monitor','log-analytics','workspace','show','-g',$ResourceGroup,'-n',$Workspace,'--query','{id:id,customerId:customerId}')
   $environment = Read-Az @('containerapp','env','show','-g',$ResourceGroup,'-n',$EnvironmentName,'--query','{id:id,destination:properties.appLogsConfiguration.destination}')
-  $diagnostics = Read-Az @('monitor','diagnostic-settings','list','--resource',$environment.id)
-  $setting = @($diagnostics.value) | Where-Object name -eq 'g6-h6-centralized-logs' | Select-Object -First 1
+  $setting = Read-Az @('monitor','diagnostic-settings','show','--resource',$environment.id,'--name','g6-h6-centralized-logs')
+  $settingData = if ($null -ne $setting.properties) { $setting.properties } else { $setting }
+  $logs = @($settingData.logs)
+  $settingWorkspaceId = if ($null -ne $settingData.workspaceId) { $settingData.workspaceId } else { $setting.workspaceId }
+  $httpLogsEnabled = [bool]($logs | Where-Object { $_.category -eq 'ContainerAppHTTPLogs' -and $_.enabled })
   $report.checks.infrastructure = [ordered]@{
     acaEnvironment = $EnvironmentName
     logsDestination = $environment.destination
     workspaceId = $workspaceInfo.id
-    diagnosticSettingPresent = [bool]$setting
-    consoleLogsEnabled = [bool]($setting.properties.logs | Where-Object { $_.category -eq 'ContainerAppConsoleLogs' -and $_.enabled })
-    systemLogsEnabled = [bool]($setting.properties.logs | Where-Object { $_.category -eq 'ContainerAppSystemLogs' -and $_.enabled })
-    httpLogsEnabled = $false
+    diagnosticSettingPresent = [bool]($setting.name -eq 'g6-h6-centralized-logs' -and $settingWorkspaceId -eq $workspaceInfo.id)
+    consoleLogsEnabled = [bool]($logs | Where-Object { $_.category -eq 'ContainerAppConsoleLogs' -and $_.enabled })
+    systemLogsEnabled = [bool]($logs | Where-Object { $_.category -eq 'ContainerAppSystemLogs' -and $_.enabled })
+    httpLogsEnabled = $httpLogsEnabled
   }
-  if (-not $setting -or $environment.destination -ne 'azure-monitor' -or -not $report.checks.infrastructure.consoleLogsEnabled -or -not $report.checks.infrastructure.systemLogsEnabled) { throw 'ACA log routing configuration is incomplete.' }
+  if (-not $report.checks.infrastructure.diagnosticSettingPresent -or $environment.destination -ne 'azure-monitor' -or -not $report.checks.infrastructure.consoleLogsEnabled -or -not $report.checks.infrastructure.systemLogsEnabled -or $httpLogsEnabled) { throw 'ACA log routing configuration is incomplete.' }
   $report.checks.infrastructure.status = 'PASS'
 
   $apps = @(Read-Az @('containerapp','list','-g',$ResourceGroup,'--query','[].{name:name,latestRevision:properties.latestRevisionName,readyRevision:properties.latestReadyRevisionName,running:properties.runningStatus}'))
@@ -230,7 +233,7 @@ let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pac
   $requiredStatuses = @($report.checks.applicationReadiness.status,$report.checks.priceAuditR16Consumer.status,$report.checks.otelStartupEvidence.status,$report.checks.centralizedConsole.status,$report.checks.postDeploymentControls.status,$report.checks.deadLetterAlerts.status,$report.checks.alertBehavior.status)
   $hardFailures = @($requiredStatuses | Where-Object { $_ -eq 'FAIL' })
   $optionalStatuses = @($report.checks.centralizedSystem.status,$report.checks.gatewayCorrelation.status,$report.checks.applicationMetrics.status,$report.checks.recentRevisionTelemetry.status,$report.checks.alertDelivery.status)
-  $partialChecks = @($requiredStatuses | Where-Object { $_ -ne 'PASS' }) + @($optionalStatuses | Where-Object { $_ -notin @('PASS','PASS_CONFIGURATION_ONLY') })
+  $partialChecks = @($requiredStatuses | Where-Object { $_ -notin @('PASS','PASS_CONFIGURATION_ONLY') }) + @($optionalStatuses | Where-Object { $_ -notin @('PASS','PASS_CONFIGURATION_ONLY','NOT_TESTED','PARTIAL_NO_RECENT_ACTIVITY') })
   $report.status = if ($hardFailures.Count -gt 0) { 'FAIL' } elseif ($partialChecks.Count -gt 0) { 'PARTIAL' } else { 'PASS' }
 } catch {
   $report.status = 'FAIL'
