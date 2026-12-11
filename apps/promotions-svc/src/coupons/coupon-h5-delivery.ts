@@ -16,6 +16,11 @@ import {
 } from './coupon-h5-envelope.js';
 import { PromotionsOperationLogger } from '../infrastructure/logging/operation-logger.js';
 import { record } from './schema-validator.js';
+import {
+  classifyPostgresError,
+  emitOperationalEvent,
+  recordServiceBusSettlement,
+} from '../../../../ops/observability/runtime.mjs';
 
 export interface CouponH5Claim {
   token: string;
@@ -209,6 +214,21 @@ export class CouponH5DeliveryHandler {
         deadLetterReason: 'INVALID_COUPON_H5_COMMAND',
         deadLetterErrorDescription: 'Contract or route validation failed',
       });
+      recordServiceBusSettlement({
+        destination: couponH5Queue,
+        messageId: String(message.messageId ?? ''),
+        correlationId:
+          typeof message.correlationId === 'string'
+            ? message.correlationId
+            : undefined,
+        settlementType: 'dead_letter',
+        outcome: 'settled',
+        errorCategory: 'invalid_coupon_h5_command',
+        deliveryCount:
+          typeof message.deliveryCount === 'number'
+            ? message.deliveryCount
+            : undefined,
+      });
       return;
     }
     try {
@@ -217,23 +237,85 @@ export class CouponH5DeliveryHandler {
       if (
         error instanceof Error &&
         error.message === 'INVALID_COUPON_H5_COMMAND'
-      )
+      ) {
         await this.settlement.deadLetterMessage(message, {
           deadLetterReason: 'UNADMITTED_COUPON_H5_COMMAND',
           deadLetterErrorDescription: 'No matching durable admission',
         });
-      else {
-        console.error(
-          `[coupon-h5-delivery] worker.process error:`,
-          error instanceof Error
-            ? (error.stack ?? error.message)
-            : String(error),
-        );
+        recordServiceBusSettlement({
+          destination: couponH5Queue,
+          operationId: command.operation_id,
+          messageId: String(message.messageId ?? ''),
+          correlationId: command.correlation_id,
+          settlementType: 'dead_letter',
+          outcome: 'settled',
+          errorCategory: 'unadmitted_coupon_h5_command',
+          deliveryCount:
+            typeof message.deliveryCount === 'number'
+              ? message.deliveryCount
+              : undefined,
+        });
+      } else {
+        const pgInfo = classifyPostgresError(error);
+        emitOperationalEvent({
+          eventName: 'coupon.h5.worker_failed',
+          operationId: command.operation_id,
+          upstreamService: couponH5Queue,
+          messageId: String(message.messageId ?? ''),
+          correlationId: command.correlation_id,
+          operationStage: 'worker_process',
+          outcome: 'failed',
+          errorCategory: pgInfo.errorCategory,
+          sqlstate: pgInfo.sqlstate,
+          deliveryCount:
+            typeof message.deliveryCount === 'number'
+              ? message.deliveryCount
+              : undefined,
+          level: 'error',
+        });
         await this.settlement.abandonMessage(message);
+        recordServiceBusSettlement({
+          destination: couponH5Queue,
+          operationId: command.operation_id,
+          messageId: String(message.messageId ?? ''),
+          correlationId: command.correlation_id,
+          settlementType: 'abandon',
+          outcome: 'settled',
+          errorCategory: pgInfo.errorCategory,
+          deliveryCount:
+            typeof message.deliveryCount === 'number'
+              ? message.deliveryCount
+              : undefined,
+        });
       }
       return;
     }
     // Do not abandon/deadletter a committed business operation if settlement fails.
+    emitOperationalEvent({
+      eventName: 'message_processing_completed',
+      operationId: command.operation_id,
+      upstreamService: couponH5Queue,
+      messageId: String(message.messageId ?? ''),
+      correlationId: command.correlation_id,
+      operationStage: 'process',
+      outcome: 'completed',
+      deliveryCount:
+        typeof message.deliveryCount === 'number'
+          ? message.deliveryCount
+          : undefined,
+    });
     await this.settlement.completeMessage(message);
+    recordServiceBusSettlement({
+      destination: couponH5Queue,
+      operationId: command.operation_id,
+      messageId: String(message.messageId ?? ''),
+      correlationId: command.correlation_id,
+      settlementType: 'complete',
+      outcome: 'settled',
+      deliveryCount:
+        typeof message.deliveryCount === 'number'
+          ? message.deliveryCount
+          : undefined,
+    });
   }
 }

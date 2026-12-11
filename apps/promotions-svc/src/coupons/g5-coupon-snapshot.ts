@@ -9,6 +9,7 @@ import type {
 import { consumptionName, type CouponCommand } from './coupon-command.js';
 import snapshotSchema from './g5-coupon-snapshot.schema.json' with { type: 'json' };
 import { matchesSchema } from './schema-validator.js';
+import { emitOperationalEvent } from '../../../../ops/observability/runtime.mjs';
 
 interface Snapshot {
   order_id: string;
@@ -63,7 +64,19 @@ export class G5CouponSnapshot implements CouponDurableFactsSource {
         false,
         command.correlation_id,
       );
-      if (!matchesSchema(raw, snapshotSchema)) throw new Error();
+      if (!matchesSchema(raw, snapshotSchema)) {
+        emitOperationalEvent({
+          eventName: 'g5.coupon_snapshot.validation_failed',
+          operationId: 'obtenerSnapshotCuponG5',
+          upstreamService: 'G5',
+          correlationId: command.correlation_id,
+          operationStage: 'snapshot_schema_validation',
+          outcome: 'failed',
+          errorCategory: 'invalid_snapshot_schema',
+          level: 'warn',
+        });
+        throw new Error();
+      }
       const snapshot = raw as Snapshot;
       if (
         snapshot.order_id !== data.order_id ||
@@ -83,8 +96,19 @@ export class G5CouponSnapshot implements CouponDurableFactsSource {
         new Set(snapshot.lines.map((line) => line.sku)).size !==
           snapshot.lines.length ||
         new Set(snapshot.lines.map((line) => line.currency)).size !== 1
-      )
+      ) {
+        emitOperationalEvent({
+          eventName: 'g5.coupon_snapshot.consistency_failed',
+          operationId: 'obtenerSnapshotCuponG5',
+          upstreamService: 'G5',
+          correlationId: command.correlation_id,
+          operationStage: 'snapshot_consistency_validation',
+          outcome: 'failed',
+          errorCategory: 'inconsistent_snapshot',
+          level: 'warn',
+        });
         throw new Error();
+      }
       const lines = snapshot.lines.map((line) => {
         const regular = Decimal.from(line.regular_price);
         const offer =
@@ -92,8 +116,19 @@ export class G5CouponSnapshot implements CouponDurableFactsSource {
         if (
           regular.coefficient <= 0n ||
           (offer && (offer.coefficient <= 0n || offer.compare(regular) > 0))
-        )
+        ) {
+          emitOperationalEvent({
+            eventName: 'g5.coupon_snapshot.consistency_failed',
+            operationId: 'obtenerSnapshotCuponG5',
+            upstreamService: 'G5',
+            correlationId: command.correlation_id,
+            operationStage: 'snapshot_line_price_validation',
+            outcome: 'failed',
+            errorCategory: 'invalid_snapshot_prices',
+            level: 'warn',
+          });
           throw new Error();
+        }
         return {
           sku: line.sku,
           productId: line.product_id,

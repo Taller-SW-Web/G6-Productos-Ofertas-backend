@@ -76,8 +76,8 @@ export function readConfig(service, env = process.env) {
   const level = env.G6_OTEL_LOG_LEVEL ?? 'info';
   if (!['debug', 'info', 'warn', 'error'].includes(level))
     throw new Error('OTEL_LOG_LEVEL_INVALID');
-  // Public ingress starts its own trace/sampling decision; internal owners
-  // continue the Gateway parent, including its sampled and non-sampled flags.
+  // Public ingress starts its own trace/sampling decision unless a trusted APIM
+  // signal is present; internal owners continue the Gateway parent.
   const trust =
     env.G6_OTEL_TRUST_INCOMING ??
     (service === 'api-gateway' ? 'false' : 'true');
@@ -556,17 +556,6 @@ async function start(service) {
       async forceFlush() {},
       async shutdown() {},
     };
-    const httpMeter = metrics.getMeter('g6.http');
-    serverRequestCounter = httpMeter.createCounter(
-      'g6.http.server.request.count',
-      {
-        unit: '{request}',
-      },
-    );
-    serverRequestDuration = httpMeter.createHistogram(
-      'g6.http.server.request.duration',
-      { unit: 'ms' },
-    );
     useMicrosoftOpenTelemetry({
       resource: resourceFromAttributes({
         'service.name': service,
@@ -604,7 +593,10 @@ async function start(service) {
               return;
             const active = context.active();
             const started = performance.now();
-            response.once('finish', () =>
+            let recorded = false;
+            const recordHttp = () => {
+              if (recorded) return;
+              recorded = true;
               context.with(active, () => {
                 const status = response.statusCode;
                 const durationMs = performance.now() - started;
@@ -644,8 +636,14 @@ async function start(service) {
                     failureOrigin: 'service',
                     failurePhase: 'response',
                   });
-              }),
-            );
+              });
+            };
+            if (response.writableFinished) {
+              recordHttp();
+            } else {
+              response.once('finish', recordHttp);
+              response.once('close', recordHttp);
+            }
           },
           applyCustomAttributesOnSpan(span, req) {
             const route = req.route?.path;
@@ -690,6 +688,17 @@ async function start(service) {
         },
       ],
     });
+    const httpMeter = metrics.getMeter('g6.http');
+    serverRequestCounter = httpMeter.createCounter(
+      'g6.http.server.request.count',
+      {
+        unit: '{request}',
+      },
+    );
+    serverRequestDuration = httpMeter.createHistogram(
+      'g6.http.server.request.duration',
+      { unit: 'ms' },
+    );
     extraInstrumentation = new UndiciInstrumentation();
     extraInstrumentation.enable();
     // The distro imports core-tracing through its exporter before lazy ESM hooks can patch it.
@@ -872,6 +881,219 @@ export const telemetryLifecycle = {
   useValue: { onApplicationShutdown: shutdownTelemetry },
 };
 
+const sqlStatePattern = /^[0-9A-Z]{5}$/;
+const settlementTypes = new Set(['complete', 'abandon', 'dead_letter']);
+
+export function classifyPostgresError(error) {
+  if (!error || typeof error !== 'object') {
+    return { errorCategory: 'persistence_error', sqlstate: undefined };
+  }
+  const err = /** @type {Record<string, unknown>} */ (error);
+  const cause =
+    err.cause && typeof err.cause === 'object'
+      ? /** @type {Record<string, unknown>} */ (err.cause)
+      : undefined;
+  const rawCode =
+    typeof err.code === 'string'
+      ? err.code
+      : typeof cause?.code === 'string'
+        ? cause.code
+        : undefined;
+  const sqlstate =
+    rawCode && sqlStatePattern.test(rawCode) ? rawCode : undefined;
+  const msg = String(err.message ?? cause?.message ?? '').toLowerCase();
+
+  let errorCategory = 'persistence_error';
+  if (sqlstate === '53300' || (msg.includes('pool') && msg.includes('exhaust'))) {
+    errorCategory = 'pool_exhausted';
+  } else if (
+    sqlstate?.startsWith('08') ||
+    ['econnrefused', 'econnreset', 'enotfound', 'etimedout'].some((c) =>
+      msg.includes(c),
+    )
+  ) {
+    errorCategory = 'connection_error';
+  } else if (
+    sqlstate === '57014' ||
+    msg.includes('timeout') ||
+    msg.includes('timed out')
+  ) {
+    errorCategory = 'timeout';
+  } else if (
+    sqlstate === '40P01' ||
+    sqlstate === '55P03' ||
+    sqlstate === '40001' ||
+    msg.includes('deadlock') ||
+    msg.includes('lock')
+  ) {
+    errorCategory = 'lock_conflict';
+  } else if (sqlstate === '42501' || sqlstate === '28P01' || sqlstate === '28000') {
+    errorCategory = 'permission_error';
+  } else if (sqlstate?.startsWith('25')) {
+    errorCategory = 'transaction_error';
+  } else if (
+    sqlstate?.startsWith('22') ||
+    sqlstate?.startsWith('23') ||
+    sqlstate?.startsWith('42')
+  ) {
+    errorCategory = 'query_error';
+  }
+  return { errorCategory, sqlstate };
+}
+
+/**
+ * Emit a structured operational event independent of trace sampling.
+ * Never logs raw URLs, query strings, SQL, tokens or sensitive commercial IDs.
+ */
+export function emitOperationalEvent(event = {}) {
+  if (!enabled || !identity) return {};
+  const activeSpan = trace.getSpan(context.active());
+  const span = activeSpan?.spanContext();
+  const level = ['debug', 'info', 'warn', 'error'].includes(event.level)
+    ? event.level
+    : event.outcome === 'failed' || event.outcome === 'error'
+      ? 'error'
+      : 'info';
+  const attrs = {
+    timestamp: new Date().toISOString(),
+    service: identity.service,
+    environment: identity.environment,
+    version: identity.version,
+    revision: identity.revision,
+    ...(span ? { trace_id: span.traceId, span_id: span.spanId } : {}),
+  };
+  if (
+    typeof event.eventName === 'string' &&
+    /^[\w.-]{1,120}$/.test(event.eventName)
+  ) {
+    attrs.event_name = event.eventName;
+  }
+  if (
+    typeof event.operationId === 'string' &&
+    /^[A-Za-z0-9_./{}:-]{1,180}$/.test(event.operationId)
+  ) {
+    attrs.operation_id = event.operationId;
+  }
+  if (
+    typeof event.outcome === 'string' &&
+    /^[\w.-]{1,64}$/.test(event.outcome)
+  ) {
+    attrs.outcome = event.outcome;
+  }
+  if (
+    typeof event.httpStatus === 'number' &&
+    Number.isInteger(event.httpStatus)
+  ) {
+    attrs.http_status = event.httpStatus;
+  }
+  if (
+    typeof event.durationMs === 'number' &&
+    Number.isFinite(event.durationMs)
+  ) {
+    attrs.duration_ms = Math.round(event.durationMs * 1000) / 1000;
+  }
+  if (
+    typeof event.upstreamService === 'string' &&
+    /^[\w.-]{1,64}$/.test(event.upstreamService)
+  ) {
+    attrs.upstream_service = event.upstreamService;
+  }
+  const corr =
+    event.correlationId ??
+    (activeSpan ? spanCorrelationIds.get(activeSpan) : undefined);
+  if (typeof corr === 'string' && uuid.test(corr)) {
+    attrs.correlation_id = corr;
+  }
+  if (
+    typeof event.messageId === 'string' &&
+    /^[\w.:-]{1,128}$/.test(event.messageId)
+  ) {
+    attrs.message_id = event.messageId;
+  }
+  if (
+    typeof event.operationStage === 'string' &&
+    /^[\w.-]{1,80}$/.test(event.operationStage)
+  ) {
+    attrs.operation_stage = event.operationStage;
+  }
+  if (
+    typeof event.errorCategory === 'string' &&
+    /^[\w.-]{1,80}$/.test(event.errorCategory)
+  ) {
+    attrs.error_category = event.errorCategory;
+  }
+  if (typeof event.sqlstate === 'string' && sqlStatePattern.test(event.sqlstate)) {
+    attrs.sqlstate = event.sqlstate;
+  }
+  if (
+    typeof event.settlementType === 'string' &&
+    settlementTypes.has(event.settlementType)
+  ) {
+    attrs.settlement_type = event.settlementType;
+  }
+  if (
+    typeof event.deliveryCount === 'number' &&
+    Number.isInteger(event.deliveryCount) &&
+    event.deliveryCount >= 0
+  ) {
+    attrs.delivery_count = event.deliveryCount;
+  }
+  try {
+    logs.getLogger('g6.operational').emit({
+      body: attrs.event_name ?? 'G6_OPERATION',
+      severityText: level,
+      severityNumber: {
+        debug: SeverityNumber.DEBUG,
+        info: SeverityNumber.INFO,
+        warn: SeverityNumber.WARN,
+        error: SeverityNumber.ERROR,
+      }[level],
+      attributes: attrs,
+      context: context.active(),
+    });
+  } catch {
+    /* exporter/logger failure never alters business result */
+  }
+  return attrs;
+}
+
+export function recordOutgoingHttpEvent(details = {}) {
+  return emitOperationalEvent({
+    eventName: details.eventName ?? 'http.client.request',
+    operationId: details.operationId,
+    upstreamService: details.upstreamService,
+    httpStatus: details.httpStatus,
+    durationMs: details.durationMs,
+    outcome: details.outcome,
+    errorCategory: details.errorCategory,
+    correlationId: details.correlationId,
+    operationStage: details.operationStage,
+    level: details.outcome === 'failed' ? 'error' : 'info',
+  });
+}
+
+export function recordServiceBusSettlement(details = {}) {
+  const map = {
+    complete: 'message_completed',
+    abandon: 'message_abandoned',
+    dead_letter: 'message_dead_lettered',
+  };
+  return emitOperationalEvent({
+    eventName: map[details.settlementType] ?? 'message_settled',
+    operationId: details.operationId ?? details.destination,
+    upstreamService: details.destination,
+    messageId: details.messageId,
+    correlationId: details.correlationId,
+    settlementType: details.settlementType,
+    outcome: details.outcome ?? 'settled',
+    durationMs: details.durationMs,
+    errorCategory: details.errorCategory,
+    deliveryCount: details.deliveryCount,
+    operationStage: 'settlement',
+    level: details.outcome === 'failed' ? 'error' : 'info',
+  });
+}
+
 /** Enrich SDK-owned process spans and record observed redelivery; never ACK, retry or resend. */
 export function observeReceiver(receiver) {
   if (!enabled) return receiver;
@@ -883,12 +1105,20 @@ export function observeReceiver(receiver) {
             {
               ...handlers,
               async processMessage(message) {
+                const started = performance.now();
+                let ids = {
+                  message_id: String(message.messageId ?? ''),
+                  correlation_id: String(message.correlationId ?? ''),
+                };
+                const dest = destinations.has(target.entityPath)
+                  ? target.entityPath
+                  : 'other';
+                const deliveryCount =
+                  typeof message.deliveryCount === 'number'
+                    ? message.deliveryCount
+                    : undefined;
                 try {
                   const span = trace.getActiveSpan();
-                  const ids = {
-                    message_id: String(message.messageId ?? ''),
-                    correlation_id: String(message.correlationId ?? ''),
-                  };
                   let envelope;
                   if (
                     message.body &&
@@ -916,17 +1146,49 @@ export function observeReceiver(receiver) {
                       .getMeter('g6.messaging')
                       .createCounter('g6.messaging.redeliveries')
                       .add(1, {
-                        'messaging.destination.name': destinations.has(
-                          target.entityPath,
-                        )
-                          ? target.entityPath
-                          : 'other',
+                        'messaging.destination.name': dest,
                       });
-                  logFields('info', ids);
+                  emitOperationalEvent({
+                    eventName: 'message_received',
+                    operationId: ids.operation_id ?? dest,
+                    upstreamService: dest,
+                    messageId: ids.message_id || undefined,
+                    correlationId: uuid.test(ids.correlation_id)
+                      ? ids.correlation_id
+                      : undefined,
+                    deliveryCount,
+                    operationStage: 'receive',
+                    outcome: 'received',
+                  });
                 } catch {
                   /* telemetry must not alter settlement */
                 }
-                return handlers.processMessage(message);
+                try {
+                  return await handlers.processMessage(message);
+                } catch (err) {
+                  try {
+                    const pgInfo = classifyPostgresError(err);
+                    emitOperationalEvent({
+                      eventName: 'message_processing_failed',
+                      operationId: ids.operation_id ?? dest,
+                      upstreamService: dest,
+                      messageId: ids.message_id || undefined,
+                      correlationId: uuid.test(ids.correlation_id)
+                        ? ids.correlation_id
+                        : undefined,
+                      deliveryCount,
+                      durationMs: performance.now() - started,
+                      operationStage: 'process',
+                      outcome: 'failed',
+                      errorCategory: pgInfo.errorCategory,
+                      sqlstate: pgInfo.sqlstate,
+                      level: 'error',
+                    });
+                  } catch {
+                    /* ignore */
+                  }
+                  throw err;
+                }
               },
             },
             options,
