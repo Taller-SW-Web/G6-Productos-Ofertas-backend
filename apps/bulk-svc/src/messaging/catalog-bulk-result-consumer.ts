@@ -276,8 +276,8 @@ export class CatalogBulkResultConsumer
     contentType: string | undefined;
     body: Uint8Array;
   }): Promise<void> {
-    console.error(
-      `[bulk-result-consumer] error=NONE received subject=${input.subject} msg=${input.messageId}`,
+    this.logger.log(
+      `[bulk-result-consumer] received subject=${input.subject} msg=${input.messageId}`,
     );
     if (!input.messageId) throw new Error('INVALID_SERVICE_BUS_MESSAGE_ID');
     const content = Buffer.from(input.body);
@@ -334,7 +334,7 @@ export class CatalogBulkResultConsumer
               correlationId: decoded.correlation_id,
               payload: decoded,
             });
-            void this.replayPendingContractResults();
+            await this.replayPendingContractResults();
           } catch (dispatchError) {
             if (
               dispatchError instanceof BulkDomainError &&
@@ -386,7 +386,7 @@ export class CatalogBulkResultConsumer
           correlationId: envelope.correlation_id,
           payload: envelope as unknown as Record<string, unknown>,
         });
-        void this.replayPendingContractResults();
+        await this.replayPendingContractResults();
         return;
       } catch (error) {
         if (error instanceof BulkDomainError) {
@@ -556,7 +556,7 @@ export class CatalogBulkResultConsumer
               payload: envelope as unknown as Record<string, unknown>,
             });
             this.ackIfCurrent(channel, message);
-            void this.replayPendingContractResults();
+            await this.replayPendingContractResults();
           } catch {
             await this.recoverTransport(channel);
           }

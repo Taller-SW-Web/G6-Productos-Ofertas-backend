@@ -24,12 +24,12 @@ Antes de modificar cualquier variable o desplegar revisiones:
 
 1. **Verificar ubicación activa en Supabase (solo lectura):**
    ```sql
-   SELECT id, code, name, is_active, updated_at
+   SELECT id, code, name, active, updated_at
    FROM inventory.locations
    WHERE id = '9129b578-631e-1735-8427-b683fb524380'
       OR code = 'ALM-LURIN';
    ```
-   - Criterio: `is_active = true` y coincidencia única de `id` con `9129b578-631e-1735-8427-b683fb524380`.
+   - Criterio: `active = true` y coincidencia única de `id` con `9129b578-631e-1735-8427-b683fb524380`.
 
 2. **Inspeccionar variables y revisiones actuales en Azure Container Apps (sin imprimir secretos):**
    ```powershell
@@ -82,10 +82,10 @@ No reutilizar los SKU de prueba previos (`H6-TRAIN-1212-A/B`). Usar un SKU nuevo
 1. **Caso `stock_inicial = 0`:**
    - Importar plantilla v2 con `stock_inicial = 0`.
    - Verificar que `bulk.batch_jobs.status` termine en `COMPLETED` y `row_domain_steps` muestre `CATALOGO=COMPLETED`, `PRICING=COMPLETED`, `INVENTARIO=COMPLETED`.
-   - Verificar en `inventory.stock_balance` fila con `location_id = '9129b578-631e-1735-8427-b683fb524380'`, `on_hand = 0`, `version = 0`.
+   - Verificar en `inventory.stock_balance` fila con `location_id = '9129b578-631e-1735-8427-b683fb524380'`, `on_hand = 0`, `stock_version = 0`.
 2. **Caso `stock_inicial > 0`:**
    - Importar plantilla v2 con `stock_inicial = 10` (por ejemplo).
-   - Verificar `SKU_INITIALIZATION` + `STOCK_ADJUSTMENT`, saldo `on_hand = 10`, `version >= 1`, y cierre terminal `COMPLETED` del lote.
+   - Verificar `SKU_INITIALIZATION` + `STOCK_ADJUSTMENT`, saldo `on_hand = 10`, `stock_version >= 1`, y cierre terminal `COMPLETED` del lote.
 3. **Monitoreo Service Bus y logs:**
    - Confirmar ausencia de `SKU_LOCATION_NOT_INITIALIZED_YET`, `MISSING_BATCH_ID` o acumulación en DLQ de `g6.bulk.from.inventory`.
 

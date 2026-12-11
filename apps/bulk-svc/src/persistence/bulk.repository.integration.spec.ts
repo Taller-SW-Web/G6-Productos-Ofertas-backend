@@ -11,6 +11,8 @@ import { BulkSvcController } from '../bulk-svc.controller.js';
 import { BulkSvcService } from '../bulk-svc.service.js';
 import { BulkContentService } from '../bulk-content.service.js';
 import { BulkImportService } from '../bulk-import.service.js';
+import { BulkContractResultDispatcherService } from '../messaging/bulk-contract-result-dispatcher.js';
+import { CatalogBulkResultConsumer } from '../messaging/catalog-bulk-result-consumer.js';
 import { BulkStorageService } from '../storage/bulk-storage.service.js';
 import { BulkReadinessService } from '../health/bulk-readiness.service.js';
 import {
@@ -2734,5 +2736,353 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
       `SELECT count(*)::int AS count FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace s ON s.oid=t.relnamespace JOIN pg_class d ON d.oid=c.confrelid JOIN pg_namespace n ON n.oid=d.relnamespace WHERE s.nspname='bulk' AND c.contype='f' AND n.nspname <> 'bulk'`,
     );
     expect(fks.rows[0]?.count).toBe(0);
+  });
+
+  describe('H6 B1: Cierre real de INVENTARIO vía Service Bus Consumer + Dispatcher en PostgreSQL', () => {
+    function makeConsumer() {
+      const importService = new BulkImportService(repository);
+      const dispatcher = new BulkContractResultDispatcherService(importService);
+      return new CatalogBulkResultConsumer(repository, null, dispatcher);
+    }
+
+    function makeServiceBusInput(payload: Record<string, unknown>) {
+      return {
+        messageId: String(payload.message_id),
+        correlationId: String(payload.correlation_id),
+        subject: String(payload.name),
+        contentType: 'application/json',
+        body: Buffer.from(JSON.stringify(payload), 'utf8'),
+      };
+    }
+
+    async function admitAltaBatch(opts: {
+      sku: string;
+      stockInicial: number;
+      defaultLocationId: string | null;
+    }) {
+      const batchId = randomUUID();
+      const rowId = randomUUID();
+      const correlationId = randomUUID();
+      const productId = randomUUID();
+      const catalogMsgId = randomUUID();
+      const catalogOpId = randomUUID();
+      const catalogPayload = {
+        message_id: catalogMsgId,
+        schema_version: 1,
+        occurred_at: new Date().toISOString(),
+        correlation_id: correlationId,
+        causation_id: null,
+        operation_id: catalogOpId,
+        producer: 'bulk-svc',
+        kind: 'command',
+        name: 'catalog.bulk.upsert.requested',
+        data: {
+          batch_id: batchId,
+          batch_operation_id: catalogOpId,
+          template_version: 2,
+          mode: 'ALTA',
+          rows: [{ row_number: 2, row_operation_id: rowId, sku_base: opts.sku }],
+        },
+      };
+      const created = await repository.createImportBatch({
+        batchId,
+        ownerSub: TEST_OWNER_SUB,
+        correlationId,
+        templateVersion: 2,
+        inputFile: { format: 'XLSX', contentRef: `supabase://bulk/${batchId}.xlsx` },
+        rows: [
+          {
+            rowId,
+            requiredDomains: ['CATALOGO', 'INVENTARIO'],
+          },
+        ],
+        admissionIntent: {
+          batchId,
+          correlationId,
+          rows: [
+            {
+              rowId,
+              rowOperationId: rowId,
+              rowNumber: 2,
+              skuBase: opts.sku,
+              mode: 'ALTA',
+              vendibleSkus: [opts.sku],
+              stockInicial: opts.stockInicial,
+              defaultLocationId: opts.defaultLocationId,
+              requiredDomains: ['CATALOGO', 'INVENTARIO'],
+            },
+          ],
+          catalogCommands: [catalogPayload],
+        },
+        catalogCommands: [
+          {
+            messageId: catalogMsgId,
+            eventName: 'catalog.bulk.upsert.requested',
+            kind: 'command',
+            schemaVersion: 1,
+            correlationId,
+            operationId: catalogOpId,
+            occurredAt: new Date(),
+            payload: catalogPayload,
+          },
+        ],
+      });
+      return { batchId, rowId, correlationId, productId, catalogMsgId, catalogOpId, created };
+    }
+
+    function catalogCompletedPayload(ctx: {
+      batchId: string;
+      rowId: string;
+      correlationId: string;
+      productId: string;
+      catalogMsgId: string;
+      catalogOpId: string;
+      sku: string;
+    }) {
+      return {
+        message_id: randomUUID(),
+        schema_version: 1,
+        occurred_at: new Date().toISOString(),
+        correlation_id: ctx.correlationId,
+        causation_id: ctx.catalogMsgId,
+        operation_id: ctx.catalogOpId,
+        producer: 'catalog-svc',
+        kind: 'result',
+        name: 'catalog.bulk.upsert.completed',
+        data: {
+          batch_id: ctx.batchId,
+          batch_operation_id: ctx.catalogOpId,
+          results: [
+            {
+              row_number: 2,
+              row_operation_id: ctx.rowId,
+              product_id: ctx.productId,
+              sku_base: ctx.sku,
+              status: 'COMPLETED',
+              code: null,
+            },
+          ],
+        },
+      };
+    }
+
+    function inventoryInitPayload(ctx: {
+      correlationId: string;
+      productId: string;
+      sku: string;
+      status: 'INITIALIZED' | 'REJECTED';
+      code?: string | null;
+      messageId?: string;
+    }) {
+      const completed = ctx.status === 'INITIALIZED';
+      return {
+        message_id: ctx.messageId ?? randomUUID(),
+        schema_version: 2,
+        occurred_at: new Date().toISOString(),
+        correlation_id: ctx.correlationId,
+        causation_id: randomUUID(),
+        operation_id: randomUUID(),
+        producer: 'inventory-svc',
+        kind: 'result',
+        name: completed
+          ? 'inventory.sku.initialization.completed'
+          : 'inventory.sku.initialization.rejected',
+        data: {
+          sku: ctx.sku,
+          product_id: ctx.productId,
+          variant_id: null,
+          status: ctx.status,
+          code: ctx.code ?? null,
+          completed_at: new Date().toISOString(),
+        },
+      };
+    }
+
+    function stockAdjustCompletedPayload(ctx: {
+      batchId: string;
+      rowId: string;
+      correlationId: string;
+      sku: string;
+      locationId: string;
+    }) {
+      return {
+        message_id: randomUUID(),
+        schema_version: 2,
+        occurred_at: new Date().toISOString(),
+        correlation_id: ctx.correlationId,
+        causation_id: randomUUID(),
+        operation_id: randomUUID(),
+        producer: 'inventory-svc',
+        kind: 'result',
+        name: 'inventory.bulk.stock.adjust.completed',
+        data: {
+          operation_id: randomUUID(),
+          batch_id: ctx.batchId,
+          row_operation_id: ctx.rowId,
+          sku: ctx.sku,
+          location_id: ctx.locationId,
+          applied_on_hand: 10,
+          stock_version: 1,
+          completed_at: new Date().toISOString(),
+        },
+      };
+    }
+
+    it('cierra un lote ALTA con stock_inicial=0 al recibir catalog.bulk.upsert.completed + inventory.sku.initialization.completed y maneja duplicados e intentos ajenos sin falso cierre', async () => {
+      const sku = `H6-PG-ZERO-${randomUUID().slice(0, 8)}`;
+      const ctx = await admitAltaBatch({ sku, stockInicial: 0, defaultLocationId: null });
+      const consumer = makeConsumer();
+
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(catalogCompletedPayload({ ...ctx, sku })),
+      );
+      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe('PROCESSING');
+
+      // Evento manual (sin lote Bulk) y evento con otro SKU en el mismo lote no deben cerrar el lote
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(
+          inventoryInitPayload({
+            correlationId: randomUUID(),
+            productId: ctx.productId,
+            sku,
+            status: 'INITIALIZED',
+          }),
+        ),
+      );
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(
+          inventoryInitPayload({
+            correlationId: ctx.correlationId,
+            productId: ctx.productId,
+            sku: 'SKU-OTRO-INEXISTENTE',
+            status: 'INITIALIZED',
+          }),
+        ),
+      );
+      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe('PROCESSING');
+
+      const initEvent = inventoryInitPayload({
+        correlationId: ctx.correlationId,
+        productId: ctx.productId,
+        sku,
+        status: 'INITIALIZED',
+      });
+      await consumer.consumeServiceBusMessage(makeServiceBusInput(initEvent));
+      // Duplicado exacto con el mismo message_id: idempotente sin error ni reapertura
+      await consumer.consumeServiceBusMessage(makeServiceBusInput(initEvent));
+
+      expect(await repository.findBatchByBatchId(ctx.batchId)).toMatchObject({
+        status: 'COMPLETED',
+        completedRows: 1,
+        failedRows: 0,
+      });
+      expect((await repository.listBatchRows(ctx.batchId))[0]).toMatchObject({
+        status: 'COMPLETED',
+        appliedDomains: ['CATALOGO', 'INVENTARIO'],
+      });
+    });
+
+    it('exige tanto SKU_INITIALIZATION como STOCK_ADJUSTMENT para stock_inicial > 0, incluso si STOCK_ADJUSTMENT llega primero', async () => {
+      const sku = `H6-PG-POS-${randomUUID().slice(0, 8)}`;
+      const locationId = randomUUID();
+      const ctx = await admitAltaBatch({ sku, stockInicial: 10, defaultLocationId: locationId });
+      const consumer = makeConsumer();
+
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(catalogCompletedPayload({ ...ctx, sku })),
+      );
+      // Llega STOCK_ADJUSTMENT antes que SKU_INITIALIZATION: no debe cerrar el lote
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(
+          stockAdjustCompletedPayload({
+            batchId: ctx.batchId,
+            rowId: ctx.rowId,
+            correlationId: ctx.correlationId,
+            sku,
+            locationId,
+          }),
+        ),
+      );
+      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe('PROCESSING');
+
+      // Ahora llega SKU_INITIALIZATION -> replay automático de STOCK_ADJUSTMENT -> COMPLETED
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(
+          inventoryInitPayload({
+            correlationId: ctx.correlationId,
+            productId: ctx.productId,
+            sku,
+            status: 'INITIALIZED',
+          }),
+        ),
+      );
+      await consumer.replayPendingContractResults();
+
+      expect(await repository.findBatchByBatchId(ctx.batchId)).toMatchObject({
+        status: 'COMPLETED',
+        completedRows: 1,
+        failedRows: 0,
+      });
+    });
+
+    it('soporta llegada fuera de orden (init antes que catalog) y marca FAILED ante inventory.sku.initialization.rejected', async () => {
+      // Caso 1: fuera de orden -> COMPLETED tras llegar catalog
+      const skuOk = `H6-PG-OOO-${randomUUID().slice(0, 8)}`;
+      const ctxOk = await admitAltaBatch({ sku: skuOk, stockInicial: 0, defaultLocationId: null });
+      const consumer = makeConsumer();
+
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(
+          inventoryInitPayload({
+            correlationId: ctxOk.correlationId,
+            productId: ctxOk.productId,
+            sku: skuOk,
+            status: 'INITIALIZED',
+          }),
+        ),
+      );
+      expect((await repository.findBatchByBatchId(ctxOk.batchId))?.status).toBe('QUEUED');
+
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(catalogCompletedPayload({ ...ctxOk, sku: skuOk })),
+      );
+      await consumer.replayPendingContractResults();
+
+      expect(await repository.findBatchByBatchId(ctxOk.batchId)).toMatchObject({
+        status: 'COMPLETED',
+        completedRows: 1,
+        failedRows: 0,
+      });
+
+      // Caso 2: rechazo de inicialización en Inventory -> FAILED en fila
+      const skuFail = `H6-PG-REJ-${randomUUID().slice(0, 8)}`;
+      const ctxFail = await admitAltaBatch({ sku: skuFail, stockInicial: 0, defaultLocationId: null });
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(catalogCompletedPayload({ ...ctxFail, sku: skuFail })),
+      );
+      await consumer.consumeServiceBusMessage(
+        makeServiceBusInput(
+          inventoryInitPayload({
+            correlationId: ctxFail.correlationId,
+            productId: ctxFail.productId,
+            sku: skuFail,
+            status: 'REJECTED',
+            code: 'UBICACION_NO_ENCONTRADA',
+          }),
+        ),
+      );
+
+      expect(await repository.findBatchByBatchId(ctxFail.batchId)).toMatchObject({
+        status: 'COMPLETED',
+        completedRows: 0,
+        failedRows: 1,
+        needsReconciliation: true,
+      });
+      expect((await repository.listBatchRows(ctxFail.batchId))[0]).toMatchObject({
+        status: 'FAILED',
+        failedDomain: 'INVENTARIO',
+        errorCode: 'UBICACION_NO_ENCONTRADA',
+      });
+    });
   });
 });
