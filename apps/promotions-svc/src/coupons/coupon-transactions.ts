@@ -166,6 +166,24 @@ export class CouponCommandProcessor<C extends SqlClient = SqlClient> {
         error.message === 'COUPON_EVIDENCE_UNAVAILABLE'
       )
         throw error;
+      try {
+        const { classifyPostgresError, emitOperationalEvent } =
+          await import('../../../../ops/observability/runtime.mjs');
+        const pgInfo = classifyPostgresError(error);
+        emitOperationalEvent({
+          eventName: 'coupon.command.persistence_failed',
+          operationId: command.operation_id,
+          messageId: command.message_id,
+          correlationId: command.correlation_id,
+          operationStage: 'processor.process',
+          outcome: 'failed',
+          errorCategory: pgInfo.errorCategory,
+          sqlstate: pgInfo.sqlstate,
+          level: 'error',
+        });
+      } catch {
+        /* telemetry must not alter error boundary */
+      }
       throw new Error('COUPON_COMMAND_FAILED');
     }
   }

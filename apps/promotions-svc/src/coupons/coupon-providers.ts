@@ -111,7 +111,25 @@ export function nativeCouponResources(
     idleTimeoutMillis: 10000,
     query_timeout: 5000,
   });
-  pool.on('error', () => undefined);
+  let lastPoolErrorAt = 0;
+  pool.on('error', (error: unknown) => {
+    const now = Date.now();
+    if (now - lastPoolErrorAt < 10_000) return;
+    lastPoolErrorAt = now;
+    void import('../../../../ops/observability/runtime.mjs')
+      .then(({ classifyPostgresError, emitOperationalEvent }) => {
+        const pgInfo = classifyPostgresError(error);
+        emitOperationalEvent({
+          eventName: 'postgres.pool.error',
+          operationStage: 'pool_idle',
+          outcome: 'failed',
+          errorCategory: pgInfo.errorCategory,
+          sqlstate: pgInfo.sqlstate,
+          level: 'error',
+        });
+      })
+      .catch(() => undefined);
+  });
   let opening:
     | Promise<{ connection: BrokerConnection; channel: ConfirmChannelPort }>
     | undefined;
