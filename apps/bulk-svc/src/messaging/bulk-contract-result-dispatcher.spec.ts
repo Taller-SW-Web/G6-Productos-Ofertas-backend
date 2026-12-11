@@ -111,25 +111,27 @@ describe('BulkContractResultDispatcherService (SKU initialization)', () => {
     );
   });
 
-  it.each(['NOT_BULK', 'NOT_APPLICABLE', 'TERMINAL_BATCH', 'TERMINAL_ROW'] as const)(
-    'ignores %s without error or DLQ',
-    async (status) => {
-      const applyDomainResult = vi.fn();
-      const dispatcher = new BulkContractResultDispatcherService({
-        resolveInventoryInitializationTarget: vi
-          .fn()
-          .mockResolvedValue({ status }),
-        applyDomainResult,
-      } as unknown as BulkImportService);
+  it.each([
+    'NOT_BULK',
+    'NOT_APPLICABLE',
+    'TERMINAL_BATCH',
+    'TERMINAL_ROW',
+  ] as const)('ignores %s without error or DLQ', async (status) => {
+    const applyDomainResult = vi.fn();
+    const dispatcher = new BulkContractResultDispatcherService({
+      resolveInventoryInitializationTarget: vi
+        .fn()
+        .mockResolvedValue({ status }),
+      applyDomainResult,
+    } as unknown as BulkImportService);
 
-      await expect(
-        dispatcher.dispatch(
-          makeEnvelope('inventory.sku.initialization.completed'),
-        ),
-      ).resolves.toBeUndefined();
-      expect(applyDomainResult).not.toHaveBeenCalled();
-    },
-  );
+    await expect(
+      dispatcher.dispatch(
+        makeEnvelope('inventory.sku.initialization.completed'),
+      ),
+    ).resolves.toBeUndefined();
+    expect(applyDomainResult).not.toHaveBeenCalled();
+  });
 
   it('fails closed when correlation_id + sku target is AMBIGUOUS', async () => {
     const dispatcher = new BulkContractResultDispatcherService({

@@ -2781,7 +2781,9 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
           batch_operation_id: catalogOpId,
           template_version: 2,
           mode: 'ALTA',
-          rows: [{ row_number: 2, row_operation_id: rowId, sku_base: opts.sku }],
+          rows: [
+            { row_number: 2, row_operation_id: rowId, sku_base: opts.sku },
+          ],
         },
       };
       const created = await repository.createImportBatch({
@@ -2789,7 +2791,10 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
         ownerSub: TEST_OWNER_SUB,
         correlationId,
         templateVersion: 2,
-        inputFile: { format: 'XLSX', contentRef: `supabase://bulk/${batchId}.xlsx` },
+        inputFile: {
+          format: 'XLSX',
+          contentRef: `supabase://bulk/${batchId}.xlsx`,
+        },
         rows: [
           {
             rowId,
@@ -2827,7 +2832,15 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
           },
         ],
       });
-      return { batchId, rowId, correlationId, productId, catalogMsgId, catalogOpId, created };
+      return {
+        batchId,
+        rowId,
+        correlationId,
+        productId,
+        catalogMsgId,
+        catalogOpId,
+        created,
+      };
     }
 
     function catalogCompletedPayload(ctx: {
@@ -2930,13 +2943,19 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
 
     it('cierra un lote ALTA con stock_inicial=0 al recibir catalog.bulk.upsert.completed + inventory.sku.initialization.completed y maneja duplicados e intentos ajenos sin falso cierre', async () => {
       const sku = `H6-PG-ZERO-${randomUUID().slice(0, 8)}`;
-      const ctx = await admitAltaBatch({ sku, stockInicial: 0, defaultLocationId: null });
+      const ctx = await admitAltaBatch({
+        sku,
+        stockInicial: 0,
+        defaultLocationId: null,
+      });
       const consumer = makeConsumer();
 
       await consumer.consumeServiceBusMessage(
         makeServiceBusInput(catalogCompletedPayload({ ...ctx, sku })),
       );
-      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe('PROCESSING');
+      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe(
+        'PROCESSING',
+      );
 
       // Evento manual (sin lote Bulk) y evento con otro SKU en el mismo lote no deben cerrar el lote
       await consumer.consumeServiceBusMessage(
@@ -2959,7 +2978,9 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
           }),
         ),
       );
-      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe('PROCESSING');
+      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe(
+        'PROCESSING',
+      );
 
       const initEvent = inventoryInitPayload({
         correlationId: ctx.correlationId,
@@ -2985,7 +3006,11 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
     it('exige tanto SKU_INITIALIZATION como STOCK_ADJUSTMENT para stock_inicial > 0, incluso si STOCK_ADJUSTMENT llega primero', async () => {
       const sku = `H6-PG-POS-${randomUUID().slice(0, 8)}`;
       const locationId = randomUUID();
-      const ctx = await admitAltaBatch({ sku, stockInicial: 10, defaultLocationId: locationId });
+      const ctx = await admitAltaBatch({
+        sku,
+        stockInicial: 10,
+        defaultLocationId: locationId,
+      });
       const consumer = makeConsumer();
 
       await consumer.consumeServiceBusMessage(
@@ -3003,7 +3028,9 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
           }),
         ),
       );
-      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe('PROCESSING');
+      expect((await repository.findBatchByBatchId(ctx.batchId))?.status).toBe(
+        'PROCESSING',
+      );
 
       // Ahora llega SKU_INITIALIZATION -> replay automático de STOCK_ADJUSTMENT -> COMPLETED
       await consumer.consumeServiceBusMessage(
@@ -3028,7 +3055,11 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
     it('soporta llegada fuera de orden (init antes que catalog) y marca FAILED ante inventory.sku.initialization.rejected', async () => {
       // Caso 1: fuera de orden -> COMPLETED tras llegar catalog
       const skuOk = `H6-PG-OOO-${randomUUID().slice(0, 8)}`;
-      const ctxOk = await admitAltaBatch({ sku: skuOk, stockInicial: 0, defaultLocationId: null });
+      const ctxOk = await admitAltaBatch({
+        sku: skuOk,
+        stockInicial: 0,
+        defaultLocationId: null,
+      });
       const consumer = makeConsumer();
 
       await consumer.consumeServiceBusMessage(
@@ -3041,7 +3072,9 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
           }),
         ),
       );
-      expect((await repository.findBatchByBatchId(ctxOk.batchId))?.status).toBe('QUEUED');
+      expect((await repository.findBatchByBatchId(ctxOk.batchId))?.status).toBe(
+        'QUEUED',
+      );
 
       await consumer.consumeServiceBusMessage(
         makeServiceBusInput(catalogCompletedPayload({ ...ctxOk, sku: skuOk })),
@@ -3056,9 +3089,15 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
 
       // Caso 2: rechazo de inicialización en Inventory -> FAILED en fila
       const skuFail = `H6-PG-REJ-${randomUUID().slice(0, 8)}`;
-      const ctxFail = await admitAltaBatch({ sku: skuFail, stockInicial: 0, defaultLocationId: null });
+      const ctxFail = await admitAltaBatch({
+        sku: skuFail,
+        stockInicial: 0,
+        defaultLocationId: null,
+      });
       await consumer.consumeServiceBusMessage(
-        makeServiceBusInput(catalogCompletedPayload({ ...ctxFail, sku: skuFail })),
+        makeServiceBusInput(
+          catalogCompletedPayload({ ...ctxFail, sku: skuFail }),
+        ),
       );
       await consumer.consumeServiceBusMessage(
         makeServiceBusInput(
@@ -3072,13 +3111,17 @@ integration('BulkPersistenceRepository with PostgreSQL 17 migration', () => {
         ),
       );
 
-      expect(await repository.findBatchByBatchId(ctxFail.batchId)).toMatchObject({
+      expect(
+        await repository.findBatchByBatchId(ctxFail.batchId),
+      ).toMatchObject({
         status: 'COMPLETED',
         completedRows: 0,
         failedRows: 1,
         needsReconciliation: true,
       });
-      expect((await repository.listBatchRows(ctxFail.batchId))[0]).toMatchObject({
+      expect(
+        (await repository.listBatchRows(ctxFail.batchId))[0],
+      ).toMatchObject({
         status: 'FAILED',
         failedDomain: 'INVENTARIO',
         errorCode: 'UBICACION_NO_ENCONTRADA',
