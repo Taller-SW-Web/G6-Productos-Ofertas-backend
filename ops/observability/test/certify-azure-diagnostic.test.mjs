@@ -57,8 +57,9 @@ test('alertBehavior fixture: rejects raw row with Properties and requires aggreg
   assert.equal(isFixtureMatch([{ AppRoleName: 'fixture', Errors5xx: 1 }]), true);
 });
 
-test('deploy.sh: blocks promotions-svc Multiple when more than one active revision exists', async () => {
+test('deploy.sh: keeps chile_explicit_multiple_service pure and blocks promotions-svc:Multiple', async () => {
   const { readFileSync } = await import('node:fs');
   const script = readFileSync('ops/azure/container-apps/deploy.sh', 'utf8');
-  assert.match(script, /promotions-svc en modo Multiple tiene \$active_revs revisiones activas/);
+  assert.match(script, /\[\[ "\$service" == price-audit-svc && "\$mode" == Multiple \]\]/);
+  assert.doesNotMatch(script, /promotions-svc:Multiple/);
 });
