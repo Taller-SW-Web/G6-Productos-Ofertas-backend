@@ -8,6 +8,7 @@ on:
       - '.github/workflows/bulk-browser-e2e.yml'
       - 'apps/bulk-svc/**'
       - 'libs/g6-internal-http/**'
+      - 'scripts/ci/start-bulk-storage.mjs'
       - 'apps/catalog-svc/**'
       - 'apps/api-gateway/**'
   workflow_dispatch:
@@ -60,7 +61,10 @@ jobs:
           set -euo pipefail
           if [[ -z "$FRONTEND_REF_INPUT" ]]; then
             frontend_ref=refs/heads/master
-            if [[ "$BACKEND_PR" == 323 || "$GITHUB_REF" == refs/heads/trabajo/castilla/correcciones-auditoria-funcional ]]; then
+            if [[ "$BACKEND_PR" == 364 || "$GITHUB_REF" == refs/heads/correcciones-posteriores ]]; then
+              frontend_ref=refs/pull/127/head
+              echo "CANDIDATE_FRONTEND_REF=$frontend_ref" >> "$GITHUB_ENV"
+            elif [[ "$BACKEND_PR" == 323 || "$GITHUB_REF" == refs/heads/trabajo/castilla/correcciones-auditoria-funcional ]]; then
               frontend_ref=refs/pull/111/head
               echo "CANDIDATE_FRONTEND_REF=$frontend_ref" >> "$GITHUB_ENV"
             fi
@@ -187,33 +191,7 @@ jobs:
           SQL
 
       - name: Iniciar Supabase Storage local aislado (CLI 3.4.0)
-        run: |
-          set -euo pipefail
-          supabase_dir="$RUNNER_TEMP/mk001-supabase-storage"
-          mkdir -p "$supabase_dir"
-          (
-            cd "$supabase_dir"
-            npx --yes supabase@3.4.0 init > "$RUNNER_TEMP/mk001-supabase-init.log" 2>&1
-            npx --yes supabase@3.4.0 start \
-              --exclude studio,edge-runtime,logflare,vector,mailpit,imgproxy,supavisor \
-              > "$RUNNER_TEMP/mk001-supabase-start.log" 2>&1
-            npx --yes supabase@3.4.0 status -o env > "$RUNNER_TEMP/mk001-supabase-status.env"
-          )
-          set -a
-          source "$RUNNER_TEMP/mk001-supabase-status.env"
-          set +a
-          storage_url="http://127.0.0.1:54321"
-          curl --fail --silent --show-error \
-            -X POST "$storage_url/storage/v1/bucket" \
-            -H "apikey: $SERVICE_ROLE_KEY" \
-            -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
-            -H 'Content-Type: application/json' \
-            --data '{"id":"bulk-retry-integration","name":"bulk-retry-integration","public":false}' \
-            > /dev/null
-          {
-            echo "BULK_RETRY_INTEGRATION_STORAGE_URL=$storage_url"
-            echo "BULK_RETRY_INTEGRATION_STORAGE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
-          } >> "$GITHUB_ENV"
+        run: node scripts/ci/start-bulk-storage.mjs
 
       - name: Ejecutar E2E navegador real, recuperación P1, archivos/migraciones y performance
         env:
@@ -245,6 +223,13 @@ jobs:
           set -euo pipefail
           actual="$(git ls-remote --exit-code https://github.com/Taller-SW-Web/G6-Productos-Ofertas-frontend.git "$CANDIDATE_FRONTEND_REF" | cut -f1)"
           test "$actual" = "$EXPECTED_FRONTEND_SHA"
+
+      - name: Detener exclusivamente Supabase local del fixture
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/mk001-supabase-storage/supabase" ]; then
+            npx --yes supabase@3.4.0 stop --no-backup --workdir "$RUNNER_TEMP/mk001-supabase-storage"
+          fi
 
       - name: Conservar evidencias y trazas Playwright
         if: always()

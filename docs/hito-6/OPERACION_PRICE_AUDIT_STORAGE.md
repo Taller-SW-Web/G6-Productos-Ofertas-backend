@@ -1,6 +1,6 @@
 # Operación de Price Audit Storage — preparación para Axel
 
-Estado: **preparado, no ejecutado**. No autoriza cambios de producción.
+Estado: **bucket productivo creado y verificado; configuración privada Azure y certificación operativa pendientes de Axel**. No autoriza despliegues ni nuevas migraciones.
 
 ## Configuración de la revisión compatible
 
@@ -14,9 +14,9 @@ Estado: **preparado, no ejecutado**. No autoriza cambios de producción.
 
 No se reutilizan bucket ni credenciales de Bulk por inferencia. El servicio hace peticiones autenticadas Storage REST con timeout de 10s, sin redirecciones y con máximo de 32MiB. La readiness exige bucket con id esperado y public=false. El worker vuelve a comprobar privacidad antes de procesar trabajos.
 
-## Bucket (solo tras autorización específica)
+## Bucket existente: trazabilidad de la migración aplicada
 
-El operador prepara, revisa y aplica la siguiente configuración por la API de Storage `POST /storage/v1/bucket` o dashboard. La credencial se obtiene por el mecanismo de secretos existente. No ejecutar desde frontend ni incluir la clave en ejemplos, capturas o salida de consola.
+El solicitante aplicó y verificó la migración `20261210224257` (`g6_h6_price_audit_private_exports_bucket_20261210`) en el proyecto `slzglmtiyrzygpkiuthf`. La lectura de `storage.buckets` confirmó la configuración siguiente. El [SQL exacto archivado](evidencias/supabase/20261210224257.aplicada.sql) se copió del historial de migraciones y está fuera de los migradores: **no volver a ejecutarlo**. No se realizaron escrituras productivas durante esta corrección.
 
 ```json
 {
@@ -41,7 +41,7 @@ Revisar políticas existentes de storage.objects y privilegios de servicio. No a
 
 ## Certificación pendiente y reversión
 
-La reauditoría incorpora Supabase Storage real local descartable, PostgreSQL 17 y pruebas CSV/PDF con ambas credenciales: sb_secret_ y service_role JWT. Las cuatro pruebas pasan privacidad, no sobrescritura, permisos, descarga y reinicio Nest. Ejecutar `node scripts/ci/run-audit-storage-real.mjs` con Docker y Node compatible; crea y detiene únicamente su stack temporal. No usa credenciales ni recursos de producción. Falta bucket de destino, secreto ACA, recorrido Gateway/G7 autorizado y prueba de cambio de revisión ACA. No declarar certificación productiva hasta esa evidencia.
+La reauditoría incorpora Supabase Storage real local descartable, PostgreSQL 17 y pruebas CSV/PDF con ambas credenciales: sb_secret_ y service_role JWT. Las cuatro pruebas pasan privacidad, no sobrescritura, permisos, descarga y reinicio Nest. Ejecutar `node scripts/ci/run-audit-storage-real.mjs` con Docker y Node compatible; crea y detiene únicamente su stack temporal. No usa credenciales ni recursos de producción. El bucket de destino ya existe. Faltan variables privadas ACA, recorrido Gateway/G7 autorizado y prueba de cambio de revisión ACA, a cargo de Axel. No declarar certificación productiva hasta esa evidencia.
 
 Conservar la revisión compatible con Storage al revertir frontend. Si se revierte backend a una imagen anterior, suspender nuevas admisiones y conservar los objetos para recuperación; la imagen anterior no entiende `audit-storage:`. No hay DDL para revertir ni autorización para eliminar el bucket o reescribir jobs. Los estados inciertos anteriores se revisan de forma asistida; nunca se limpian masivamente en sessionStorage.
 
