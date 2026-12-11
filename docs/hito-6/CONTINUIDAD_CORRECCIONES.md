@@ -39,6 +39,14 @@ Estado de R1 histórico: **EN REVISIÓN / PENDIENTE DE VALIDACIÓN OPERATIVA**. 
 
 Los HEAD y enlaces definitivos se registran en los PR integrales (no se introduce un SHA autorreferente en este archivo). Un PR por repositorio, sin merge ni deploy en esta sesión.
 
+## Reconciliación con master — campaña integral
+
+Backend #364 partía de `a9324ca6be53b6d5b90b6c6ce497154cfadeb546`; `master` vigente `9d4898d9484ecd17fa5a2c62eb96f66812f761f7` se incorporó mediante merge normal, sin conflictos textuales. El merge preserva el workflow de restauración/certificación APIM de master y las validaciones H6 preexistentes. Revisión de `.github/workflows/ci.yml`: siguen los jobs de APIM, contratos Docs #173, consumidor Frontend #127, Storage privado, Gateway/Price Audit, Bulk, Taxonomía, seguridad y verificación agregada de resultados.
+
+MK-001 mantiene la selección explícita o resolución asociada a Backend #364 → Frontend #127 por SHA y conserva la detección de HEAD obsoleto. La ejecución final anterior registrada en PR fue PASS sobre los HEAD estables (`48688102015`, 7/7); se obtendrá una nueva ejecución para los HEAD finales de esta campaña. No se elimina ninguna suite de almacenamiento, recuperación, importaciones, idempotencia ni rendimiento. No se mutan lotes históricos.
+
+Las correcciones visuales corresponden a Frontend #127; Docs #173 conserva su OpenAPI y evidencia contractual. No se ejecuta otra migración: Supabase ya registra `20261210224257` y el bucket privado existente. Azure/G7, credenciales privadas y certificación comercial permanecen como pasos operativos autorizados separados.
+
 ## Alcance implementado
 
 | ID | Implementación / evidencia | Estado de cierre |
