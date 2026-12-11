@@ -227,15 +227,15 @@ try {
   $alertFixture = @"
 let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pack('event_name','http.server.request.failed','status',503);
 "@ + (Get-Content (Join-Path $PSScriptRoot 'queries/alert-http.kql') -Raw).Replace('__ERROR_COUNT_THRESHOLD__','0')
-  $fixtureResult = Read-Az @('monitor','log-analytics','query','--workspace',$workspaceInfo.customerId,'--analytics-query',$alertFixture)
-  $fixtureRows = @($fixtureResult.tables[0].rows)
+  $fixtureRows = @(Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $alertFixture)
+  $fixtureMatch = ($fixtureRows.Count -eq 1 -and $fixtureRows[0].AppRoleName -eq 'fixture' -and [int]$fixtureRows[0].Errors5xx -eq 1)
   $report.checks.alertBehavior = [ordered]@{
-    fixtureDetects5xx = ($fixtureRows.Count -eq 1 -and [int]$fixtureRows[0][1] -eq 1)
+    fixtureDetects5xx = $fixtureMatch
     firingState = 'NOT_INDUCED'
     suppressionConfigured = [bool]$alert.muteActionsDuration
     autoRecoveryConfigured = [bool]$alert.autoMitigate
     stateTransitions = 'NOT_TESTED'
-    status = if ($fixtureRows.Count -eq 1 -and [int]$fixtureRows[0][1] -eq 1 -and $alert.enabled -and $alert.muteActionsDuration -and $alert.autoMitigate) {'PASS_CONFIGURATION_ONLY'} else {'FAIL'}
+    status = if ($fixtureMatch -and $alert.enabled -and $alert.muteActionsDuration -and $alert.autoMitigate) {'PASS_CONFIGURATION_ONLY'} else {'FAIL'}
   }
   if ($TestActionGroupNotification) {
     $notification = Read-Az @('monitor','action-group','test-notifications','create','--action-group','ag-g6-h6-observabilidad','--resource-group',$ResourceGroup,'--alert-type','logalertv2')
