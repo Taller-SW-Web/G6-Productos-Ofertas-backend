@@ -36,26 +36,9 @@ function Read-Az([string[]]$Arguments) {
   return (($raw -join "`n") | ConvertFrom-Json)
 }
 function Invoke-LogAnalyticsQuery([string]$WorkspaceId, [string]$Query) {
-  $result = Read-Az @('monitor','log-analytics','query','--workspace',$WorkspaceId,'--analytics-query',$Query)
-  if ($null -eq $result) { return @() }
-  if ($result -is [System.Array]) { return @($result) }
-  if ($null -ne $result.tables -and @($result.tables).Count -gt 0) {
-    $table = $result.tables[0]
-    $cols = @($table.columns | ForEach-Object { $_.name })
-    $rows = @()
-    foreach ($r in @($table.rows)) {
-      $obj = [ordered]@{}
-      for ($i = 0; $i -lt $cols.Count; $i++) {
-        $obj[$cols[$i]] = $r[$i]
-      }
-      $rows += [pscustomobject]$obj
-    }
-    return @($rows)
-  }
-  if ($null -ne $result.TableName -or $result.PSObject.Properties.Count -gt 0) {
-    return @($result)
-  }
-  throw "Unexpected Log Analytics JSON structure"
+  $raw = & az monitor log-analytics query --workspace $WorkspaceId --analytics-query $Query --only-show-errors -o json
+  if ($LASTEXITCODE -ne 0) { throw "Log Analytics query failed with exit code $LASTEXITCODE" }
+  return @(ConvertFrom-LogAnalyticsResult -RawJson ($raw -join "`n"))
 }
 function Get-EnvValue($Revision, [string]$Service, [string]$Name) {
   $container = Get-RevisionContainer -Revision $Revision -Service $Service
@@ -190,12 +173,13 @@ try {
 
   $consoleQuery = "ContainerAppConsoleLogs | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where ContainerAppName in ('" + ($expected -join "','") + "') | summarize Records=count() by ContainerAppName"
   $consoleRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $consoleQuery
-  $console = @($consoleRows | ForEach-Object { $p = @($_.PSObject.Properties | Where-Object { $_.Name -ne 'TableName' }); @{service=$p[0].Value;records=$p[1].Value} })
+  $console = @($consoleRows | ForEach-Object { @{service=$_.ContainerAppName;records=$_.Records} })
   $missingConsole = @($expected | Where-Object { $_ -notin @($console.service) })
   $systemQuery = "ContainerAppSystemLogs | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where _ResourceId =~ '$($environment.id)' | summarize Records=count()"
   $systemRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $systemQuery
-  $system = @($systemRows | ForEach-Object { $p = @($_.PSObject.Properties | Where-Object { $_.Name -ne 'TableName' }); @{records=$p[0].Value} })
-  $report.checks.centralizedConsole = [ordered]@{ services=$console; missingServices=$missingConsole; status=$(if ($missingConsole.Count -eq 0) {'PASS'} else {'PARTIAL_NO_CONSOLE_OUTPUT'}); note='Absence of stdout/stderr console records does not imply inactivity, unavailability, or instrumentation failure when centralized configuration and OTel startup evidence pass.' }
+  $system = @($systemRows | ForEach-Object { @{records=$_.Records} })
+  $consoleStatus = Get-CentralizedConsoleStatus -ExpectedServices $expected -ObservedServices @($console.service)
+  $report.checks.centralizedConsole = [ordered]@{ services=$console; missingServices=$missingConsole; status=$consoleStatus; note='Absence of stdout/stderr console records does not imply inactivity, unavailability, or instrumentation failure when centralized configuration and OTel startup evidence pass.' }
   $report.checks.centralizedSystem = [ordered]@{ records=$system; status=$(if ($system.Count -gt 0) {'PASS'} else {'PARTIAL_NO_SYSTEM_EVENTS'}) }
 
   $metricQuery = "AppMetrics | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
@@ -237,7 +221,7 @@ try {
     suppressionConfigured = [bool]$alert.muteActionsDuration
     autoRecoveryConfigured = [bool]$alert.autoMitigate
     stateTransitions = 'NOT_TESTED'
-    status = if ($fixtureMatch -and $alert.enabled -and ($alert.muteActionsDuration -or $alert.autoMitigate)) {'PASS_CONFIGURATION_ONLY'} else {'FAIL'}
+    status = Get-AlertBehaviorStatus -FixtureDetects5xx $fixtureMatch -AlertEnabled ([bool]$alert.enabled) -SuppressionConfigured ([bool]$alert.muteActionsDuration) -AutoRecoveryConfigured ([bool]$alert.autoMitigate)
   }
   if ($TestActionGroupNotification) {
     $notification = Read-Az @('monitor','action-group','test-notifications','create','--action-group','ag-g6-h6-observabilidad','--resource-group',$ResourceGroup,'--alert-type','logalertv2')
@@ -260,13 +244,16 @@ try {
   }
   $report.checks.httpIngress = [ordered]@{ status='SKIPPED_PRIVACY'; enabled=$false }
   $requiredStatuses = @($report.checks.applicationReadiness.status,$report.checks.priceAuditR16Consumer.status,$report.checks.otelStartupEvidence.status,$report.checks.centralizedConsole.status,$report.checks.postDeploymentControls.status,$report.checks.deadLetterAlerts.status,$report.checks.alertBehavior.status)
-  $hardFailures = @($requiredStatuses | Where-Object { $_ -eq 'FAIL' })
   $optionalStatuses = @($report.checks.centralizedSystem.status,$report.checks.gatewayCorrelation.status,$report.checks.applicationMetrics.status,$report.checks.recentRevisionTelemetry.status,$report.checks.alertDelivery.status)
-  $partialChecks = @($requiredStatuses | Where-Object { $_ -notin @('PASS','PASS_CONFIGURATION_ONLY') }) + @($optionalStatuses | Where-Object { $_ -notin @('PASS','PASS_CONFIGURATION_ONLY','NOT_TESTED','PARTIAL_NO_RECENT_ACTIVITY') })
-  $report.status = if ($hardFailures.Count -gt 0) { 'FAIL' } elseif ($partialChecks.Count -gt 0) { 'PARTIAL' } else { 'PASS' }
+  $report.status = Get-OverallCertificationStatus -RequiredStatuses $requiredStatuses -OptionalStatuses $optionalStatuses
 } catch {
   $report.status = 'FAIL'
-  $report.checks.certificationError = $_.Exception.GetType().Name
+  $report.checks.certificationError = [ordered]@{
+    exceptionType = $_.Exception.GetType().Name
+    stage = $(if ($report.checks.Count -gt 0) { @($report.checks.Keys)[-1] } else { 'initialization' })
+    scriptName = if ($_.InvocationInfo.ScriptName) { Split-Path -Leaf $_.InvocationInfo.ScriptName } else { 'certify-azure.ps1' }
+    lineNumber = $_.InvocationInfo.ScriptLineNumber
+  }
 }
 Save-Report
 Write-Output "$($report.status) Azure observability certification; details in sanitized report."
