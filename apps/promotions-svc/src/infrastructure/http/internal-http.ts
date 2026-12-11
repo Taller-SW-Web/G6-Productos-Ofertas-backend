@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CommercialReadContext } from '../../domain/commercial-context.js';
 import { PromotionsDependencyTimeout } from '../resilience/deadline.js';
+import { recordOutgoingHttpEvent } from '../../../../../ops/observability/runtime.mjs';
 
 export class InternalHttpDependencyError extends Error {}
 
@@ -179,12 +180,33 @@ export class InternalHttpReader {
       // observer snapshots it; sibling abort handlers must not make the set
       // appear empty or change which dependency is attributed.
       if (!signal.aborted) trace?.pendingStages?.delete(callId);
+      const durationMs = performance.now() - started;
+      if (stage === 'upstream_request' || outcome !== 'success') {
+        try {
+          recordOutgoingHttpEvent({
+            eventName:
+              spec.service === 'ventas'
+                ? 'g5.http.request'
+                : 'http.client.request',
+            operationId: operationName,
+            upstreamService: spec.service === 'ventas' ? 'G5' : spec.service,
+            httpStatus: status,
+            durationMs,
+            outcome: outcome === 'success' ? 'completed' : 'failed',
+            errorCategory: errorCode ?? (outcome === 'success' ? undefined : outcome),
+            correlationId: correlationId ?? trace?.correlationId,
+            operationStage: stage,
+          });
+        } catch {
+          /* telemetry must not alter business flow */
+        }
+      }
       if (!trace?.observe || !trace.correlationId) return;
       trace.observe({
         operation: operationName,
         upstream: spec.service,
         stage,
-        durationMs: performance.now() - started,
+        durationMs,
         outcome,
         ...(status === undefined ? {} : { status }),
         ...(errorCode === undefined ? {} : { errorCode }),

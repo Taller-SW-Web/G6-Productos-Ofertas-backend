@@ -13,3 +13,16 @@ export const telemetryLifecycle: {
   useValue: { onApplicationShutdown(): Promise<void> };
 };
 export function setCorrelationId(correlationId: string): void;
+export function classifyPostgresError(error: unknown): {
+  errorCategory: string;
+  sqlstate: string | undefined;
+};
+export function emitOperationalEvent(
+  event?: Record<string, unknown>,
+): Record<string, unknown>;
+export function recordOutgoingHttpEvent(
+  details?: Record<string, unknown>,
+): Record<string, unknown>;
+export function recordServiceBusSettlement(
+  details?: Record<string, unknown>,
+): Record<string, unknown>;

@@ -9,6 +9,7 @@ import type {
 import { consumptionName, type CouponCommand } from './coupon-command.js';
 import snapshotSchema from './g5-coupon-snapshot.schema.json' with { type: 'json' };
 import { matchesSchema } from './schema-validator.js';
+import { emitOperationalEvent } from '../../../../ops/observability/runtime.mjs';
 
 interface Snapshot {
   order_id: string;
@@ -63,7 +64,19 @@ export class G5CouponSnapshot implements CouponDurableFactsSource {
         false,
         command.correlation_id,
       );
-      if (!matchesSchema(raw, snapshotSchema)) throw new Error();
+      if (!matchesSchema(raw, snapshotSchema)) {
+        emitOperationalEvent({
+          eventName: 'g5.coupon_snapshot.validation_failed',
+          operationId: 'obtenerSnapshotCuponG5',
+          upstreamService: 'G5',
+          correlationId: command.correlation_id,
+          operationStage: 'snapshot_schema_validation',
+          outcome: 'failed',
+          errorCategory: 'invalid_snapshot_schema',
+          level: 'warn',
+        });
+        throw new Error();
+      }
       const snapshot = raw as Snapshot;
       if (
         snapshot.order_id !== data.order_id ||
