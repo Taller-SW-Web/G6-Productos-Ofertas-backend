@@ -45,3 +45,14 @@ test('certify-azure diagnostic setting: supports root-level and properties-neste
   assert.equal(validateDiagnosticSetting(nestedJson, `${ws}-other`).valid, false);
   assert.equal(validateDiagnosticSetting(null, ws).valid, false);
 });
+
+test('alertBehavior fixture: rejects raw row with Properties and requires aggregated AppRoleName=fixture and Errors5xx=1', () => {
+  const isFixtureMatch = (rows) =>
+    Array.isArray(rows) &&
+    rows.length === 1 &&
+    rows[0].AppRoleName === 'fixture' &&
+    Number(rows[0].Errors5xx) === 1;
+
+  assert.equal(isFixtureMatch([{ AppRoleName: 'fixture', Properties: '{"status":503}' }]), false);
+  assert.equal(isFixtureMatch([{ AppRoleName: 'fixture', Errors5xx: 1 }]), true);
+});

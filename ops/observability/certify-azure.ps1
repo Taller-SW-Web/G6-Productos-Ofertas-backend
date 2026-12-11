@@ -228,7 +228,7 @@ try {
 let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pack('event_name','http.server.request.failed','status',503);
 "@ + (Get-Content (Join-Path $PSScriptRoot 'queries/alert-http.kql') -Raw).Replace('__ERROR_COUNT_THRESHOLD__','0')
   $fixtureRows = @(Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $alertFixture)
-  $fixtureMatch = ($fixtureRows.Count -eq 1 -and $fixtureRows[0].AppRoleName -eq 'fixture' -and ([int]$fixtureRows[0].Errors5xx -eq 1 -or $null -ne $fixtureRows[0].Properties))
+  $fixtureMatch = ($fixtureRows.Count -eq 1 -and $fixtureRows[0].AppRoleName -eq 'fixture' -and [int]$fixtureRows[0].Errors5xx -eq 1)
   $report.checks.alertBehavior = [ordered]@{
     fixtureDetects5xx = $fixtureMatch
     firingState = 'NOT_INDUCED'
@@ -242,7 +242,7 @@ let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pac
     $report.checks.alertDelivery = [ordered]@{ status=$(if ($notification.state -in @('Succeeded','success','Success')) {'PASS'} else {'FAIL'}); providerState=$notification.state; receiverDetails='REDACTED' }
   } else { $report.checks.alertDelivery = [ordered]@{ status='NOT_TESTED'; reason='Notification test is opt-in and was not executed by this certification.' } }
   $workbooks = Read-Az @('resource','list','-g',$ResourceGroup,'--resource-type','Microsoft.Insights/workbooks')
-  $workbookPresent = [bool](@($workbooks | Where-Object { $_.name -eq '3249dd56-6c4d-5278-b40a-b8806142c7c1' }).Count -gt 0)
+  $workbookPresent = [bool](@($workbooks | Where-Object { $_.type -eq 'Microsoft.Insights/workbooks' -and ($_.name -eq '3249dd56-6c4d-5278-b40a-b8806142c7c1' -or $_.properties.displayName -eq 'h6-workbook-chile') }).Count -gt 0)
   $report.checks.postDeploymentControls = [ordered]@{
     workbookPresent = $workbookPresent
     alertRulePresent = [bool]$alert.name
