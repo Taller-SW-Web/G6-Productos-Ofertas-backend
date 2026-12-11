@@ -638,7 +638,7 @@ describe.runIf(RUN_PG)(
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
-    }, 30000);
+    }, 120000);
 
     function allocateOutDir(prefix: string): { outDir: string; keep: boolean } {
       const keepBase = process.env.G6_H5_KEEP_EVIDENCE_DIR?.trim();

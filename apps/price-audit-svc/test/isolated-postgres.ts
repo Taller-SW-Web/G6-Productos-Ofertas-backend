@@ -7,7 +7,7 @@ import { Pool } from 'pg';
 
 const exec = promisify(execFile);
 const image =
-  'postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea';
+  'postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32';
 
 // Solo crea su contenedor; no acepta DATABASE_URL ni un servidor externo.
 export class IsolatedAuditPostgres {

@@ -129,6 +129,7 @@ export const H6_ROUTES: readonly ContractRoute[] = [
 export const H6_RUNTIME_RESPONSE_CODE_EXTENSIONS: Readonly<
   Record<string, Readonly<Record<string, readonly string[]>>>
 > = {
+  crearExportacionAuditoriaPrecios: { '503': ['EXPORTACION_NO_ADMITIDA'] },
   crearProducto: { '422': ['IMAGEN_INVALIDA'] },
   actualizarProducto: { '422': ['IMAGEN_INVALIDA'] },
   crearVariante: { '422': ['IMAGEN_INVALIDA'] },

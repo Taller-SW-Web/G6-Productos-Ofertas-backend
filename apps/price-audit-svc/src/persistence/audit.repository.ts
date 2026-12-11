@@ -27,8 +27,19 @@ import { parseFilters, type AuditFilters } from '../http/audit-query.js';
 
 type ExportArtifact = {
   artifactId: string;
+  reference?: string;
   discard: () => Promise<void>;
 };
+
+function claimableExport() {
+  return or(
+    eq(exportJobs.status, 'QUEUED'),
+    and(
+      eq(exportJobs.status, 'PROCESSING'),
+      lt(exportJobs.updatedAt, new Date(Date.now() - 15 * 60 * 1000)),
+    ),
+  );
+}
 
 function where(filters: AuditFilters) {
   return and(
@@ -179,6 +190,16 @@ export class AuditRepository {
       true,
     );
   }
+  hasPendingExports(): Promise<boolean> {
+    return this.transaction(async (tx) => {
+      const [job] = await tx
+        .select({ id: exportJobs.id })
+        .from(exportJobs)
+        .where(claimableExport())
+        .limit(1);
+      return job !== undefined;
+    }, true);
+  }
   processExport(
     write: (
       job: typeof exportJobs.$inferSelect,
@@ -186,19 +207,10 @@ export class AuditRepository {
     ) => Promise<ExportArtifact>,
   ) {
     return this.transaction(async (tx) => {
-      const staleBefore = new Date(Date.now() - 15 * 60 * 1000);
       const [candidate] = await tx
         .select()
         .from(exportJobs)
-        .where(
-          or(
-            eq(exportJobs.status, 'QUEUED'),
-            and(
-              eq(exportJobs.status, 'PROCESSING'),
-              lt(exportJobs.updatedAt, staleBefore),
-            ),
-          ),
-        )
+        .where(claimableExport())
         .orderBy(exportJobs.createdAt)
         .limit(1)
         .for('update', { skipLocked: true });
@@ -260,7 +272,8 @@ export class AuditRepository {
             .set({
               status: 'COMPLETED',
               recordCount: rows.length,
-              downloadUrl: `audit-artifact:${artifact!.artifactId}`,
+              downloadUrl:
+                artifact!.reference ?? `audit-artifact:${artifact!.artifactId}`,
               completedAt: new Date(),
               updatedAt: new Date(),
             })

@@ -4,6 +4,7 @@ import { inflateSync } from 'node:zlib';
 import { renderCsv, renderPdf } from './audit-file-worker.js';
 
 const FONT_CANDIDATES = [
+  resolve('apps/price-audit-svc/assets/font/Abel-Regular.ttf'),
   'C:\\Windows\\Fonts\\arial.ttf',
   'C:\\Windows\\Fonts\\calibri.ttf',
   '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',

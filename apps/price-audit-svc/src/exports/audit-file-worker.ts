@@ -19,6 +19,7 @@ import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import PDFDocument from 'pdfkit';
+import { SupabaseAuditExportStorage } from './audit-export-storage.js';
 import { PRICE_AUDIT_CONFIG, type AuditConfig } from '../config/environment.js';
 import { AuditRepository } from '../persistence/audit.repository.js';
 import type { auditLog, exportJobs } from '../persistence/audit.schema.js';
@@ -352,6 +353,7 @@ export async function renderPdf(rows: Row[], font: string): Promise<Buffer> {
 export class AuditFileExportWorker
   implements AuditExportWorker, OnApplicationBootstrap, OnApplicationShutdown
 {
+  private readonly storage?: SupabaseAuditExportStorage;
   private timer?: ReturnType<typeof setInterval>;
   private lastOrphanSweepAt = 0;
   private active?: Promise<void>;
@@ -360,14 +362,26 @@ export class AuditFileExportWorker
   constructor(
     @Inject(PRICE_AUDIT_CONFIG) private readonly config: AuditConfig,
     @Inject(AuditRepository) private readonly repository: AuditRepository,
-  ) {}
+  ) {
+    if (config.exportStorage)
+      this.storage = new SupabaseAuditExportStorage(config.exportStorage);
+  }
   supports(format: string) {
     return Boolean(
-      this.config.exportDirectory &&
+      (this.storage || this.config.exportDirectory) &&
       (format === 'CSV' || (format === 'PDF' && this.config.exportFont)),
     );
   }
   async ready() {
+    if (this.storage) {
+      try {
+        if (this.config.exportFont)
+          await access(this.config.exportFont, constants.R_OK);
+        return await this.storage.ready();
+      } catch {
+        return false;
+      }
+    }
     if (!this.config.exportDirectory) return true;
     try {
       await access(
@@ -382,17 +396,30 @@ export class AuditFileExportWorker
     }
   }
   async onApplicationBootstrap() {
-    if (!this.config.exportDirectory) return;
-    await mkdir(this.config.exportDirectory, { recursive: true, mode: 0o700 });
-    await access(this.config.exportDirectory, constants.R_OK | constants.W_OK);
-    if (this.config.exportFont)
-      await access(this.config.exportFont, constants.R_OK);
+    if (!this.storage && !this.config.exportDirectory) return;
+    if (!this.storage) {
+      await mkdir(this.config.exportDirectory!, {
+        recursive: true,
+        mode: 0o700,
+      });
+      await access(
+        this.config.exportDirectory!,
+        constants.R_OK | constants.W_OK,
+      );
+      if (this.config.exportFont)
+        await access(this.config.exportFont, constants.R_OK);
+    }
     this.timer = setInterval(() => this.wake(), 3000);
     this.timer.unref();
     this.wake();
   }
   wake() {
-    if (this.active || this.closing || !this.config.exportDirectory) return;
+    if (
+      this.active ||
+      this.closing ||
+      (!this.storage && !this.config.exportDirectory)
+    )
+      return;
     this.active = this.run()
       .catch(() =>
         this.logger.warn(
@@ -404,7 +431,11 @@ export class AuditFileExportWorker
       });
   }
   private async run() {
-    for (let i = 0; i < 10 && !this.closing; i++) {
+    // Probe SQL before remote readiness, without claiming a job or caching privacy.
+    const pending =
+      !this.storage || (await this.repository.hasPendingExports());
+    if (pending && this.storage && !(await this.storage.ready())) return;
+    for (let i = 0; pending && i < 10 && !this.closing; i++) {
       if (
         !(await this.repository.processExport(async (job, rows) => {
           if (!this.supports(job.format))
@@ -416,6 +447,19 @@ export class AuditFileExportWorker
           if (data.length > maxBytes)
             throw new Error('Exportación demasiado grande.');
           const artifactId = randomUUID();
+          if (this.storage) {
+            const key = this.storage.key(job.id, artifactId, job.format);
+            await this.storage.put(
+              key,
+              data,
+              job.format === 'CSV' ? 'text/csv' : 'application/pdf',
+            );
+            return {
+              artifactId,
+              reference: `audit-storage:${artifactId}`,
+              discard: () => this.storage!.remove(key),
+            };
+          }
           const path = this.path(job, artifactId);
           const temporary = path + '.' + randomUUID() + '.tmp';
           try {
@@ -442,6 +486,30 @@ export class AuditFileExportWorker
     }
   }
   async cleanupOrphanedArtifacts(): Promise<number> {
+    if (this.storage) {
+      const candidates = await this.storage.orphans();
+      if (!candidates.length) return 0;
+      const jobs = new Map(
+        (
+          await this.repository.exportArtifactJobs(
+            candidates.map((c) => c.jobId),
+          )
+        ).map((j) => [j.id, j]),
+      );
+      let removed = 0;
+      for (const candidate of candidates) {
+        const job = jobs.get(candidate.jobId);
+        // Retain in-flight and referenced objects, including ambiguous COMMIT results.
+        if (
+          job?.status === 'PROCESSING' ||
+          job?.downloadUrl === `audit-storage:${candidate.artifactId}`
+        )
+          continue;
+        await this.storage.remove(candidate.key);
+        removed++;
+      }
+      return removed;
+    }
     const directory = this.config.exportDirectory;
     if (!directory) return 0;
     const orphanAge = 15 * 60 * 1000;
@@ -540,6 +608,22 @@ export class AuditFileExportWorker
     if (job.status !== 'COMPLETED')
       throw new AuditHttpError(503, 'SERVICIO_NO_DISPONIBLE');
     try {
+      const remoteArtifact = /^audit-storage:([0-9a-f-]{36})$/i.exec(
+        job.downloadUrl ?? '',
+      )?.[1];
+      if (remoteArtifact) {
+        if (!this.storage) throw new Error();
+        const data = await this.storage.get(
+          this.storage.key(job.id, remoteArtifact, job.format),
+        );
+        return {
+          data,
+          contentType:
+            job.format === 'CSV'
+              ? ('text/csv' as const)
+              : ('application/pdf' as const),
+        };
+      }
       const path = this.downloadPath(job);
       if ((await stat(path)).size > maxBytes) throw new Error();
       const data = await readFile(path);
