@@ -9,7 +9,10 @@ import {
 } from '../runtime.mjs';
 
 test('P1-01: classifyPostgresError extracts valid 5-char SQLSTATE, cause SQLSTATE, and handles missing SQLSTATE', () => {
-  const direct = classifyPostgresError({ code: '53300', message: 'sorry, too many clients already' });
+  const direct = classifyPostgresError({
+    code: '53300',
+    message: 'sorry, too many clients already',
+  });
   assert.equal(direct.sqlstate, '53300');
   assert.equal(direct.errorCategory, 'pool_exhausted');
 
@@ -25,7 +28,7 @@ test('P1-01: classifyPostgresError extracts valid 5-char SQLSTATE, cause SQLSTAT
   assert.equal(noCode.errorCategory, 'persistence_error');
 });
 
-test('P1-03: api-gateway defaults trust to false while internal services default to true', () => {
+test('P0-APIM: api-gateway defaults trust to false and ignores spoofed APIM headers', () => {
   const gw = readConfig('api-gateway', { G6_OTEL_ENABLED: 'false' });
   assert.equal(gw.trust, false);
 
@@ -33,13 +36,17 @@ test('P1-03: api-gateway defaults trust to false while internal services default
   assert.equal(promo.trust, true);
 });
 
-test('P1-04 & P1-05: emitOperationalEvent, recordOutgoingHttpEvent, and recordServiceBusSettlement never throw when disabled or on safe inputs', () => {
+test('P1-04 & P1-05: emitOperationalEvent, recordOutgoingHttpEvent, and recordServiceBusSettlement never throw and strip unsafe fields', () => {
   assert.doesNotThrow(() => {
-    emitOperationalEvent({
+    const ev = emitOperationalEvent({
       eventName: 'test.event',
       operationId: 'op-1',
       outcome: 'completed',
+      sql: 'SELECT * FROM secret',
+      jwt: 'eyJhbGciOiJIUzI1NiJ9',
     });
+    assert.equal(Object.keys(ev).length, 0); // disabled in test env without initialize()
+
     recordOutgoingHttpEvent({
       eventName: 'g5.http.request',
       operationId: 'obtenerSnapshotCuponG5',

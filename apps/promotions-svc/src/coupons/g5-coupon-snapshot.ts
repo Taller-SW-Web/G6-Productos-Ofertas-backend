@@ -96,8 +96,19 @@ export class G5CouponSnapshot implements CouponDurableFactsSource {
         new Set(snapshot.lines.map((line) => line.sku)).size !==
           snapshot.lines.length ||
         new Set(snapshot.lines.map((line) => line.currency)).size !== 1
-      )
+      ) {
+        emitOperationalEvent({
+          eventName: 'g5.coupon_snapshot.consistency_failed',
+          operationId: 'obtenerSnapshotCuponG5',
+          upstreamService: 'G5',
+          correlationId: command.correlation_id,
+          operationStage: 'snapshot_consistency_validation',
+          outcome: 'failed',
+          errorCategory: 'inconsistent_snapshot',
+          level: 'warn',
+        });
         throw new Error();
+      }
       const lines = snapshot.lines.map((line) => {
         const regular = Decimal.from(line.regular_price);
         const offer =
@@ -105,8 +116,19 @@ export class G5CouponSnapshot implements CouponDurableFactsSource {
         if (
           regular.coefficient <= 0n ||
           (offer && (offer.coefficient <= 0n || offer.compare(regular) > 0))
-        )
+        ) {
+          emitOperationalEvent({
+            eventName: 'g5.coupon_snapshot.consistency_failed',
+            operationId: 'obtenerSnapshotCuponG5',
+            upstreamService: 'G5',
+            correlationId: command.correlation_id,
+            operationStage: 'snapshot_line_price_validation',
+            outcome: 'failed',
+            errorCategory: 'invalid_snapshot_prices',
+            level: 'warn',
+          });
           throw new Error();
+        }
         return {
           sku: line.sku,
           productId: line.product_id,

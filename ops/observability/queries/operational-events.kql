@@ -1,3 +1,4 @@
+// 1. Eventos operacionales generales (correlación, trace, operación, revisión)
 AppTraces
 | where TimeGenerated > ago(24h)
 | extend
@@ -15,20 +16,25 @@ AppTraces
     outcome = tostring(Properties["outcome"]),
     revision = tostring(Properties["revision"])
 | where isnotempty(event_name)
-| project
-    TimeGenerated,
-    AppRoleName,
-    revision,
-    event_name,
-    operation_id,
-    correlation_id,
-    trace_id,
-    upstream_service,
-    http_status,
-    duration_ms,
-    operation_stage,
-    outcome,
-    error_category,
-    sqlstate,
-    settlement_type
-| order by TimeGenerated desc
+| project TimeGenerated, AppRoleName, revision, event_name, operation_id, correlation_id, trace_id, upstream_service, http_status, duration_ms, operation_stage, outcome, error_category, sqlstate, settlement_type
+| order by TimeGenerated desc;
+
+// 2. Llamadas individuales a G5 (OBS-03)
+AppTraces
+| where TimeGenerated > ago(24h)
+| where tostring(Properties["upstream_service"]) == "G5"
+| project TimeGenerated, AppRoleName, revision = tostring(Properties["revision"]), event_name = tostring(Properties["event_name"]), operation_id = tostring(Properties["operation_id"]), http_status = toint(Properties["http_status"]), duration_ms = todouble(Properties["duration_ms"]), operation_stage = tostring(Properties["operation_stage"]), outcome = tostring(Properties["outcome"]), error_category = tostring(Properties["error_category"]), correlation_id = tostring(Properties["correlation_id"]), trace_id = tostring(Properties["trace_id"])
+| order by TimeGenerated desc;
+
+// 3. Errores PostgreSQL por categoría y SQLSTATE (OBS-01)
+AppTraces
+| where TimeGenerated > ago(24h)
+| where isnotempty(Properties["sqlstate"]) or tostring(Properties["error_category"]) in ("connection_error", "pool_exhausted", "timeout", "lock_conflict", "query_error", "transaction_error", "permission_error", "persistence_error")
+| summarize count() by AppRoleName, revision = tostring(Properties["revision"]), operation_stage = tostring(Properties["operation_stage"]), error_category = tostring(Properties["error_category"]), sqlstate = tostring(Properties["sqlstate"]);
+
+// 4. Procesamiento y settlement Service Bus (OBS-09)
+AppTraces
+| where TimeGenerated > ago(24h)
+| where tostring(Properties["event_name"]) in ("message_received", "message_processing_completed", "message_processing_failed", "message_completed", "message_abandoned", "message_dead_lettered")
+| project TimeGenerated, AppRoleName, event_name = tostring(Properties["event_name"]), destination = tostring(Properties["upstream_service"]), message_id = tostring(Properties["message_id"]), correlation_id = tostring(Properties["correlation_id"]), settlement_type = tostring(Properties["settlement_type"]), outcome = tostring(Properties["outcome"]), error_category = tostring(Properties["error_category"]), delivery_count = toint(Properties["delivery_count"])
+| order by TimeGenerated desc;

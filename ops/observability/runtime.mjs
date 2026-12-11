@@ -713,13 +713,8 @@ async function start(service) {
     propagation.disable();
     propagation.setGlobalPropagator({
       inject: (ctx, carrier, setter) => w3c.inject(ctx, carrier, setter),
-      extract: (ctx, carrier, getter) => {
-        if (config.trust) return w3c.extract(ctx, carrier, getter);
-        const apimTrusted =
-          getter(carrier, 'x-g6-apim-trusted') === 'true' ||
-          Boolean(getter(carrier, 'ocp-apim-trace-location'));
-        return apimTrusted ? w3c.extract(ctx, carrier, getter) : ctx;
-      },
+      extract: (ctx, carrier, getter) =>
+        config.trust ? w3c.extract(ctx, carrier, getter) : ctx,
       fields: () => w3c.fields(),
     });
     shutdown = shutdownMicrosoftOpenTelemetry;
