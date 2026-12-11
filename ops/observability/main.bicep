@@ -82,7 +82,7 @@ resource ingestionAlert 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = if
     scopes: [workspaceResourceId]
     evaluationFrequency: 'PT1H'
     windowSize: 'PT24H'
-    autoMitigate: true
+    autoMitigate: false
     muteActionsDuration: 'PT24H'
     criteria: {
       allOf: [{
