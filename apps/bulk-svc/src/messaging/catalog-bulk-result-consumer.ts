@@ -29,6 +29,14 @@ const OTHER_BULK_ROUTES = new Map<
   { producer: string; kind: 'event' | 'result' }
 >([
   [
+    'inventory.sku.initialization.completed',
+    { producer: 'inventory-svc', kind: 'result' },
+  ],
+  [
+    'inventory.sku.initialization.rejected',
+    { producer: 'inventory-svc', kind: 'result' },
+  ],
+  [
     'inventory.bulk.stock.adjust.completed',
     { producer: 'inventory-svc', kind: 'result' },
   ],
@@ -312,17 +320,36 @@ export class CatalogBulkResultConsumer
       ) {
         if (
           this.contractResultDispatcher &&
-          (decoded.name === 'inventory.bulk.stock.adjust.completed' ||
+          (decoded.name === 'inventory.sku.initialization.completed' ||
+            decoded.name === 'inventory.sku.initialization.rejected' ||
+            decoded.name === 'inventory.bulk.stock.adjust.completed' ||
             decoded.name === 'inventory.bulk.stock.adjust.rejected' ||
             decoded.name === 'pricing.bulk.price.apply.completed' ||
             decoded.name === 'pricing.bulk.price.apply.rejected')
         ) {
-          await this.contractResultDispatcher.dispatch({
-            eventName: String(decoded.name),
-            messageId: decoded.message_id,
-            correlationId: decoded.correlation_id,
-            payload: decoded,
-          });
+          try {
+            await this.contractResultDispatcher.dispatch({
+              eventName: String(decoded.name),
+              messageId: decoded.message_id,
+              correlationId: decoded.correlation_id,
+              payload: decoded,
+            });
+            void this.replayPendingContractResults();
+          } catch (dispatchError) {
+            if (
+              dispatchError instanceof BulkDomainError &&
+              dispatchError.code === 'DEPENDENCY_PENDING'
+            ) {
+              await this.repository.persistPendingContractResult({
+                messageId: decoded.message_id,
+                eventName: String(decoded.name),
+                correlationId: decoded.correlation_id,
+                payload: decoded,
+              });
+              return;
+            }
+            throw dispatchError;
+          }
           return;
         }
         await this.repository.persistPendingContractResult({
@@ -359,6 +386,7 @@ export class CatalogBulkResultConsumer
           correlationId: envelope.correlation_id,
           payload: envelope as unknown as Record<string, unknown>,
         });
+        void this.replayPendingContractResults();
         return;
       } catch (error) {
         if (error instanceof BulkDomainError) {

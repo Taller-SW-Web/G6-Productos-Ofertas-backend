@@ -793,7 +793,8 @@ export class BulkPersistenceRepository {
             .filter((receipt) => receipt.payload.status === 'COMPLETED')
             .map((receipt) => receipt.payload.skuId);
           if (
-            earlierSkuReceipts.length > 0 &&
+            skuIds.length > 0 &&
+            normalizedRow.mode !== 'ACTUALIZACION' &&
             skuIds.some((sku) => !completedSkuIds.includes(sku))
           )
             domainFailure(
@@ -849,14 +850,17 @@ export class BulkPersistenceRepository {
             skuIds.every((sku) => completedSkuIds.includes(sku))
           )
             stepStatus = 'FAILED';
-          else
+          else {
+            const skuInitRequired =
+              skuIds.length > 0 && normalizedRow.mode !== 'ACTUALIZACION';
+            const skuInitComplete =
+              !skuInitRequired ||
+              skuIds.every((sku) => completedSkuIds.includes(sku));
             stepStatus =
-              (completedSkuIds.length > 0
-                ? skuIds.every((sku) => completedSkuIds.includes(sku))
-                : adjustmentComplete) &&
-              (!adjustmentRequired || adjustmentComplete)
+              skuInitComplete && (!adjustmentRequired || adjustmentComplete)
                 ? 'COMPLETED'
                 : 'PROCESSING';
+          }
         }
         const currentSteps = await tx
           .select()
@@ -3908,6 +3912,118 @@ export class BulkPersistenceRepository {
         )
         .limit(1);
       return existing?.result === 'REPLAYED';
+    } catch (error) {
+      throw persistenceError(error);
+    }
+  }
+
+  /**
+   * Resolves a unique non-terminal Bulk ALTA row matching (correlationId, sku)
+   * for inventory.sku.initialization.completed/rejected without inventing batch_id.
+   */
+  async resolveInventoryInitializationTarget(input: {
+    correlationId: string;
+    sku: string;
+  }): Promise<
+    | { status: 'NOT_BULK' }
+    | { status: 'NOT_APPLICABLE'; batchId: string }
+    | { status: 'TERMINAL_BATCH'; batchId: string }
+    | { status: 'TERMINAL_ROW'; batchId: string; rowId: string }
+    | { status: 'AMBIGUOUS'; batchId?: string }
+    | { status: 'MATCHED'; batchId: string; rowId: string }
+  > {
+    if (
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        input.correlationId,
+      ) ||
+      !input.sku.trim()
+    ) {
+      return { status: 'NOT_BULK' };
+    }
+    try {
+      const batches = await this.db
+        .select()
+        .from(batchJobs)
+        .where(eq(batchJobs.correlationId, input.correlationId));
+      if (batches.length === 0) return { status: 'NOT_BULK' };
+      if (batches.length > 1) return { status: 'AMBIGUOUS' };
+      const batch = batches[0]!;
+      if (batch.status === 'COMPLETED' || batch.status === 'FAILED_GENERAL') {
+        return { status: 'TERMINAL_BATCH', batchId: batch.batchId };
+      }
+
+      const [admission] = await this.db
+        .select()
+        .from(inbox)
+        .where(
+          and(
+            eq(inbox.messageId, batch.batchId),
+            eq(inbox.handler, 'bulk.import.admission'),
+          ),
+        )
+        .limit(1);
+      if (!admission || !Array.isArray(admission.payload.rows)) {
+        return { status: 'NOT_APPLICABLE', batchId: batch.batchId };
+      }
+
+      const rows = await this.db
+        .select()
+        .from(batchRows)
+        .where(eq(batchRows.batchJobId, batch.id));
+      const rowById = new Map(rows.map((r) => [r.rowId, r]));
+
+      const matchedRowIds: string[] = [];
+      for (const candidate of admission.payload.rows as unknown[]) {
+        if (
+          typeof candidate !== 'object' ||
+          candidate === null ||
+          Array.isArray(candidate)
+        ) {
+          continue;
+        }
+        const rowId = Reflect.get(candidate, 'rowId');
+        const mode = Reflect.get(candidate, 'mode');
+        const skus = Reflect.get(candidate, 'vendibleSkus');
+        if (
+          typeof rowId !== 'string' ||
+          mode === 'ACTUALIZACION' ||
+          !Array.isArray(skus) ||
+          !skus.includes(input.sku)
+        ) {
+          continue;
+        }
+        const persistedRow = rowById.get(rowId);
+        if (
+          persistedRow &&
+          persistedRow.requiredDomains.includes('INVENTARIO')
+        ) {
+          matchedRowIds.push(rowId);
+        }
+      }
+
+      if (matchedRowIds.length === 0) {
+        return { status: 'NOT_APPLICABLE', batchId: batch.batchId };
+      }
+      if (matchedRowIds.length > 1) {
+        return { status: 'AMBIGUOUS', batchId: batch.batchId };
+      }
+      const matchedRow = rowById.get(matchedRowIds[0]!)!;
+      if (
+        matchedRow.status === 'COMPLETED' ||
+        (matchedRow.status === 'FAILED' &&
+          matchedRow.failedDomain !== 'CATALOGO')
+      ) {
+        return {
+          status: 'TERMINAL_ROW',
+          batchId: batch.batchId,
+          rowId: matchedRow.rowId,
+        };
+      }
+      return {
+        status: 'MATCHED',
+        batchId: batch.batchId,
+        rowId: matchedRow.rowId,
+      };
     } catch (error) {
       throw persistenceError(error);
     }

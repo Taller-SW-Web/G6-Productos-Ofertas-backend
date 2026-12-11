@@ -550,6 +550,20 @@ export class BulkImportService {
     }
   }
 
+  async resolveInventoryInitializationTarget(
+    correlationId: string,
+    sku: string,
+  ) {
+    try {
+      return await this.repository.resolveInventoryInitializationTarget({
+        correlationId,
+        sku,
+      });
+    } catch (error) {
+      throw mapBulkPersistenceError(error);
+    }
+  }
+
   async resumeBatch(
     batchId: string,
     ownerSub: string,
