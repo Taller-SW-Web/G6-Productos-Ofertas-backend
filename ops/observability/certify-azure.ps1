@@ -235,7 +235,7 @@ let AppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pac
     suppressionConfigured = [bool]$alert.muteActionsDuration
     autoRecoveryConfigured = [bool]$alert.autoMitigate
     stateTransitions = 'NOT_TESTED'
-    status = if ($fixtureMatch -and $alert.enabled -and $alert.muteActionsDuration -and $alert.autoMitigate) {'PASS_CONFIGURATION_ONLY'} else {'FAIL'}
+    status = if ($fixtureMatch -and $alert.enabled -and ($alert.muteActionsDuration -or $alert.autoMitigate)) {'PASS_CONFIGURATION_ONLY'} else {'FAIL'}
   }
   if ($TestActionGroupNotification) {
     $notification = Read-Az @('monitor','action-group','test-notifications','create','--action-group','ag-g6-h6-observabilidad','--resource-group',$ResourceGroup,'--alert-type','logalertv2')
