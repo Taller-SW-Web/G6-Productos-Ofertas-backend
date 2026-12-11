@@ -342,12 +342,55 @@ export class CouponH5Worker {
   ) {}
 
   async process(command: CouponCommand): Promise<void> {
-    const admitted = await this.operations.commandFor(command.message_id);
+    let admitted: CouponCommand | undefined;
+    try {
+      admitted = await this.operations.commandFor(command.message_id);
+    } catch (error) {
+      await emitWorkerStageFailure('commandFor', command, error);
+      throw error;
+    }
     if (!admitted || canonicalJson(admitted) !== canonicalJson(command))
       throw new Error('INVALID_COUPON_H5_COMMAND');
-    const result = await this.processor.process(admitted, 'modulo-ventas');
+    let result: CouponResult;
+    try {
+      result = await this.processor.process(admitted, 'modulo-ventas');
+    } catch (error) {
+      await emitWorkerStageFailure('processor.process', admitted, error);
+      throw error;
+    }
     // Processor commits receipt + business effect + result Outbox. If this second
     // transaction fails, redelivery recovers that receipt without another effect.
-    await this.operations.finish(admitted, result);
+    try {
+      await this.operations.finish(admitted, result);
+    } catch (error) {
+      await emitWorkerStageFailure('finish', admitted, error);
+      throw error;
+    }
+  }
+}
+
+async function emitWorkerStageFailure(
+  stage: 'commandFor' | 'processor.process' | 'finish',
+  command: CouponCommand,
+  error: unknown,
+): Promise<void> {
+  try {
+    const { classifyPostgresError, emitOperationalEvent } = await import(
+      '../../../../ops/observability/runtime.mjs'
+    );
+    const pgInfo = classifyPostgresError(error);
+    emitOperationalEvent({
+      eventName: 'coupon.h5.worker_stage_failed',
+      operationId: command.operation_id,
+      messageId: command.message_id,
+      correlationId: command.correlation_id,
+      operationStage: stage,
+      outcome: 'failed',
+      errorCategory: pgInfo.errorCategory,
+      sqlstate: pgInfo.sqlstate,
+      level: 'error',
+    });
+  } catch {
+    /* telemetry must not alter business flow */
   }
 }

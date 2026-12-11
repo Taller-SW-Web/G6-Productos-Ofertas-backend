@@ -291,6 +291,19 @@ export class CouponH5DeliveryHandler {
       return;
     }
     // Do not abandon/deadletter a committed business operation if settlement fails.
+    emitOperationalEvent({
+      eventName: 'message_processing_completed',
+      operationId: command.operation_id,
+      upstreamService: couponH5Queue,
+      messageId: String(message.messageId ?? ''),
+      correlationId: command.correlation_id,
+      operationStage: 'process',
+      outcome: 'completed',
+      deliveryCount:
+        typeof message.deliveryCount === 'number'
+          ? message.deliveryCount
+          : undefined,
+    });
     await this.settlement.completeMessage(message);
     recordServiceBusSettlement({
       destination: couponH5Queue,

@@ -76,9 +76,11 @@ export function readConfig(service, env = process.env) {
   const level = env.G6_OTEL_LOG_LEVEL ?? 'info';
   if (!['debug', 'info', 'warn', 'error'].includes(level))
     throw new Error('OTEL_LOG_LEVEL_INVALID');
-  // Trust incoming W3C traceparent across APIM -> Gateway -> internal services
-  // unless explicitly disabled via G6_OTEL_TRUST_INCOMING=false.
-  const trust = env.G6_OTEL_TRUST_INCOMING ?? 'true';
+  // Public ingress starts its own trace/sampling decision unless a trusted APIM
+  // signal is present; internal owners continue the Gateway parent.
+  const trust =
+    env.G6_OTEL_TRUST_INCOMING ??
+    (service === 'api-gateway' ? 'false' : 'true');
   if (!['true', 'false'].includes(trust)) throw new Error('OTEL_TRUST_INVALID');
   if (
     flag === 'true' &&
@@ -636,8 +638,12 @@ async function start(service) {
                   });
               });
             };
-            if (response.writableFinished) recordHttp();
-            else response.once('finish', recordHttp);
+            if (response.writableFinished) {
+              recordHttp();
+            } else {
+              response.once('finish', recordHttp);
+              response.once('close', recordHttp);
+            }
           },
           applyCustomAttributesOnSpan(span, req) {
             const route = req.route?.path;
@@ -707,8 +713,13 @@ async function start(service) {
     propagation.disable();
     propagation.setGlobalPropagator({
       inject: (ctx, carrier, setter) => w3c.inject(ctx, carrier, setter),
-      extract: (ctx, carrier, getter) =>
-        config.trust ? w3c.extract(ctx, carrier, getter) : ctx,
+      extract: (ctx, carrier, getter) => {
+        if (config.trust) return w3c.extract(ctx, carrier, getter);
+        const apimTrusted =
+          getter(carrier, 'x-g6-apim-trusted') === 'true' ||
+          Boolean(getter(carrier, 'ocp-apim-trace-location'));
+        return apimTrusted ? w3c.extract(ctx, carrier, getter) : ctx;
+      },
       fields: () => w3c.fields(),
     });
     shutdown = shutdownMicrosoftOpenTelemetry;
@@ -1032,18 +1043,22 @@ export function emitOperationalEvent(event = {}) {
   ) {
     attrs.delivery_count = event.deliveryCount;
   }
-  logs.getLogger('g6.operational').emit({
-    body: attrs.event_name ?? 'G6_OPERATION',
-    severityText: level,
-    severityNumber: {
-      debug: SeverityNumber.DEBUG,
-      info: SeverityNumber.INFO,
-      warn: SeverityNumber.WARN,
-      error: SeverityNumber.ERROR,
-    }[level],
-    attributes: attrs,
-    context: context.active(),
-  });
+  try {
+    logs.getLogger('g6.operational').emit({
+      body: attrs.event_name ?? 'G6_OPERATION',
+      severityText: level,
+      severityNumber: {
+        debug: SeverityNumber.DEBUG,
+        info: SeverityNumber.INFO,
+        warn: SeverityNumber.WARN,
+        error: SeverityNumber.ERROR,
+      }[level],
+      attributes: attrs,
+      context: context.active(),
+    });
+  } catch {
+    /* exporter/logger failure never alters business result */
+  }
   return attrs;
 }
 
@@ -1154,25 +1169,7 @@ export function observeReceiver(receiver) {
                   /* telemetry must not alter settlement */
                 }
                 try {
-                  const result = await handlers.processMessage(message);
-                  try {
-                    emitOperationalEvent({
-                      eventName: 'message_processing_completed',
-                      operationId: ids.operation_id ?? dest,
-                      upstreamService: dest,
-                      messageId: ids.message_id || undefined,
-                      correlationId: uuid.test(ids.correlation_id)
-                        ? ids.correlation_id
-                        : undefined,
-                      deliveryCount,
-                      durationMs: performance.now() - started,
-                      operationStage: 'process',
-                      outcome: 'completed',
-                    });
-                  } catch {
-                    /* ignore */
-                  }
-                  return result;
+                  return await handlers.processMessage(message);
                 } catch (err) {
                   try {
                     const pgInfo = classifyPostgresError(err);

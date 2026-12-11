@@ -1,4 +1,3 @@
-// Reconstrucción de operaciones por correlation_id, trace_id o operation_id (OBS-10)
 AppTraces
 | where TimeGenerated > ago(24h)
 | extend
@@ -15,6 +14,7 @@ AppTraces
     settlement_type = tostring(Properties["settlement_type"]),
     outcome = tostring(Properties["outcome"]),
     revision = tostring(Properties["revision"])
+| where isnotempty(event_name)
 | project
     TimeGenerated,
     AppRoleName,
@@ -32,15 +32,3 @@ AppTraces
     sqlstate,
     settlement_type
 | order by TimeGenerated desc
-
-// Errores PostgreSQL agrupados por categoría y SQLSTATE (OBS-01 / OBS-10)
-// AppTraces
-// | where TimeGenerated > ago(24h)
-// | where isnotempty(Properties["sqlstate"]) or tostring(Properties["error_category"]) in ("connection_error", "pool_exhausted", "timeout", "lock_conflict", "query_error", "transaction_error", "permission_error", "persistence_error")
-// | summarize count() by AppRoleName, error_category = tostring(Properties["error_category"]), sqlstate = tostring(Properties["sqlstate"])
-
-// Llamadas individuales a G5 (OBS-03 / OBS-10)
-// AppTraces
-// | where TimeGenerated > ago(24h)
-// | where tostring(Properties["upstream_service"]) == "G5"
-// | project TimeGenerated, AppRoleName, event_name = tostring(Properties["event_name"]), operation_id = tostring(Properties["operation_id"]), http_status = toint(Properties["http_status"]), duration_ms = todouble(Properties["duration_ms"]), outcome = tostring(Properties["outcome"]), error_category = tostring(Properties["error_category"]), correlation_id = tostring(Properties["correlation_id"]), trace_id = tostring(Properties["trace_id"])
