@@ -47,7 +47,9 @@ function Get-EnvValue($Revision, [string]$Service, [string]$Name) {
   if ($entry.Count -eq 0) { return $null }
   return $entry[0].value
 }
+$currentStage = 'initialization'
 try {
+  $currentStage = 'infrastructure'
   $workspaceInfo = Read-Az @('monitor','log-analytics','workspace','show','-g',$ResourceGroup,'-n',$Workspace,'--query','{id:id,customerId:customerId}')
   $environment = Read-Az @('containerapp','env','show','-g',$ResourceGroup,'-n',$EnvironmentName,'--query','{id:id,destination:properties.appLogsConfiguration.destination}')
   $setting = Read-Az @('monitor','diagnostic-settings','show','--resource',$environment.id,'--name','g6-h6-centralized-logs')
@@ -122,7 +124,9 @@ try {
   $startup = @()
   $queryErrors = @()
   do {
-    try {
+    $currentStage = 'initialization'
+try {
+  $currentStage = 'infrastructure'
       $startupQuery = New-StartupEvidenceQuery -Sha $Sha -Services $expected -LookbackDays $StartupEvidenceLookbackDays
       $startupRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $startupQuery
       $startup = @($startupRows | ForEach-Object { @{service=$_.AppRoleName;revision=$_.Revision;starts=$_.Starts;lastSeen=$_.LastSeen} })
@@ -171,20 +175,26 @@ try {
     note = 'Recent activity is informational when a service is idle; exported historical startup tied to the effective revision is the required proof of telemetry emission.'
   }
 
+  $currentStage = 'centralizedConsole'
   $consoleQuery = "ContainerAppConsoleLogs | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where ContainerAppName in ('" + ($expected -join "','") + "') | summarize Records=count() by ContainerAppName"
   $consoleRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $consoleQuery
-  $console = @($consoleRows | ForEach-Object { @{service=$_.ContainerAppName;records=$_.Records} })
-  $missingConsole = @($expected | Where-Object { $_ -notin @($console.service) })
+  Test-LogAnalyticsRowSchema -Rows $consoleRows -RequiredColumns @('ContainerAppName','Records') -Context 'centralizedConsole'
+  $console = @($consoleRows | ForEach-Object { @{service=$_.ContainerAppName;records=[int]$_.Records} })
+  $observedConsole = @($console | Where-Object { $_.records -gt 0 } | ForEach-Object { $_.service })
+  $missingConsole = @($expected | Where-Object { $_ -notin $observedConsole })
   $systemQuery = "ContainerAppSystemLogs | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where _ResourceId =~ '$($environment.id)' | summarize Records=count()"
   $systemRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $systemQuery
-  $system = @($systemRows | ForEach-Object { @{records=$_.Records} })
-  $consoleStatus = Get-CentralizedConsoleStatus -ExpectedServices $expected -ObservedServices @($console.service)
+  Test-LogAnalyticsRowSchema -Rows $systemRows -RequiredColumns @('Records') -Context 'centralizedSystem'
+  $system = @($systemRows | ForEach-Object { @{records=[int]$_.Records} })
+  $consoleStatus = Get-CentralizedConsoleStatus -ExpectedServices $expected -ObservedServices $observedConsole
   $report.checks.centralizedConsole = [ordered]@{ services=$console; missingServices=$missingConsole; status=$consoleStatus; note='Absence of stdout/stderr console records does not imply inactivity, unavailability, or instrumentation failure when centralized configuration and OTel startup evidence pass.' }
   $report.checks.centralizedSystem = [ordered]@{ records=$system; status=$(if ($system.Count -gt 0) {'PASS'} else {'PARTIAL_NO_SYSTEM_EVENTS'}) }
 
+  $currentStage = 'applicationMetrics'
   $metricQuery = "AppMetrics | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
   $metricRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $metricQuery
-  $metricServices = @($metricRows | ForEach-Object { $p = @($_.PSObject.Properties | Where-Object { $_.Name -ne 'TableName' }); @{service=$p[0].Value;records=$p[1].Value} })
+  Test-LogAnalyticsRowSchema -Rows $metricRows -RequiredColumns @('AppRoleName','Records') -Context 'applicationMetrics'
+  $metricServices = @($metricRows | ForEach-Object { @{service=$_.AppRoleName;records=[int]$_.Records} })
   $report.checks.applicationMetrics = [ordered]@{ services=$metricServices; missingServices=@($expected | Where-Object { $_ -notin @($metricServices.service) }); status=$(if (($expected | Where-Object { $_ -notin @($metricServices.service) }).Count -eq 0) {'PASS'} else {'PARTIAL_LOW_ACTIVITY'}) }
   $exceptionQuery = "AppExceptions | where TimeGenerated > ago(${StartupEvidenceLookbackDays}d) | where AppRoleName in ('" + ($expected -join "','") + "') | summarize Records=count() by AppRoleName"
   $exceptionRows = Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $exceptionQuery
@@ -208,9 +218,11 @@ try {
   $namespaceId = (Read-Az @('servicebus','namespace','show','-g',$ResourceGroup,'-n','g6-sb-h5-chile-261127','--query','id')).ToLowerInvariant()
   $invalidDlqAlerts = @($deadLetterAlerts | Where-Object { -not $_.enabled -or @($_.scopes | Where-Object { $_.ToLowerInvariant() -eq $namespaceId }).Count -eq 0 })
   $report.checks.deadLetterAlerts = [ordered]@{ alerts=$deadLetterAlerts; invalid=@($invalidDlqAlerts.name); status=$(if ($deadLetterAlerts.Count -eq 3 -and $invalidDlqAlerts.Count -eq 0) {'PASS'} else {'FAIL'}) }
+  $currentStage = 'alertBehavior'
   $alertKql = ((Get-Content (Join-Path $PSScriptRoot 'queries/alert-http.kql') -Raw).Replace('__ERROR_COUNT_THRESHOLD__','0') -replace '\bAppTraces\b', 'FixtureAppTraces') -replace "\r?\n", " "
   $alertFixture = "let FixtureAppTraces = print TimeGenerated=now(), AppRoleName='fixture', Properties=pack('event_name','http.server.request.failed','status',503); $alertKql"
   $fixtureRows = @(Invoke-LogAnalyticsQuery -WorkspaceId $workspaceInfo.customerId -Query $alertFixture)
+  Test-LogAnalyticsRowSchema -Rows $fixtureRows -RequiredColumns @('AppRoleName','Errors5xx') -Context 'alertBehaviorFixture'
   $fixtureMatch = ($fixtureRows.Count -eq 1 -and $fixtureRows[0].AppRoleName -eq 'fixture' -and [int]$fixtureRows[0].Errors5xx -eq 1)
   $report.checks.alertBehavior = [ordered]@{
     alertRuleEnabled = [bool]$alert.enabled
@@ -245,12 +257,13 @@ try {
   $report.checks.httpIngress = [ordered]@{ status='SKIPPED_PRIVACY'; enabled=$false }
   $requiredStatuses = @($report.checks.applicationReadiness.status,$report.checks.priceAuditR16Consumer.status,$report.checks.otelStartupEvidence.status,$report.checks.centralizedConsole.status,$report.checks.postDeploymentControls.status,$report.checks.deadLetterAlerts.status,$report.checks.alertBehavior.status)
   $optionalStatuses = @($report.checks.centralizedSystem.status,$report.checks.gatewayCorrelation.status,$report.checks.applicationMetrics.status,$report.checks.recentRevisionTelemetry.status,$report.checks.alertDelivery.status)
+  $currentStage = 'overallStatus'
   $report.status = Get-OverallCertificationStatus -RequiredStatuses $requiredStatuses -OptionalStatuses $optionalStatuses
 } catch {
   $report.status = 'FAIL'
   $report.checks.certificationError = [ordered]@{
     exceptionType = $_.Exception.GetType().Name
-    stage = $(if ($report.checks.Count -gt 0) { @($report.checks.Keys)[-1] } else { 'initialization' })
+    stage = $currentStage
     scriptName = if ($_.InvocationInfo.ScriptName) { Split-Path -Leaf $_.InvocationInfo.ScriptName } else { 'certify-azure.ps1' }
     lineNumber = $_.InvocationInfo.ScriptLineNumber
   }

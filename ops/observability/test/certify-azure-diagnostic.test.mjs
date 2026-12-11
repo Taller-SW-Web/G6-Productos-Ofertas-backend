@@ -146,70 +146,134 @@ test('centralizedConsole & alertBehavior: 11 functions, strict Log Analytics val
 });
 
 test('certify-azure.ps1 end-to-end integration with mocked az CLI (no real Azure)', async () => {
-  const { execFileSync } = await import('node:child_process');
-  const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+  const { spawnSync } = await import('node:child_process');
+  const { existsSync, mkdtempSync, readFileSync, rmSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
 
-  const tmp = mkdtempSync(join(tmpdir(), 'g6-cert-'));
-  const reportPath = join(tmp, 'report.json');
-  try {
-    const psCmd = `
-      function az {
-        $cmd = $args -join ' '
-        $global:LASTEXITCODE = 0
-        if ($cmd -match 'containerapp env show') { return '{"id":"/subs/1/rg/r/env/e","properties":{"appLogsConfiguration":{"destination":"azure-monitor"}}}' }
-        if ($cmd -match 'monitor diagnostic-settings list') { return '[{"name":"g6-h6-centralized-logs","properties":{"workspaceId":"/subs/1/rg/r/ws/w","logs":[{"category":"ContainerAppConsoleLogs","enabled":true},{"category":"ContainerAppSystemLogs","enabled":true}]}}]' }
-        if ($cmd -match 'monitor log-analytics workspace show') { return '{"id":"/subs/1/rg/r/ws/w","customerId":"ws-123"}' }
-        if ($cmd -match 'containerapp list') {
-          $svcs = @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc','price-audit-svc','promotions-svc','api-gateway')
-          return ($svcs | ForEach-Object { @{ name=$_; properties=@{ latestReadyRevisionName="$_--1"; runningStatus='Running'; configuration=@{ ingress=@{ traffic=@(@{ revisionName="$_--1"; weight=100 }) } } } } } | ConvertTo-Json -Depth 6 -Compress)
-        }
-        if ($cmd -match 'containerapp revision list') {
-          if ($cmd -match 'price-audit-svc') {
-            return '[{"name":"price-audit-svc--1","properties":{"active":true,"replicas":1,"healthState":"Healthy","runningState":"Running","template":{"containers":[{"name":"price-audit-svc","image":"ghcr.io/taller-sw-web/g6-productos-ofertas-backend/price-audit-svc@sha256:abc","env":[{"name":"G6_OTEL_ENABLED","value":"true"},{"name":"G6_OTEL_EXPORTER","value":"azure"},{"name":"G6_OTEL_ENVIRONMENT","value":"azure-chile"},{"name":"G6_OTEL_SAMPLING_RATIO","value":"0.1"},{"name":"G6_SERVICE_VERSION","value":"1f5d2bb5023fafd798ea149dbac08fbd71fc9413"},{"name":"APPLICATIONINSIGHTS_CONNECTION_STRING","secretRef":"appinsights-connection-string"}]}]}}}]'
-          }
-          return '[{"name":"svc--1","properties":{"active":true,"replicas":1,"healthState":"Healthy","runningState":"Running"}}]'
-        }
-        if ($cmd -match 'containerapp revision show') {
-          $n = ($args | Where-Object { $_ -match '--1$' }) | Select-Object -First 1
-          $s = $n -replace '--1$',''
-          return (@{ name=$n; properties=@{ active=$true; replicas=1; healthState='Healthy'; runningState='Running'; template=@{ containers=@(@{ name=$s; image="ghcr.io/taller-sw-web/g6-productos-ofertas-backend/$s@sha256:abc"; env=@(@{name='G6_OTEL_ENABLED';value='true'},@{name='G6_OTEL_EXPORTER';value='azure'},@{name='G6_OTEL_ENVIRONMENT';value='azure-chile'},@{name='G6_OTEL_SAMPLING_RATIO';value='0.1'},@{name='G6_SERVICE_VERSION';value='1f5d2bb5023fafd798ea149dbac08fbd71fc9413'},@{name='APPLICATIONINSIGHTS_CONNECTION_STRING';secretRef='appinsights-connection-string'}) }) } } } | ConvertTo-Json -Depth 8 -Compress)
-        }
-        if ($cmd -match 'monitor scheduled-query show') {
-          if ($cmd -match 'ALT-H6-03') { return '{"name":"ALT-H6-03","enabled":true,"criteria":{"allOf":[{"dimensions":[{"name":"_BilledSize"}],"threshold":500000000}]}}' }
-          return '{"name":"ALT-H6-01","enabled":true,"autoMitigate":true}'
-        }
-        if ($cmd -match 'monitor metrics alert show') {
-          return '{"name":"ALT-H6-02","enabled":true,"scopes":["/subs/1/rg/r/sb/ns"]}'
-        }
-        if ($cmd -match 'servicebus namespace show') { return '{"id":"/subs/1/rg/r/sb/ns"}' }
-        if ($cmd -match 'resource list') { return '[{"type":"Microsoft.Insights/workbooks","name":"3249dd56-6c4d-5278-b40a-b8806142c7c1"}]' }
-        if ($cmd -match 'monitor log-analytics query') {
-          if ($cmd -match 'FixtureAppTraces') { return '[{"AppRoleName":"fixture","Errors5xx":"1"}]' }
-          if ($cmd -match 'G6_OTEL_STARTED') {
+  const runScenario = ({
+    consoleServices = ['catalog-svc', 'taxonomy-svc', 'pricing-svc', 'inventory-svc', 'combos-svc', 'bulk-svc'],
+    malformedConsole = false,
+    queryError = false,
+    alertEnabled = true,
+    duplicateR16 = false,
+  }) => {
+    const tmp = mkdtempSync(join(tmpdir(), 'g6-cert-'));
+    const reportPath = join(tmp, 'report.json');
+    try {
+      const consoleJson = JSON.stringify(consoleServices.map((s) => ({ ContainerAppName: s, Records: 5 })));
+      const digest = 'a'.repeat(64);
+      const psCmd = `
+        $ErrorActionPreference = 'Stop'
+        function az {
+          $cmd = $args -join ' '
+          $global:LASTEXITCODE = 0
+          if ($cmd -match 'containerapp env show') { return '{"id":"/subs/1/rg/r/env/e","destination":"azure-monitor"}' }
+          if ($cmd -match 'monitor diagnostic-settings show') { return '{"name":"g6-h6-centralized-logs","properties":{"workspaceId":"/subs/1/rg/r/ws/w","logs":[{"category":"ContainerAppConsoleLogs","enabled":true},{"category":"ContainerAppSystemLogs","enabled":true}]}}' }
+          if ($cmd -match 'monitor log-analytics workspace show') { return '{"id":"/subs/1/rg/r/ws/w","customerId":"ws-123"}' }
+          if ($cmd -match 'containerapp list') {
             $svcs = @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc','price-audit-svc','promotions-svc','api-gateway')
-            return ($svcs | ForEach-Object { @{ AppRoleName=$_; AppVersion='1f5d2bb5023fafd798ea149dbac08fbd71fc9413'; Revision="$_--1"; Records=1 } } | ConvertTo-Json -Compress)
+            return ($svcs | ForEach-Object { @{ name=$_; latestRevision="$_--1"; readyRevision="$_--1"; running='Running' } } | ConvertTo-Json -Compress)
           }
-          if ($cmd -match 'ContainerAppConsoleLogs') {
-            $svcs = @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc')
-            return ($svcs | ForEach-Object { @{ ContainerAppName=$_; Records=5 } } | ConvertTo-Json -Compress)
+          if ($cmd -match 'containerapp show') {
+            $n = ($args | Where-Object { $_ -in @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc','price-audit-svc','promotions-svc','api-gateway') }) | Select-Object -First 1
+            return (@{ properties=@{ latestRevisionName="$n--1"; configuration=@{ ingress=@{ traffic=@(@{ revisionName="$n--1"; weight=100 }) }; secrets=@(@{ name='appinsights-connection-string' }) } } } | ConvertTo-Json -Depth 8 -Compress)
           }
-          return '[]'
+          if ($cmd -match 'containerapp revision list') {
+            if ($cmd -match 'price-audit-svc') {
+              $r1 = @{ name='price-audit-svc--1'; properties=@{ active=$true; replicas=1; healthState='Healthy'; runningState='Running'; provisioningState='Provisioned'; template=@{ containers=@(@{ name='price-audit-svc'; image="ghcr.io/taller-sw-web/g6-productos-ofertas-backend/price-audit-svc@sha256:${digest}"; env=@(@{name='G6_OTEL_ENABLED';value='true'},@{name='G6_OTEL_EXPORTER';value='azure'},@{name='G6_OTEL_ENVIRONMENT';value='azure-chile'},@{name='G6_OTEL_SAMPLING_RATIO';value='0.1'},@{name='G6_SERVICE_VERSION';value='1f5d2bb5023fafd798ea149dbac08fbd71fc9413'},@{name='APPLICATIONINSIGHTS_CONNECTION_STRING';secretRef='appinsights-connection-string'},@{name='MESSAGING_PROVIDER';value='AZURE_SERVICE_BUS'},@{name='G6_SERVICE_BUS_PILOT_ENABLED';value='true'},@{name='G6_SERVICE_BUS_PRODUCTION_ENABLED';value='true'},@{name='SERVICE_BUS_NAMESPACE_FQDN';value='g6-sb-h5-chile-261127.servicebus.windows.net'}) }) } } }
+              $revs = @($r1)
+              if (${duplicateR16 ? '$true' : '$false'}) {
+                $r2 = $r1.Clone()
+                $r2.name = 'price-audit-svc--0'
+                $revs += $r2
+              }
+              return ($revs | ConvertTo-Json -Depth 10 -Compress)
+            }
+            return '[{"name":"svc--1","properties":{"active":true,"replicas":1,"healthState":"Healthy","runningState":"Running"}}]'
+          }
+          if ($cmd -match 'containerapp revision show') {
+            $n = ($args | Where-Object { $_ -match '--1$' }) | Select-Object -First 1
+            $s = $n -replace '--1$',''
+            $envList = @(@{name='G6_OTEL_ENABLED';value='true'},@{name='G6_OTEL_EXPORTER';value='azure'},@{name='G6_OTEL_ENVIRONMENT';value='azure-chile'},@{name='G6_OTEL_SAMPLING_RATIO';value='0.1'},@{name='G6_SERVICE_VERSION';value='1f5d2bb5023fafd798ea149dbac08fbd71fc9413'},@{name='APPLICATIONINSIGHTS_CONNECTION_STRING';secretRef='appinsights-connection-string'})
+            if ($s -eq 'price-audit-svc') { $envList += @(@{name='MESSAGING_PROVIDER';value='AZURE_SERVICE_BUS'},@{name='G6_SERVICE_BUS_PILOT_ENABLED';value='true'},@{name='G6_SERVICE_BUS_PRODUCTION_ENABLED';value='true'},@{name='SERVICE_BUS_NAMESPACE_FQDN';value='g6-sb-h5-chile-261127.servicebus.windows.net'}) }
+            return (@{ name=$n; properties=@{ active=$true; replicas=1; healthState='Healthy'; runningState='Running'; provisioningState='Provisioned'; template=@{ containers=@(@{ name=$s; image="ghcr.io/taller-sw-web/g6-productos-ofertas-backend/$s@sha256:${digest}"; env=$envList }) } } } | ConvertTo-Json -Depth 8 -Compress)
+          }
+          if ($cmd -match 'resource list') {
+            if ($cmd -match 'ALT-H6-03') { return '"/subs/1/rg/r/rules/ALT-H6-03"' }
+            if ($cmd -match 'ALT-H6-01') { return '"/subs/1/rg/r/rules/ALT-H6-01"' }
+            return '[{"type":"Microsoft.Insights/workbooks","name":"3249dd56-6c4d-5278-b40a-b8806142c7c1"}]'
+          }
+          if ($cmd -match 'resource show') {
+            if ($cmd -match 'ALT-H6-03') { return '{"name":"ALT-H6-03","enabled":true,"threshold":500000000,"criteria":{"allOf":[{"threshold":500000000}]}}' }
+            return '{"name":"ALT-H6-01","enabled":${alertEnabled ? 'true' : 'false'},"autoMitigate":true,"muteActionsDuration":null}'
+          }
+          if ($cmd -match 'monitor metrics alert show') {
+            $n = ($args | Where-Object { $_ -match '^ALT-H6-02' }) | Select-Object -First 1
+            return (@{ name=$n; enabled=$true; scopes=@('/subs/1/rg/r/sb/ns') } | ConvertTo-Json -Compress)
+          }
+          if ($cmd -match 'servicebus namespace show') { return '"/subs/1/rg/r/sb/ns"' }
+          if ($cmd -match 'monitor log-analytics query') {
+            if (${queryError ? '$true' : '$false'}) { $global:LASTEXITCODE = 1; return '{"error":"query failed"}' }
+            if ($cmd -match 'FixtureAppTraces') { return '[{"AppRoleName":"fixture","Errors5xx":"1"}]' }
+            if ($cmd -match 'G6_OTEL_STARTED') {
+              $svcs = @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc','price-audit-svc','promotions-svc','api-gateway')
+              return ($svcs | ForEach-Object { @{ AppRoleName=$_; Revision="$_--1"; Starts=1; LastSeen='2026-12-11T00:00:00Z' } } | ConvertTo-Json -Compress)
+            }
+            if ($cmd -match 'ContainerAppConsoleLogs') {
+              if (${malformedConsole ? '$true' : '$false'}) { return '[{"UnexpectedCol":"bad"}]' }
+              return '${consoleJson.replace(/'/g, "''")}'
+            }
+            if ($cmd -match 'ContainerAppSystemLogs') { return '[{"Records":1}]' }
+            if ($cmd -match 'AppMetrics') {
+              $svcs = @('catalog-svc','taxonomy-svc','pricing-svc','inventory-svc','combos-svc','bulk-svc','price-audit-svc','promotions-svc','api-gateway')
+              return ($svcs | ForEach-Object { @{ AppRoleName=$_; Records=1 } } | ConvertTo-Json -Compress)
+            }
+            return '[]'
+          }
+          throw "Unmocked az command: $cmd"
         }
-        return '{}'
-      }
-      & ./ops/observability/certify-azure.ps1 -Sha '1f5d2bb5023fafd798ea149dbac08fbd71fc9413' -ResourceGroup 'rg-g6-aca-chile' -Workspace 'law-g6-apim-chile' -EnvironmentName 'env-g6-phase1-chile' -ReportPath '${reportPath.replace(/\\/g, '\\\\')}'
-    `;
-    execFileSync('pwsh', ['-NoProfile', '-Command', psCmd], { encoding: 'utf8' });
-    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
-    assert.equal(report.status, 'PARTIAL');
-    assert.equal(report.checks.centralizedConsole.status, 'PARTIAL_NO_CONSOLE_OUTPUT');
-    assert.deepEqual(report.checks.centralizedConsole.missingServices, ['price-audit-svc', 'promotions-svc', 'api-gateway']);
-    assert.equal(report.checks.alertBehavior.status, 'PASS_CONFIGURATION_ONLY');
-    assert.equal(report.checks.alertBehavior.fixtureDetects5xx, true);
-    assert.equal(report.checks.otelStartupEvidence.status, 'PASS');
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
-  }
+        & ./ops/observability/certify-azure.ps1 -Sha '1f5d2bb5023fafd798ea149dbac08fbd71fc9413' -ResourceGroup 'rg-g6-aca-chile' -Workspace 'law-g6-apim-chile' -EnvironmentName 'env-g6-phase1-chile' -ReportPath '${reportPath.replace(/\\/g, '\\\\')}'
+      `;
+      const res = spawnSync('pwsh', ['-NoProfile', '-Command', psCmd], { encoding: 'utf8' });
+      const report = existsSync(reportPath) ? JSON.parse(readFileSync(reportPath, 'utf8').replace(/^\uFEFF/, '')) : null;
+      return { status: res.status, stdout: res.stdout, stderr: res.stderr, report };
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  };
+
+  const r6 = runScenario({});
+  const failed6 = Object.entries(r6.report?.checks || {}).filter(([, v]) => v?.status === 'FAIL').map(([k, v]) => [k, v]);
+  assert.equal(r6.status, 0, `6/9 failed: ${JSON.stringify(failed6)} ${r6.stderr}`);
+  assert.equal(r6.report.status, 'PARTIAL');
+  assert.equal(r6.report.checks.centralizedConsole.status, 'PARTIAL_NO_CONSOLE_OUTPUT');
+  assert.deepEqual([...r6.report.checks.centralizedConsole.missingServices].sort(), ['api-gateway', 'price-audit-svc', 'promotions-svc']);
+  assert.equal(r6.report.checks.alertBehavior.status, 'PASS_CONFIGURATION_ONLY');
+
+  const all9 = ['catalog-svc', 'taxonomy-svc', 'pricing-svc', 'inventory-svc', 'combos-svc', 'bulk-svc', 'price-audit-svc', 'promotions-svc', 'api-gateway'];
+  const r9 = runScenario({ consoleServices: all9 });
+  assert.equal(r9.status, 0);
+  assert.equal(r9.report.checks.centralizedConsole.status, 'PASS');
+
+  const r0 = runScenario({ consoleServices: [] });
+  assert.equal(r0.status, 0);
+  assert.equal(r0.report.status, 'PARTIAL');
+  assert.equal(r0.report.checks.centralizedConsole.status, 'PARTIAL_NO_CONSOLE_OUTPUT');
+
+  const rMal = runScenario({ malformedConsole: true });
+  assert.equal(rMal.status, 1);
+  assert.equal(rMal.report.status, 'FAIL');
+
+  const rErr = runScenario({ queryError: true });
+  assert.equal(rErr.status, 1);
+  assert.equal(rErr.report.status, 'FAIL');
+
+  const rAlertOff = runScenario({ alertEnabled: false });
+  assert.equal(rAlertOff.status, 1);
+  assert.equal(rAlertOff.report.status, 'FAIL');
+
+  const rDupR16 = runScenario({ duplicateR16: true });
+  assert.equal(rDupR16.status, 1);
+  assert.equal(rDupR16.report.status, 'FAIL');
 });

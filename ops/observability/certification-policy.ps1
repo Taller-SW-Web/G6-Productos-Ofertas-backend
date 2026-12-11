@@ -141,8 +141,11 @@ function ConvertFrom-LogAnalyticsResult {
   if ($trimmed.StartsWith('[')) {
     $arr = @($parsed)
     foreach ($item in $arr) {
-      if ($null -eq $item -or $item -is [string] -or $item -is [ValueType]) {
+      if ($null -eq $item -or $item -is [string] -or $item -is [ValueType] -or $item -is [System.Array]) {
         throw 'Invalid row element in Log Analytics array'
+      }
+      if (@($item.PSObject.Properties).Count -eq 0) {
+        throw 'Empty object in Log Analytics array'
       }
       if ($null -ne $item.PSObject.Properties['error'] -or $null -ne $item.PSObject.Properties['Error']) {
         throw 'Error object in Log Analytics array'
@@ -188,4 +191,26 @@ function ConvertFrom-LogAnalyticsResult {
     return @($rows)
   }
   throw 'Unsupported Log Analytics response type'
+}
+
+function Test-LogAnalyticsRowSchema {
+  param(
+    [object[]]$Rows,
+    [string[]]$RequiredColumns,
+    [string]$Context = 'LogAnalytics'
+  )
+  foreach ($row in $Rows) {
+    if ($null -eq $row -or $row -is [string] -or $row -is [ValueType] -or $row -is [System.Array]) {
+      throw "Malformed $Context row: expected object"
+    }
+    $propNames = @($row.PSObject.Properties | ForEach-Object { $_.Name })
+    if ($propNames.Count -eq 0) {
+      throw "Malformed $Context row: empty object"
+    }
+    foreach ($col in $RequiredColumns) {
+      if ($col -notin $propNames) {
+        throw "Malformed $Context row: missing required column $col"
+      }
+    }
+  }
 }
