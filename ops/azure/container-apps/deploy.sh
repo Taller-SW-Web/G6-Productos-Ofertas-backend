@@ -269,6 +269,15 @@ chile_explicit_multiple_service() {
   if [[ "$service" == api-gateway ]]; then return 0; fi
   mode="$(jq -r '.properties.configuration.activeRevisionsMode // empty' "$json")"
   [[ ( "$service" == price-audit-svc || "$service" == promotions-svc ) && "$mode" == Multiple ]]
+  local rc=$?
+  if [[ $rc -eq 0 && "$service" == promotions-svc ]]; then
+    local active_revs
+    active_revs="$(az containerapp revision list -g "$rg" -n "$service" --query '[?properties.active].name' -o tsv 2>/dev/null | wc -l | tr -d ' ')"
+    if [[ "${active_revs:-0}" -gt 1 ]]; then
+      fail "promotions-svc en modo Multiple tiene $active_revs revisiones activas; retira la revisión consumidora anterior antes de desplegar"
+    fi
+  fi
+  return $rc
 }
 verify_chile_scale() {
   local json="$1" min max
