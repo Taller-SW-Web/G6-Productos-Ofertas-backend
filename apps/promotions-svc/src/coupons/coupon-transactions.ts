@@ -167,9 +167,8 @@ export class CouponCommandProcessor<C extends SqlClient = SqlClient> {
       )
         throw error;
       try {
-        const { classifyPostgresError, emitOperationalEvent } = await import(
-          '../../../../ops/observability/runtime.mjs'
-        );
+        const { classifyPostgresError, emitOperationalEvent } =
+          await import('../../../../ops/observability/runtime.mjs');
         const pgInfo = classifyPostgresError(error);
         emitOperationalEvent({
           eventName: 'coupon.command.persistence_failed',

@@ -375,9 +375,8 @@ async function emitWorkerStageFailure(
   error: unknown,
 ): Promise<void> {
   try {
-    const { classifyPostgresError, emitOperationalEvent } = await import(
-      '../../../../ops/observability/runtime.mjs'
-    );
+    const { classifyPostgresError, emitOperationalEvent } =
+      await import('../../../../ops/observability/runtime.mjs');
     const pgInfo = classifyPostgresError(error);
     emitOperationalEvent({
       eventName: 'coupon.h5.worker_stage_failed',

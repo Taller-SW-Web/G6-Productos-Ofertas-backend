@@ -193,7 +193,8 @@ export class InternalHttpReader {
             httpStatus: status,
             durationMs,
             outcome: outcome === 'success' ? 'completed' : 'failed',
-            errorCategory: errorCode ?? (outcome === 'success' ? undefined : outcome),
+            errorCategory:
+              errorCode ?? (outcome === 'success' ? undefined : outcome),
             correlationId: correlationId ?? trace?.correlationId,
             operationStage: stage,
           });

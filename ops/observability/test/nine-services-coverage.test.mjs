@@ -18,9 +18,16 @@ test('9/9: every service initializes @g6/observability before app imports and ha
   }
 });
 
-test('Workbook covers all 9 services and operational queries', () => {
+test('Workbook covers all 9 services in Service parameter, filters and essential queries', () => {
   const wb = JSON.parse(readFileSync('ops/observability/workbook.json', 'utf8'));
   const serialized = JSON.stringify(wb);
-  assert.ok(serialized.includes('AppMetrics') || serialized.includes('AppRequests'));
+  for (const service of services) {
+    assert.ok(
+      serialized.includes(service),
+      `Workbook must include service ${service} in Service parameter or queries`,
+    );
+  }
+  assert.ok(serialized.includes('AppRequests') || serialized.includes('AppMetrics'));
   assert.ok(serialized.includes('AppDependencies'));
+  assert.ok(serialized.includes('TimeRange') || serialized.includes('timeRange'));
 });
