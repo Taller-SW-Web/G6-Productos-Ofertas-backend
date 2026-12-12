@@ -1,5 +1,5 @@
 union withsource=Signal AppTraces, ContainerAppConsoleLogs, ContainerAppSystemLogs
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| where TimeGenerated between ({TimeRange:start} .. {TimeRange:end})
 | extend RawMessage=tostring(column_ifexists('Log', column_ifexists('Message', '')))
 | extend ParsedLog=parse_json(RawMessage)
 | extend Props=coalesce(todynamic(column_ifexists('Properties', dynamic({}))), ParsedLog, dynamic({})), Service=coalesce(AppRoleName, tostring(column_ifexists('ContainerAppName','')))

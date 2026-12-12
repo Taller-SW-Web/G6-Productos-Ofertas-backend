@@ -1,5 +1,5 @@
 union withsource=Signal AppRequests, AppDependencies, AppTraces, AppExceptions, AppMetrics
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| where TimeGenerated between ({TimeRange:start} .. {TimeRange:end})
 | where '{Service}' == '*' or AppRoleName == '{Service}'
 | extend BilledBytes = tolong(column_ifexists('_BilledSize', 0))
 | summarize Records=count(), EstimatedBilledMB=sum(BilledBytes) / 1024.0 / 1024.0 by Signal, AppRoleName, bin(TimeGenerated, 1h)

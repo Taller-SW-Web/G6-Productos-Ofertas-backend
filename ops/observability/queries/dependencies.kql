@@ -1,5 +1,5 @@
 AppDependencies
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| where TimeGenerated between ({TimeRange:start} .. {TimeRange:end})
 | where '{Service}' == '*' or AppRoleName == '{Service}'
 | where '{Result}' == '*' or ('{Result}' == 'failed' and Success == false) or ('{Result}' == 'other' and Success == true)
 | summarize Calls=sum(ItemCount), Failures=sumif(ItemCount, Success == false), P50Ms=percentile(DurationMs, 50), P95Ms=percentile(DurationMs, 95) by AppRoleName, DependencyType, Name

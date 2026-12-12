@@ -1,8 +1,8 @@
 let Expected=datatable(AppRoleName:string)['api-gateway','catalog-svc','taxonomy-svc','pricing-svc','price-audit-svc','promotions-svc','inventory-svc','combos-svc','bulk-svc'];
-let Requests=AppRequests | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | summarize Requests=sum(ItemCount), SampledErrors5xx=sumif(ItemCount,toint(ResultCode) between (500 .. 599)) by AppRoleName;
-let DiagnosticErrors=AppTraces | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | where tostring(Properties.event_name) in ('http.server.request.failed','pricing.http.failure','gateway.request.completed') | where toint(Properties.status) between (500 .. 599) | summarize Errors5xx=count() by AppRoleName;
-let Signals=union AppTraces, AppMetrics, AppDependencies, AppExceptions | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | summarize Signals=count() by AppRoleName;
-let Startup=AppTraces | where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end})) | where Message == 'G6_OTEL_STARTED' | summarize Startup=count() by AppRoleName;
+let Requests=AppRequests | where TimeGenerated between ({TimeRange:start} .. {TimeRange:end}) | summarize Requests=sum(ItemCount), SampledErrors5xx=sumif(ItemCount,toint(ResultCode) between (500 .. 599)) by AppRoleName;
+let DiagnosticErrors=AppTraces | where TimeGenerated between ({TimeRange:start} .. {TimeRange:end}) | where tostring(Properties.event_name) in ('http.server.request.failed','pricing.http.failure','gateway.request.completed') | where toint(Properties.status) between (500 .. 599) | summarize Errors5xx=count() by AppRoleName;
+let Signals=union AppTraces, AppMetrics, AppDependencies, AppExceptions | where TimeGenerated between ({TimeRange:start} .. {TimeRange:end}) | summarize Signals=count() by AppRoleName;
+let Startup=AppTraces | where TimeGenerated between ({TimeRange:start} .. {TimeRange:end}) | where Message == 'G6_OTEL_STARTED' | summarize Startup=count() by AppRoleName;
 Expected | join kind=leftouter Requests on AppRoleName | join kind=leftouter DiagnosticErrors on AppRoleName | join kind=leftouter Signals on AppRoleName | join kind=leftouter Startup on AppRoleName
 | extend Errors5xx=coalesce(Errors5xx, 0), SampledErrors5xx=coalesce(SampledErrors5xx, 0)
 | where '{Service}' == '*' or AppRoleName == '{Service}'

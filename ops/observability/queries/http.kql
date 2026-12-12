@@ -1,5 +1,5 @@
 AppRequests
-| where TimeGenerated between (datetime({TimeRange:start}) .. datetime({TimeRange:end}))
+| where TimeGenerated between ({TimeRange:start} .. {TimeRange:end})
 | where '{Service}' == '*' or AppRoleName == '{Service}'
 | extend ServerError = toint(ResultCode) between (500 .. 599)
 | where '{Result}' == '*' or ('{Result}' == '5xx' and ServerError) or ('{Result}' == 'other' and not(ServerError))
