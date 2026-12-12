@@ -630,11 +630,16 @@ GRANT inventory_app TO inventory_test;`,
         worker2.claim(),
       ]);
 
-      // Exactamente uno gana el claim y el otro obtiene undefined (FOR UPDATE SKIP LOCKED)
+      // Hay 2 entregas (Catalog + Bulk): cada worker reclama un destino distinto sin doble claim
       const claims = [claim1, claim2].filter(Boolean);
-      expect(claims.length).toBe(1);
-      expect(claims[0]?.row.event_id).toBe(eventId);
-      expect(claims[0]?.token).toBeDefined();
+      expect(claims.length).toBe(2);
+      expect(claims.every((c) => c?.row.event_id === eventId)).toBe(true);
+      expect(claims.map((c) => c?.destination).sort()).toEqual([
+        INVENTORY_QUEUES.BULK,
+        INVENTORY_QUEUES.CATALOG,
+      ]);
+      expect(claims[0]?.token).not.toBe(claims[1]?.token);
+      expect(await worker1.claim()).toBeUndefined();
     });
 
     it('un lease vencido permite recuperar la entrega', async () => {
@@ -657,27 +662,31 @@ GRANT inventory_app TO inventory_test;`,
         [eventId],
       );
 
-      // Reclamar la entrega
+      // Reclamar ambas entregas (Catalog y Bulk)
       const claim1 = await deliveryStore.claim();
+      const claim2 = await deliveryStore.claim();
       expect(claim1).toBeDefined();
+      expect(claim2).toBeDefined();
       expect(claim1?.row.event_id).toBe(eventId);
+      expect(claim2?.destination).not.toBe(claim1?.destination);
 
-      // Segundo intento inmediato no la puede reclamar porque el lease está vigente
+      // Tercer intento inmediato no puede reclamar porque ambos leases están vigentes
       const immediate = await deliveryStore.claim();
       expect(immediate).toBeUndefined();
 
-      // Forzar expiración del lease en PostgreSQL
+      // Forzar expiración del lease en PostgreSQL únicamente para el destino de claim1
       await database.query(
         `UPDATE inventory.outbox_delivery
          SET lease_until = clock_timestamp() - interval '1 second'
-         WHERE message_id = $1`,
-        [eventId],
+         WHERE message_id = $1 AND destination = $2`,
+        [eventId, claim1!.destination],
       );
 
-      // Ahora el lease vencido permite recuperarla
+      // Ahora el lease vencido permite recuperar exactamente esa entrega
       const reclaimed = await deliveryStore.claim();
       expect(reclaimed).toBeDefined();
       expect(reclaimed?.row.event_id).toBe(eventId);
+      expect(reclaimed?.destination).toBe(claim1!.destination);
       expect(reclaimed?.token).not.toBe(claim1?.token);
     });
 
@@ -712,8 +721,8 @@ GRANT inventory_app TO inventory_test;`,
       expect(wrongTokenResult).toBe(false);
 
       const checkUnsent = await database.query<{ sent_at: string | null }>(
-        `SELECT sent_at FROM inventory.outbox_delivery WHERE message_id = $1`,
-        [eventId],
+        `SELECT sent_at FROM inventory.outbox_delivery WHERE message_id = $1 AND destination = $2`,
+        [eventId, claim!.destination],
       );
       expect(checkUnsent.rows[0].sent_at).toBeNull();
 
@@ -721,8 +730,8 @@ GRANT inventory_app TO inventory_test;`,
       await database.query(
         `UPDATE inventory.outbox_delivery
          SET lease_until = clock_timestamp() - interval '1 second'
-         WHERE message_id = $1`,
-        [eventId],
+         WHERE message_id = $1 AND destination = $2`,
+        [eventId, claim!.destination],
       );
 
       const expiredTokenResult = await deliveryStore.finish(
@@ -827,8 +836,8 @@ GRANT inventory_app TO inventory_test;`,
         attempts: number;
         next_attempt_at: string;
       }>(
-        `SELECT sent_at, attempts, next_attempt_at FROM inventory.outbox_delivery WHERE message_id = $1`,
-        [eventId],
+        `SELECT sent_at, attempts, next_attempt_at FROM inventory.outbox_delivery WHERE message_id = $1 AND destination = $2`,
+        [eventId, claim!.destination],
       );
       expect(check.rows[0].sent_at).toBeNull();
       expect(check.rows[0].attempts).toBe(1);
@@ -857,10 +866,13 @@ GRANT inventory_app TO inventory_test;`,
         [eventId],
       );
 
-      const claim = await deliveryStore.claim();
-      expect(claim).toBeDefined();
+      const claim1 = await deliveryStore.claim();
+      const claim2 = await deliveryStore.claim();
+      expect(claim1).toBeDefined();
+      expect(claim2).toBeDefined();
 
-      await deliveryStore.finish(claim!, 'confirmed');
+      await deliveryStore.finish(claim1!, 'confirmed');
+      await deliveryStore.finish(claim2!, 'confirmed');
 
       const nextClaim = await deliveryStore.claim();
       expect(nextClaim).toBeUndefined();
@@ -897,14 +909,20 @@ GRANT inventory_app TO inventory_test;`,
         last_error: string | null;
         next_attempt_at: string;
       }>(
-        `SELECT sent_at, last_error, next_attempt_at::text FROM inventory.outbox_delivery WHERE message_id = $1`,
-        [eventId],
+        `SELECT sent_at, last_error, next_attempt_at::text FROM inventory.outbox_delivery WHERE message_id = $1 AND destination = $2`,
+        [eventId, claim!.destination],
       );
       expect(row.rows[0].sent_at).toBeNull();
       expect(row.rows[0].last_error).toBe('MESSAGE_EXCEEDS_256KB');
       expect(row.rows[0].next_attempt_at).toBe('infinity');
 
-      // No se vuelve a reclamar automáticamente
+      // Confirmar la segunda entrega (Bulk/Catalog) para verificar que la terminal no vuelve a reclamarse
+      const secondClaim = await deliveryStore.claim();
+      expect(secondClaim).toBeDefined();
+      expect(secondClaim?.destination).not.toBe(claim!.destination);
+      await deliveryStore.finish(secondClaim!, 'confirmed');
+
+      // No se vuelve a reclamar automáticamente la entrega terminal
       const reclaimed = await deliveryStore.claim();
       expect(reclaimed).toBeUndefined();
     });
@@ -972,45 +990,106 @@ GRANT inventory_app TO inventory_test;`,
       };
       const senders = new Map([
         [INVENTORY_QUEUES.CATALOG, mockSender as any],
+        [INVENTORY_QUEUES.BULK, mockSender as any],
         [INVENTORY_QUEUES.COMBOS, mockSender as any],
         [INVENTORY_QUEUES.PROMOTIONS, mockSender as any],
       ]);
       const relay = new InventoryServiceBusRelay(deliveryStore, senders);
 
-      // Primer publishOne: debe reclamar invalidEventId, rechazarlo contractualmente y marcarlo terminal
-      const res1 = await relay.publishOne();
-      expect(res1).toBe('terminal-failure');
+      // Dos entregas de invalidEventId (Catalog + Bulk): ambas deben marcarse terminales
+      expect(await relay.publishOne()).toBe('terminal-failure');
+      expect(await relay.publishOne()).toBe('terminal-failure');
 
       const invalidRow = await database.query<{
+        destination: string;
         sent_at: string | null;
         last_error: string | null;
         next_attempt_at: string;
       }>(
-        `SELECT sent_at, last_error, next_attempt_at::text FROM inventory.outbox_delivery WHERE message_id = $1`,
+        `SELECT destination, sent_at, last_error, next_attempt_at::text FROM inventory.outbox_delivery WHERE message_id = $1 ORDER BY destination`,
         [invalidEventId],
       );
-      expect(invalidRow.rows[0].sent_at).toBeNull();
-      expect(invalidRow.rows[0].last_error).toBe('INVALID_OUTBOX_CONTRACT');
-      expect(invalidRow.rows[0].next_attempt_at).toBe('infinity');
+      expect(invalidRow.rows).toHaveLength(2);
+      for (const r of invalidRow.rows) {
+        expect(r.sent_at).toBeNull();
+        expect(r.last_error).toBe('INVALID_OUTBOX_CONTRACT');
+        expect(r.next_attempt_at).toBe('infinity');
+      }
 
-      // Segundo publishOne: la entrega inválida ya no bloquea; debe procesar la entrega válida posterior
-      const res2 = await relay.publishOne();
-      expect(res2).toBe('sent');
+      // Las entregas inválidas ya no bloquean; procesa ambas entregas válidas posteriores (Catalog + Bulk)
+      expect(await relay.publishOne()).toBe('sent');
+      expect(await relay.publishOne()).toBe('sent');
 
       const validRow = await database.query<{
+        destination: string;
         sent_at: string | null;
         last_error: string | null;
       }>(
-        `SELECT sent_at, last_error FROM inventory.outbox_delivery WHERE message_id = $1`,
+        `SELECT destination, sent_at, last_error FROM inventory.outbox_delivery WHERE message_id = $1 ORDER BY destination`,
         [validEventId],
       );
-      expect(validRow.rows[0].sent_at).not.toBeNull();
-      expect(validRow.rows[0].last_error).toBeNull();
-      expect(sentMessages[0].messageId).toBe(validCanonicalMessageId);
+      expect(validRow.rows).toHaveLength(2);
+      for (const r of validRow.rows) {
+        expect(r.sent_at).not.toBeNull();
+        expect(r.last_error).toBeNull();
+      }
+      expect(sentMessages).toHaveLength(2);
+      expect(
+        sentMessages.every((m) => m.messageId === validCanonicalMessageId),
+      ).toBe(true);
 
-      // Tercer publishOne: no quedan entregas pendientes
+      // No quedan entregas pendientes
       const res3 = await relay.publishOne();
       expect(res3).toBe('empty');
+    });
+
+    it('insertInventoryDeliveries registra entregas independientes para Catalog y Bulk en inventory.sku.initialization.completed y rejected', async () => {
+      const completedId = randomUUID();
+      const rejectedId = randomUUID();
+      await database.transaction(async (tx) => {
+        for (const [id, eventType, sku] of [
+          [
+            completedId,
+            'inventory.sku.initialization.completed',
+            'SKU-H5-CB-1',
+          ],
+          [rejectedId, 'inventory.sku.initialization.rejected', 'SKU-H5-CB-2'],
+        ] as const) {
+          await tx.query(
+            `INSERT INTO inventory.outbox
+               (event_id, event_type, aggregate_type, aggregate_id, payload, status, created_at)
+             VALUES ($1, $2, 'stock', $3, '{"schema_version":2}', 'PENDING', now())`,
+            [id, eventType, sku],
+          );
+          await insertInventoryDeliveries(tx, {
+            event_id: id,
+            event_type: eventType,
+          });
+        }
+      });
+
+      const deliveries = await database.query<{
+        message_id: string;
+        destination: string;
+      }>(
+        `SELECT message_id, destination
+         FROM inventory.outbox_delivery
+         WHERE message_id IN ($1, $2)
+         ORDER BY message_id, destination`,
+        [completedId, rejectedId],
+      );
+      expect(deliveries.rows).toEqual(
+        [
+          { message_id: completedId, destination: INVENTORY_QUEUES.BULK },
+          { message_id: completedId, destination: INVENTORY_QUEUES.CATALOG },
+          { message_id: rejectedId, destination: INVENTORY_QUEUES.BULK },
+          { message_id: rejectedId, destination: INVENTORY_QUEUES.CATALOG },
+        ].sort((a, b) =>
+          a.message_id === b.message_id
+            ? a.destination.localeCompare(b.destination)
+            : a.message_id.localeCompare(b.message_id),
+        ),
+      );
     });
   });
 

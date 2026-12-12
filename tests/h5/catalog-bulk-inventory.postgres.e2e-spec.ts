@@ -180,7 +180,10 @@ describe.skipIf(process.env.G6_CROSS_H5_POSTGRES_TESTS !== '1')(
         } as unknown as ServiceBusSender;
         const relay = new InventoryServiceBusRelay(
           new InventoryDeliveryStore(database),
-          new Map([[INVENTORY_QUEUES.CATALOG, sender]]),
+          new Map([
+            [INVENTORY_QUEUES.CATALOG, sender],
+            [INVENTORY_QUEUES.BULK, sender],
+          ]),
         );
         const ingress = new InventoryServiceBusHandler(realCommandService(), {
           completeMessage: vi.fn(),
@@ -230,6 +233,7 @@ describe.skipIf(process.env.G6_CROSS_H5_POSTGRES_TESTS !== '1')(
               subject: envelope.name,
             } as ServiceBusReceivedMessage),
           ).toBe('completed');
+          expect(await relay.publishOne()).toBe('sent');
           expect(await relay.publishOne()).toBe('sent');
           const result = sent.at(-1)!;
           await callbacks.processMessage(result);

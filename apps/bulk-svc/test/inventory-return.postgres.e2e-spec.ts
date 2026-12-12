@@ -139,6 +139,34 @@ describe.skipIf(process.env.PRICE_AUDIT_TEST_POSTGRES !== '1')(
           skuId: sku,
           status: 'COMPLETED',
         });
+        const initMessageId = randomUUID();
+        await consumer.consumeServiceBusMessage({
+          messageId: initMessageId,
+          correlationId,
+          subject: 'inventory.sku.initialization.completed',
+          contentType: 'application/json',
+          body: Buffer.from(
+            JSON.stringify({
+              message_id: initMessageId,
+              correlation_id: correlationId,
+              operation_id: randomUUID(),
+              causation_id: randomUUID(),
+              schema_version: 2,
+              occurred_at: new Date().toISOString(),
+              producer: 'inventory-svc',
+              kind: 'result',
+              name: 'inventory.sku.initialization.completed',
+              data: {
+                sku,
+                product_id: randomUUID(),
+                variant_id: null,
+                status: 'INITIALIZED',
+                code: null,
+                completed_at: new Date().toISOString(),
+              },
+            }),
+          ),
+        });
         const messageId = randomUUID();
         const envelope = {
           message_id: messageId,
