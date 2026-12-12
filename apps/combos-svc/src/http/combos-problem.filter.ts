@@ -3,6 +3,7 @@ import {
   ExceptionFilter,
   ArgumentsHost,
   HttpException,
+  Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +11,8 @@ import { ComboError } from '../combos-svc.service.js';
 
 @Catch()
 export class CombosProblemFilter implements ExceptionFilter {
+  private readonly logger = new Logger(CombosProblemFilter.name);
+
   catch(error: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const req = ctx.getRequest<Request>();
@@ -64,6 +67,17 @@ export class CombosProblemFilter implements ExceptionFilter {
                   : status === 503
                     ? 'Servicio temporalmente no disponible'
                     : title;
+    }
+    if (status === 503 && !(error instanceof ComboError)) {
+      this.logger.error(
+        JSON.stringify({
+          event: 'combos_dependency_unavailable',
+          stage: 'persistence',
+          dependency: 'POSTGRES',
+          reason: code,
+          correlation_id: correlationId,
+        }),
+      );
     }
     res
       .status(status)

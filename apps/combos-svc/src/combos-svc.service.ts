@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   CatalogSkuContextClient,
@@ -74,6 +74,8 @@ function wire(aggregate: ComboAggregate) {
 
 @Injectable()
 export class CombosSvcService {
+  private readonly logger = new Logger(CombosSvcService.name);
+
   constructor(
     private readonly database: CombosDatabase,
     private readonly repository: CombosRepository,
@@ -81,6 +83,52 @@ export class CombosSvcService {
     @Inject(CombosServiceIdentity)
     private readonly identity?: CombosServiceIdentity,
   ) {}
+
+  private logUnavailable(
+    stage: 'config' | 'm2m_token' | 'catalog' | 'pricing' | 'unknown',
+    dependency: string,
+    reason: string,
+    correlationId: string,
+    upstreamStatus?: number,
+  ): void {
+    this.logger.error(
+      JSON.stringify({
+        event: 'combos_dependency_unavailable',
+        stage,
+        dependency,
+        reason,
+        ...(upstreamStatus === undefined ? {} : { upstream_status: upstreamStatus }),
+        correlation_id: correlationId,
+      }),
+    );
+  }
+
+  private commercialIntegrationDiagnostics(): {
+    ready: boolean;
+    reasons: string[];
+  } {
+    const reasons: string[] = [];
+    if (!process.env.COMBOS_CATALOG_URL?.trim())
+      reasons.push('MISSING_CATALOG_URL');
+    if (!process.env.COMBOS_PRICING_URL?.trim())
+      reasons.push('MISSING_PRICING_URL');
+    if (process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== 'true')
+      reasons.push('CATALOG_CONTEXT_NOT_AUTHORIZED');
+    if (process.env.COMBOS_TEST_EPHEMERAL !== '1') {
+      const mode = process.env.G6_SECURITY_MODE ?? 'G7_AUTHENTICATED';
+      const tokenUrl =
+        mode === 'SIMULATED_AUTH'
+          ? process.env.COMBOS_SIMULATED_TOKEN_URL
+          : process.env.COMBOS_G7_TOKEN_URL;
+      const clientSecret =
+        mode === 'SIMULATED_AUTH'
+          ? process.env.COMBOS_SIMULATED_CLIENT_SECRET
+          : process.env.COMBOS_G7_CLIENT_SECRET;
+      if (!tokenUrl?.trim() || !clientSecret?.trim())
+        reasons.push('MISSING_M2M_CREDENTIALS');
+    }
+    return { ready: reasons.length === 0, reasons };
+  }
 
   getHealth() {
     return { status: 'ok', service: 'combos-svc' };
@@ -137,7 +185,20 @@ export class CombosSvcService {
         consumer.status !== 'disabled';
     const brokerKey = isAzure ? 'service_bus' : 'rabbitmq';
     const brokerReady = consumer.status === 'ready';
-    const ready = postgresReady && (!brokerRequired || brokerReady);
+    const evaluateCommercial =
+      process.env.NODE_ENV === 'production' ||
+      Boolean(
+        process.env.COMBOS_CATALOG_URL?.trim() ||
+          process.env.COMBOS_PRICING_URL?.trim() ||
+          process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== undefined,
+      );
+    const commercial = evaluateCommercial
+      ? this.commercialIntegrationDiagnostics()
+      : undefined;
+    const ready =
+      postgresReady &&
+      (!brokerRequired || brokerReady) &&
+      (!commercial || commercial.ready);
     return {
       status: ready ? 'ok' : 'error',
       service: 'combos-svc',
@@ -152,7 +213,13 @@ export class CombosSvcService {
         ...(brokerRequired
           ? { [brokerKey]: brokerReady ? 'ok' : 'error' }
           : {}),
+        ...(commercial
+          ? { commercial_integration: commercial.ready ? 'ok' : 'error' }
+          : {}),
       },
+      ...(commercial && !commercial.ready
+        ? { commercial_integration_reasons: commercial.reasons }
+        : {}),
       ...(isAzure && consumer.queues
         ? {
             queues: {
@@ -295,12 +362,24 @@ export class CombosSvcService {
       !catalogUrl ||
       !pricingUrl ||
       process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== 'true'
-    )
+    ) {
+      const reasons: string[] = [];
+      if (!catalogUrl) reasons.push('MISSING_CATALOG_URL');
+      if (!pricingUrl) reasons.push('MISSING_PRICING_URL');
+      if (process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== 'true')
+        reasons.push('CATALOG_CONTEXT_NOT_AUTHORIZED');
+      this.logUnavailable(
+        'config',
+        'COMBOS_CONFIG',
+        reasons.join(','),
+        correlationId,
+      );
       throw new ComboError(
         503,
         'SERVICIO_NO_DISPONIBLE',
         'La integración requiere URL, credenciales de servicio y autorización de consumidor de Catalog',
       );
+    }
     try {
       const operationSignal = AbortSignal.timeout(20000);
       const readController = new AbortController();
@@ -394,6 +473,29 @@ export class CombosSvcService {
               ? 'SKU inactivo'
               : 'SKU inelegible para combos',
         );
+      if (error instanceof IntegrationFailure) {
+        const stage = ['AUTH_NOT_CONFIGURED', 'AUTH_UNAVAILABLE'].includes(
+          error.reason,
+        )
+          ? 'm2m_token'
+          : error.dependency === 'CATALOG'
+            ? 'catalog'
+            : 'pricing';
+        this.logUnavailable(
+          stage,
+          error.dependency,
+          error.reason,
+          correlationId,
+          error.upstreamStatus,
+        );
+      } else {
+        this.logUnavailable(
+          'unknown',
+          'COMBOS_UPSTREAM',
+          'UNEXPECTED_ERROR',
+          correlationId,
+        );
+      }
       throw new ComboError(
         503,
         'SERVICIO_NO_DISPONIBLE',
