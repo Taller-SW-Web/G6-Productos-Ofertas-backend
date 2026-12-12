@@ -966,11 +966,11 @@ jobs:
           --output "${RUNNER_TEMP}/apim-candidate/openapi/gateway-filtered.json" \
           --compact-output "${RUNNER_TEMP}/apim-candidate/openapi/gateway-filtered.compact.json" \
           --manifest "${RUNNER_TEMP}/apim-candidate/openapi/operation-security.json"
-    - name: Obtener el OpenAPI conciliado de recuperación H6
+    - name: Obtener el OpenAPI H6 con stock inicial de Inventario
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 3ed5b6abfb8a8292e6ff5bdf7008b2151b071d2c
+        ref: 89410026c6d46fdde68bfcaa7e13709387452648
         path: .ci/docs-apim-h6
         persist-credentials: 'false'
     - name: Verificar inventarios del Gateway H6 con y sin G5
@@ -979,7 +979,7 @@ jobs:
         args=(
           --openapi .ci/docs-apim-h6/contratos/http/openapi.yaml
           --gateway-proxy apps/api-gateway/src/routing/gateway-proxy.ts
-          --docs-sha 3ed5b6abfb8a8292e6ff5bdf7008b2151b071d2c --gateway-sha "$GITHUB_SHA"
+          --docs-sha "$(git -C .ci/docs-apim-h6 rev-parse HEAD)" --gateway-sha "$GITHUB_SHA"
         )
         python ops/azure/apim/filter-openapi.py "${args[@]}" --enable-g5 \
           --output "$RUNNER_TEMP/apim-h6-with-g5.json" \
@@ -991,9 +991,12 @@ jobs:
         import json, os
         from pathlib import Path
         tmp = Path(os.environ["RUNNER_TEMP"])
-        for variant, count in (("with-g5", 154), ("base", 150)):
+        for variant, count in (("with-g5", 155), ("base", 151)):
             manifest = json.loads((tmp / f"apim-h6-{variant}-manifest.json").read_text())
             assert len(manifest["operations"]) == count
+            stock_initial = next(op for op in manifest["operations"] if op["operationId"] == "registrarStockInicial")
+            assert stock_initial["authSchemes"] == ["userBearer"]
+            assert stock_initial["roles"] == ["GESTOR_COMERCIAL"]
             assert len(manifest["privateOperationIds"]) == 5
             assert not manifest["gatewayParity"]["discrepancies"]
             assert not manifest["effectivePublication"]["authorized"]
@@ -1041,7 +1044,7 @@ jobs:
         --enable-g5
         --g5-authorized
   contratos_h6_coordinados:
-    name: Contratos H6 coordinados (Docs PR #173)
+    name: Contratos H6 coordinados (Docs PR #178)
     runs-on: ubuntu-latest
     if: >-
       (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
@@ -1049,11 +1052,11 @@ jobs:
     steps:
     - name: Obtener código del backend
       uses: actions/checkout@v4
-    - name: Obtener Docs H6 coordinado (PR #173)
+    - name: Obtener revisión exacta de Docs H6 coordinado (PR #178)
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: refs/pull/173/head
+        ref: 89410026c6d46fdde68bfcaa7e13709387452648
         path: .ci/G6-Productos-Ofertas-docs-h6
         persist-credentials: 'false'
     - name: Configurar Node.js y Python 3.12
