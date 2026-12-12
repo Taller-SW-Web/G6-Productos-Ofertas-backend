@@ -169,10 +169,10 @@ export class TaxonomyWriteController {
           !Number.isSafeInteger(Number(input.version))))
     )
       throw ProblemDetailsException.validacion('Datos de marca inválidos.');
-    const logoValidado = crear || file ? validarLogo(file) : undefined;
+    const logoValidado = file ? validarLogo(file) : undefined;
     if (
       input.logo !== undefined &&
-      ((input.logo !== '' && input.logo !== null) || crear || file)
+      ((input.logo !== '' && input.logo !== null) || file)
     )
       throw ProblemDetailsException.validacion('Campo logo inválido.');
     const url = input.logoUrl ?? input.logo_url;
