@@ -47,6 +47,7 @@ export const QUEUE_BULK = 'g6.inventory.from.bulk';
 const ACCEPTED_EVENTS = new Set([
   'inventory.sku.initialization.requested',
   'catalog.sku.deactivated',
+  'catalog.sku.commercial-state.changed',
   'inventory.bulk.stock.adjust.requested',
 ]);
 

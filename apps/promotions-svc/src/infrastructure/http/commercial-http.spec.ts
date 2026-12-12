@@ -588,6 +588,34 @@ describe('Candidate commercial HTTP client #72/#73', () => {
       }),
     );
   });
+  it('REACT consulta otra vez Catalog después de una desactivación sin conservar un veto local', async () => {
+    let active = false;
+    await fixture(
+      async (client, calls) => {
+        await expect(
+          client.basket(
+            { ...basket, lines: [{ sku: 'S-P', quantity: 1 }] },
+            at,
+          ),
+        ).rejects.toBeInstanceOf(CommercialDependencyError);
+        active = true;
+        const result = await client.basket(
+          { ...basket, lines: [{ sku: 'S-P', quantity: 1 }] },
+          at,
+        );
+        expect(result.lines[0]).toMatchObject({ sku: 'S-P', active: true });
+        expect(
+          calls.filter((url) => url.pathname.endsWith('/contexto')),
+        ).toHaveLength(2);
+      },
+      (url, body) => ({
+        body: url.pathname.endsWith('/contexto')
+          ? { ...(body as object), active }
+          : body,
+      }),
+    );
+  });
+
   it('classifies a mismatched product/SKU as invalid input', async () => {
     await fixture(async (client) => {
       await expect(

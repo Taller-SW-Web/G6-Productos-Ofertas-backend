@@ -484,18 +484,21 @@ describe('Inventory Service Bus Consumer — Recepción en PeekLock e Idempotenc
     expect(settlement.deadLetterMessage).not.toHaveBeenCalled();
   });
 
-  it('procesa catalog.sku.deactivated y completa el mensaje', async () => {
-    const msg = createReceivedMessage('catalog.sku.deactivated', {
-      sku: 'SKU-001',
-      product_id: randomUUID(),
-      sku_version: 1,
-      changed_at: new Date().toISOString(),
-    });
-    const result = await handler.handle(msg);
-    expect(result).toBe('completed');
-    expect(mockCommands.process).toHaveBeenCalledTimes(1);
-    expect(settlement.completeMessage).toHaveBeenCalledWith(msg);
-  });
+  it.each(['catalog.sku.deactivated', 'catalog.sku.commercial-state.changed'])(
+    'procesa %s y completa el mensaje',
+    async (name) => {
+      const msg = createReceivedMessage(name, {
+        sku: 'SKU-001',
+        product_id: randomUUID(),
+        sku_version: 1,
+        changed_at: new Date().toISOString(),
+      });
+      const result = await handler.handle(msg);
+      expect(result).toBe('completed');
+      expect(mockCommands.process).toHaveBeenCalledTimes(1);
+      expect(settlement.completeMessage).toHaveBeenCalledWith(msg);
+    },
+  );
 
   it('rechaza con DLQ antes de llamar a command service si subject está ausente o no coincide', async () => {
     // 1. subject ausente

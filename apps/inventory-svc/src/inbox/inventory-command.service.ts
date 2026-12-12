@@ -19,6 +19,7 @@ import { loadInventoryConfig } from '../config/inventory.config.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INITIALIZATION = 'inventory.sku.initialization.requested';
 const SKU_DEACTIVATED = 'catalog.sku.deactivated';
+const COMMERCIAL_STATE = 'catalog.sku.commercial-state.changed';
 const BULK_STOCK_ADJUST = 'inventory.bulk.stock.adjust.requested';
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -74,7 +75,10 @@ export class InventoryCommandService {
     if (record(payload) && payload.name === BULK_STOCK_ADJUST) {
       return { duplicate: await this.processBulkStockAdjust(payload) };
     }
-    if (record(payload) && payload.name === SKU_DEACTIVATED) {
+    if (
+      record(payload) &&
+      (payload.name === SKU_DEACTIVATED || payload.name === COMMERCIAL_STATE)
+    ) {
       if (!loadInventoryConfig().catalogSkuDeactivationEnabled) {
         throw new InventoryMessageError('FEATURE_DISABLED');
       }
@@ -413,6 +417,7 @@ export class InventoryCommandService {
     payload: Record<string, unknown>,
   ): Promise<boolean> {
     const data = payload.data;
+    const effective = payload.name === COMMERCIAL_STATE;
     const requiredEnvelope =
       typeof payload.message_id === 'string' &&
       UUID.test(payload.message_id) &&
@@ -423,20 +428,25 @@ export class InventoryCommandService {
       typeof payload.occurred_at === 'string' &&
       Number.isFinite(Date.parse(payload.occurred_at));
     if (
-      payload.name !== SKU_DEACTIVATED ||
+      (!effective && payload.name !== SKU_DEACTIVATED) ||
       payload.kind !== 'event' ||
       payload.producer !== 'catalog-svc' ||
       payload.schema_version !== 1 ||
       !requiredEnvelope ||
       !record(data) ||
       Object.keys(data).sort().join(',') !==
-        'changed_at,product_id,sku,sku_version' ||
+        (effective
+          ? 'active,changed_at,product_id,product_version,sku'
+          : 'changed_at,product_id,sku,sku_version') ||
+      (effective && typeof data.active !== 'boolean') ||
       typeof data.sku !== 'string' ||
       !data.sku.trim() ||
       typeof data.product_id !== 'string' ||
       !UUID.test(data.product_id) ||
-      !Number.isSafeInteger(data.sku_version) ||
-      Number(data.sku_version) < 1 ||
+      !Number.isSafeInteger(
+        effective ? data.product_version : data.sku_version,
+      ) ||
+      Number(effective ? data.product_version : data.sku_version) < 1 ||
       typeof data.changed_at !== 'string' ||
       !Number.isFinite(Date.parse(data.changed_at))
     ) {
@@ -445,7 +455,10 @@ export class InventoryCommandService {
 
     const sku = data.sku;
     const productId = data.product_id;
-    const skuVersion = Number(data.sku_version);
+    const skuVersion = Number(
+      effective ? data.product_version : data.sku_version,
+    );
+    const active = effective ? (data.active as boolean) : false;
     const changedAt = new Date(data.changed_at).toISOString();
     return this.database.transaction(async (client) => {
       await this.operations.lockIdempotencyKey(
@@ -454,7 +467,7 @@ export class InventoryCommandService {
       );
       const delivery = await this.inbox.register(client, {
         message_id: String(payload.message_id),
-        message_type: SKU_DEACTIVATED,
+        message_type: String(payload.name),
         source: 'catalog-svc',
         payload,
       });
@@ -472,10 +485,11 @@ export class InventoryCommandService {
       const current = await client.query<{
         product_id: string;
         sku_version: number;
+        product_version: string | null;
         active: boolean;
         changed_at: string | Date;
       }>(
-        `SELECT product_id, sku_version, active, changed_at
+        `SELECT product_id, sku_version, product_version, active, changed_at
            FROM inventory.sku_lifecycle
           WHERE sku_id = $1
           FOR UPDATE`,
@@ -485,20 +499,42 @@ export class InventoryCommandService {
       if (previous && previous.product_id !== productId) {
         throw new InventoryMessageError('INVALID_MESSAGE');
       }
-      if (previous && Number(previous.sku_version) > skuVersion) {
+      // Once a SKU has an effective-state snapshot, legacy deactivations
+      // cannot override it: their clock belongs to a different aggregate.
+      if (!effective && previous?.product_version != null) {
         await this.inbox.markProcessed(client, String(payload.message_id));
         return false;
       }
-      if (previous && Number(previous.sku_version) === skuVersion) {
+      const previousVersion = effective
+        ? previous?.product_version == null
+          ? undefined
+          : Number(previous.product_version)
+        : previous?.sku_version;
+      if (previousVersion !== undefined && previousVersion > skuVersion) {
+        await this.inbox.markProcessed(client, String(payload.message_id));
+        return false;
+      }
+      if (previous && previousVersion === skuVersion) {
         const previousChangedAt = new Date(previous.changed_at).toISOString();
-        if (previous.active || previousChangedAt !== changedAt) {
+        if (previous.active !== active || previousChangedAt !== changedAt) {
           throw new InventoryMessageError('INVALID_MESSAGE');
         }
         await this.inbox.markProcessed(client, String(payload.message_id));
         return false;
       }
-      await client.query(
-        `INSERT INTO inventory.sku_lifecycle
+      if (effective) {
+        await client.query(
+          `INSERT INTO inventory.sku_lifecycle
+            (sku_id, product_id, sku_version, product_version, active, changed_at, updated_at)
+           VALUES ($1, $2, 1, $3, $4, $5, now())
+           ON CONFLICT (sku_id) DO UPDATE SET
+             product_version = EXCLUDED.product_version,
+             active = EXCLUDED.active, changed_at = EXCLUDED.changed_at, updated_at = now()`,
+          [sku, productId, skuVersion, active, changedAt],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO inventory.sku_lifecycle
            (sku_id, product_id, sku_version, active, changed_at, updated_at)
          VALUES ($1, $2, $3, false, $4, now())
          ON CONFLICT (sku_id) DO UPDATE
@@ -508,8 +544,9 @@ export class InventoryCommandService {
                changed_at = EXCLUDED.changed_at,
                updated_at = now()
          WHERE inventory.sku_lifecycle.sku_version < EXCLUDED.sku_version`,
-        [sku, productId, skuVersion, changedAt],
-      );
+          [sku, productId, skuVersion, changedAt],
+        );
+      }
       await this.inbox.markProcessed(client, String(payload.message_id));
       return false;
     });

@@ -7755,6 +7755,149 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
       expect(await barcode.resolve(code)).toBeNull();
     });
 
+    it('REACT-09 conserva política histórica y recupera padre/variante mediante subida oficial', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'g6-react-images-'));
+      const storage = new CatalogImageStorageService({
+        mode: 'local',
+        dir: directory,
+        publicBaseUrl: 'https://assets.local.test/catalog/',
+      });
+      const images = new CatalogImageService(transactions, storage);
+      const strict = mutationService(undefined, {}, images);
+      const legacy = mutationService();
+      const owner = { ...actor, subject: randomUUID() };
+      const sharp = (await import('sharp')).default;
+      const buffer = await sharp({
+        create: { width: 1, height: 1, channels: 4, background: '#ffffff' },
+      })
+        .png()
+        .toBuffer();
+      const upload = () =>
+        images.upload({
+          actorSub: owner.subject,
+          file: { mimetype: 'image/png', buffer },
+        });
+      try {
+        for (const hasVariants of [false, true]) {
+          const product = await legacy.createProduct(
+            createRequest(hasVariants),
+            owner,
+          );
+          let child:
+            | Awaited<ReturnType<CatalogMutationService['createVariant']>>
+            | undefined;
+          if (hasVariants)
+            child = await legacy.createVariant(
+              product.product_id,
+              {
+                sku: 'REACT-IMG-' + randomUUID(),
+                atributosIdentificadores: [
+                  {
+                    caracteristica_id: 'size',
+                    nombre: 'Size',
+                    valor_id: 'M',
+                    valor: 'M',
+                  },
+                ],
+                imagenUrl: 'https://example.test/historical-image',
+                perfilFisico: fullProfile,
+              },
+              owner,
+            );
+          await complete(product.product_id);
+          if (child)
+            await legacy.state(
+              product.product_id,
+              child.variant_id,
+              'activate',
+              {},
+              owner,
+            );
+          await legacy.state(
+            product.product_id,
+            undefined,
+            'activate',
+            {},
+            owner,
+          );
+          await strict.state(
+            product.product_id,
+            undefined,
+            'deactivate',
+            {},
+            owner,
+          );
+          await expect(
+            strict.state(
+              product.product_id,
+              undefined,
+              'reactivate',
+              {},
+              owner,
+            ),
+          ).rejects.toMatchObject({
+            status: 422,
+            response: { code: 'DATOS_INCOMPLETOS' },
+          });
+          const receipt = await upload();
+          await strict.update(
+            product.product_id,
+            undefined,
+            { imagenes: [{ imageId: receipt.imageId, principal: true }] },
+            owner,
+          );
+          if (child) {
+            const variantImage = await upload();
+            await strict.update(
+              product.product_id,
+              child.variant_id,
+              { imageId: variantImage.imageId },
+              owner,
+            );
+          }
+          expect(
+            await strict.state(
+              product.product_id,
+              undefined,
+              'reactivate',
+              {},
+              owner,
+            ),
+          ).toMatchObject({ product_id: product.product_id, status: 'ACTIVO' });
+          if (child)
+            expect(
+              (
+                await transactions.run(async (tx) =>
+                  repository.aggregate(
+                    tx,
+                    (await repository.lockProduct(tx, product.product_id))!,
+                  ),
+                )
+              ).children[0].id,
+            ).toBe(child.variant_id);
+          await storage.removeObject(receipt.objectPath);
+          await strict.state(
+            product.product_id,
+            undefined,
+            'deactivate',
+            {},
+            owner,
+          );
+          await expect(
+            strict.state(
+              product.product_id,
+              undefined,
+              'reactivate',
+              {},
+              owner,
+            ),
+          ).rejects.toMatchObject({ status: 422 });
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     it('creates simple and variant products atomically with the correct preparation and Outbox intents', async () => {
       const service = mutationService(),
         body = createRequest(),

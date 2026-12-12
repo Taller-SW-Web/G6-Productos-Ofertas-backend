@@ -1,3 +1,4 @@
+import { readCatalogMessagingProvider } from './catalog-messaging.config.js';
 import {
   Inject,
   Injectable,
@@ -6,7 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   assertMasterReferences,
   masterReferences,
@@ -245,6 +246,18 @@ export class CatalogMutationService {
       occurred_at: new Date(message.occurred_at),
       payload: message.data,
     });
+    // Existing migration routes remain immutable. Add the new internal delivery
+    // in the same transaction, respecting the established per-destination gate.
+    if (message.name === 'catalog.sku.commercial-state.changed') {
+      await tx.execute(sql`
+        INSERT INTO catalog.outbox_delivery (message_id, destination)
+        SELECT ${message.message_id}::uuid, 'g6.inventory.from.catalog'
+        WHERE current_setting('catalog.messaging_provider', true) = 'AZURE_SERVICE_BUS'
+          AND 'g6.inventory.from.catalog' = ANY(string_to_array(
+            COALESCE(current_setting('catalog.messaging_destinations', true), ''), ','))
+        ON CONFLICT (message_id, destination) DO NOTHING
+      `);
+    }
   }
   private async prepare(
     tx: CatalogTransaction,
@@ -1235,6 +1248,36 @@ export class CatalogMutationService {
             ),
           );
         const final = await this.repository.aggregate(tx, parent!);
+        if (readCatalogMessagingProvider(process.env) === 'AZURE_SERVICE_BUS') {
+          // Every child mutation also increments the locked parent's catalog_version.
+          // Use that single aggregate clock for effective commercial state; a child's
+          // own catalog_version must never be compared with the parent's version.
+          const sellable = final.tiene_variantes
+            ? final.children.map((variant) => ({
+                sku: variant.sku,
+                active:
+                  final.estado === 'ACTIVO' && variant.estado === 'ACTIVA',
+              }))
+            : [{ sku: final.sku_base, active: final.estado === 'ACTIVO' }];
+          for (const item of sellable) {
+            await this.emit(
+              tx,
+              envelope(
+                'catalog.sku.commercial-state.changed',
+                {
+                  product_id: final.id,
+                  sku: item.sku,
+                  product_version: transitionVersion(final.catalog_version),
+                  active: item.active,
+                  changed_at: transitionTimestamp(parent.updated_at),
+                },
+                actor.correlationId,
+                randomUUID(),
+              ),
+            );
+          }
+        }
+
         return child
           ? presentVariant(this.child(final, child.id))
           : presentProduct(final);

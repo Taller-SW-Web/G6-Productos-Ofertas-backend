@@ -11,6 +11,39 @@ import {
 } from './catalog-messages.js';
 
 describe('Catalog preparation message contract and retry identity', () => {
+  it('REACT valida el snapshot efectivo y rechaza versiones o estados ambiguos', () => {
+    const data = {
+      product_id: randomUUID(),
+      sku: 'REACT',
+      product_version: 4,
+      active: true,
+      changed_at: new Date().toISOString(),
+    };
+    expect(
+      envelope(
+        'catalog.sku.commercial-state.changed',
+        data,
+        randomUUID(),
+        randomUUID(),
+      ).kind,
+    ).toBe('event');
+    for (const invalid of [
+      { ...data, active: 'true' },
+      { ...data, product_version: 0 },
+      { ...data, product_version: Number.MAX_SAFE_INTEGER + 1 },
+      { ...data, sku_version: 4 },
+    ]) {
+      expect(() =>
+        envelope(
+          'catalog.sku.commercial-state.changed',
+          invalid,
+          randomUUID(),
+          randomUUID(),
+        ),
+      ).toThrow(InvalidCatalogMessage);
+    }
+  });
+
   it.each([
     {
       name: 'catalog.product.deactivated',
