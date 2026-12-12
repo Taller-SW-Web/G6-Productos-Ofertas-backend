@@ -190,6 +190,73 @@ export const H6_ROUTES: readonly ContractRoute[] = [
       },
     },
   },
+  {
+    method: 'POST',
+    path: '/api/v1/inventario/administracion/ajustes-stock',
+    operationId: 'ajustarStockManual',
+    service: 'inventory-svc',
+    security: ['userBearer'],
+    role: 'GESTOR_COMERCIAL',
+    introspection: false,
+    headers: [
+      { name: 'x-correlation-id', required: false },
+      { name: 'idempotency-key', required: true, minLength: 36, maxLength: 36 },
+    ],
+    requestTypes: ['application/json'],
+    responses: {
+      '200': { types: ['application/json'], codes: [], headers: [] },
+      '400': {
+        types: ['application/problem+json'],
+        codes: ['VALIDACION'],
+        headers: [],
+      },
+      '401': {
+        types: ['application/problem+json'],
+        codes: ['TOKEN_INVALIDO'],
+        headers: [],
+      },
+      '403': {
+        types: ['application/problem+json'],
+        codes: ['SCOPE_INSUFICIENTE'],
+        headers: [],
+      },
+      '404': {
+        types: ['application/problem+json'],
+        codes: ['SKU_NO_ENCONTRADO'],
+        headers: [],
+      },
+      '409': {
+        types: ['application/problem+json'],
+        codes: ['VERSION_STALE', 'IDEMPOTENCY_CONFLICT'],
+        headers: [],
+      },
+      '422': {
+        types: ['application/problem+json'],
+        codes: [
+          'TARGET_BELOW_COMMITTED_UNITS',
+          'UBICACION_NO_ENCONTRADA',
+          'SKU_NO_ELEGIBLE_AJUSTE',
+          'AJUSTE_SIN_CAMBIOS',
+        ],
+        headers: [],
+      },
+      '429': {
+        types: ['application/problem+json'],
+        codes: ['RATE_LIMIT_EXCEDIDO'],
+        headers: [],
+      },
+      '500': {
+        types: ['application/problem+json'],
+        codes: ['ERROR_INTERNO'],
+        headers: [],
+      },
+      '503': {
+        types: ['application/problem+json'],
+        codes: ['SERVICIO_NO_DISPONIBLE'],
+        headers: [],
+      },
+    },
+  },
 ];
 
 /** Extensiones de códigos Problem H6 aplicadas en runtime sin alterar CONTRACT_ROUTES H5 congelado. */
