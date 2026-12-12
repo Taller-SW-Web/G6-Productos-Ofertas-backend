@@ -291,9 +291,17 @@ describe('Catalog authoritative administrative SKU batch lookup', () => {
 });
 
 describe('Catalog variant hydration query bounds', () => {
-  it.each([0, 1, 24, 100, 200])(
-    'preserves the complete variant projection with %i variants using a fixed SELECT count',
-    async (count) => {
+  it.each([
+    [0, 'ACTIVA'],
+    [1, 'ACTIVA'],
+    [24, 'ACTIVA'],
+    [100, 'ACTIVA'],
+    [200, 'ACTIVA'],
+    [1, 'BORRADOR'],
+    [1, 'INACTIVA'],
+  ] as const)(
+    'preserves the complete variant projection with %i variants in %s using a fixed SELECT count',
+    async (count, state) => {
       const ids = Array.from(
         { length: count },
         (_, index) => 'variant-' + String(index + 1).padStart(4, '0'),
@@ -304,7 +312,7 @@ describe('Catalog variant hydration query bounds', () => {
       const variantRows = ids.map((variant_id, index) => ({
         variant_id,
         sku: sku(index),
-        status: 'ACTIVA' as const,
+        status: state,
         catalog_version: 3n,
       }));
       const attributes = ids.flatMap((variant_id, index) => [
@@ -376,7 +384,7 @@ describe('Catalog variant hydration query bounds', () => {
       const expected = variantRows.map((row, index) => ({
         variant_id: row.variant_id,
         sku: row.sku,
-        status: 'ACTIVA',
+        status: state,
         identifying_attributes: [
           {
             caracteristica_id: 'color',
@@ -401,7 +409,12 @@ describe('Catalog variant hydration query bounds', () => {
         imageVerified: false,
         physical_profile: {
           sku: row.sku,
-          estado: 'ACTIVO',
+          estado:
+            state === 'BORRADOR'
+              ? 'BORRADOR'
+              : state === 'ACTIVA'
+                ? 'ACTIVO'
+                : 'INACTIVO',
           pesoKg: 1.25,
           dimensionesCm: { largo: 10, ancho: 20, alto: 30 },
           actualizadoEn: updatedAt.toISOString(),

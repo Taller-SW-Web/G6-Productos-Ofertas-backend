@@ -141,6 +141,52 @@ describe('CombosSvcService validateReferences parallelization', () => {
     };
   }
 
+  it('REACT reconcilia un componente reactivado sin reactivar administrativamente el combo', async () => {
+    const { repository } = makeService();
+    const aggregate = (await repository.get(
+      '00000000-0000-4000-8000-000000000001',
+    ))!;
+    const projections = aggregate.components.map((item, index) => ({
+      id: String(index),
+      catalogDeactivated: true,
+      catalogObservedAt: new Date(),
+    }));
+    const repo = {
+      get: vi.fn(async () => ({
+        ...aggregate,
+        components: aggregate.components.map((item, index) => ({
+          ...item,
+          id: String(index),
+        })),
+      })),
+      projections: vi.fn(async () => projections),
+    };
+    const identity = {
+      authorization: vi.fn(async () => 'Bearer fixture'),
+      invalidate: vi.fn(),
+    };
+    const service = new CombosSvcService(
+      {} as CombosDatabase,
+      repo as unknown as CombosRepository,
+      identity as unknown as CombosServiceIdentity,
+    );
+    const id = '00000000-0000-4000-8000-000000000001';
+    expect((await service.evaluateEligibility(id)).commercialEligibility).toBe(
+      'ELEGIBLE',
+    );
+    aggregate.combo.status = 'INACTIVO';
+    expect((await service.evaluateEligibility(id)).commercialEligibility).toBe(
+      'INELEGIBLE',
+    );
+    expect(aggregate.combo.status).toBe('INACTIVO');
+    catalogStatus = 503;
+    expect(
+      (await service.evaluateEligibility(id)).components.every(
+        (item) => item.status === 'INDETERMINADO',
+      ),
+    ).toBe(true);
+  });
+
   it('overlaps Catalog context and Pricing batch reads in parallel during create', async () => {
     catalogDelayMs = 250;
     pricingDelayMs = 250;

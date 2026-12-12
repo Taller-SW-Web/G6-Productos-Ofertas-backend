@@ -587,6 +587,7 @@ export const skuLifecycle = inventorySchema.table(
     sku_id: text('sku_id').primaryKey(),
     product_id: uuid('product_id').notNull(),
     sku_version: integer('sku_version').notNull(),
+    product_version: bigint('product_version', { mode: 'bigint' }),
     active: boolean('active').notNull(),
     changed_at: timestamp('changed_at', { withTimezone: true }).notNull(),
     updated_at: timestamp('updated_at', { withTimezone: true })

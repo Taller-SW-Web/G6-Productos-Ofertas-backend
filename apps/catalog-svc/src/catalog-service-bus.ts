@@ -17,6 +17,7 @@ import {
 } from './catalog-messaging.config.js';
 
 export const catalogDestinations = {
+  'catalog.sku.commercial-state.changed': ['g6.inventory.from.catalog'],
   'pricing.product.initialization.requested': ['g6.pricing.from.catalog'],
   'inventory.sku.initialization.requested': ['g6.inventory.from.catalog'],
   'catalog.product.deactivated': [

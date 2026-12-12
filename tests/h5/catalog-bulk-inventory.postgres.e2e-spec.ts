@@ -1,3 +1,6 @@
+import { DisponibilidadService } from '../../apps/inventory-svc/src/disponibilidad/disponibilidad.service.js';
+import { DrizzleSkuLifecycleRepository } from '../../apps/inventory-svc/src/repositories/drizzle/drizzle-sku-lifecycle.repository.js';
+import { DrizzleCommercialRoutesRepository } from '../../apps/inventory-svc/src/repositories/drizzle/drizzle-commercial-routes.repository.js';
 import { readFileSync } from 'node:fs';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { and, eq, sql } from 'drizzle-orm';
@@ -82,6 +85,7 @@ describe.skipIf(process.env.G6_CROSS_H5_POSTGRES_TESTS !== '1')(
             'datos/inventory-svc/migrations/0002_order_id_operaciones_disponibilidad.sql',
           ),
           'apps/inventory-svc/migrations/20261104_0001_lifecycle_offline_reconciliation.sql',
+          'apps/inventory-svc/migrations/20261212_0002_commercial_state_version.sql',
         ])
           await admin.query(await readFile(file, 'utf8'));
         await admin.query(
@@ -445,6 +449,252 @@ describe.skipIf(process.env.G6_CROSS_H5_POSTGRES_TESTS !== '1')(
             ),
         );
       }
+      it('REACT Catalog Outbox Inventory: ciclo simple y variantes con disponibilidad real', async () => {
+        vi.stubEnv('MESSAGING_PROVIDER', 'AZURE_SERVICE_BUS');
+        vi.stubEnv('CATALOG_H5_DESTINATIONS', 'g6.inventory.from.catalog');
+        vi.stubEnv('INVENTORY_CATALOG_SKU_DEACTIVATION_ENABLED', 'true');
+        const service = mutationService();
+        const command = realCommandService();
+        const inventory = new DatabaseService();
+        await inventory.onModuleInit();
+        const availability = new DisponibilidadService(
+          new DrizzleStockBalanceRepository(inventory),
+          new DrizzleCommercialRoutesRepository(inventory),
+          new DrizzleSkuLifecycleRepository(inventory),
+        );
+        const location = randomUUID();
+        await admin.query(
+          "INSERT INTO inventory.locations(id,code,name,type) VALUES($1::uuid,$1::text,'React fixture','ALMACEN')",
+          [location],
+        );
+        for (const channel of ['MARKETPLACE', 'RETAIL'])
+          await admin.query(
+            "INSERT INTO inventory.commercial_fulfillment_routes(channel_id,mode,fulfillment_ref,location_id) VALUES($1,'ENVIO_DOMICILIO','react-fixture',$2)",
+            [channel, location],
+          );
+        const prepare = async (productId: string) => {
+          const rows = (
+            await admin.query(
+              "SELECT * FROM catalog.outbox WHERE payload->>'product_id'=$1 AND kind='command'",
+              [productId],
+            )
+          ).rows;
+          const receiver = new CatalogMessageService(database);
+          for (const row of rows) {
+            if (row.event_name.startsWith('inventory.')) {
+              await command.process({
+                message_id: row.message_id,
+                schema_version: row.schema_version,
+                occurred_at: row.occurred_at.toISOString(),
+                correlation_id: row.correlation_id,
+                operation_id: row.operation_id,
+                causation_id: row.causation_id,
+                producer: 'catalog-svc',
+                kind: row.kind,
+                name: row.event_name,
+                data: row.payload,
+              });
+              const result = (
+                await admin.query(
+                  'SELECT payload FROM inventory.outbox WHERE correlation_id=$1 ORDER BY created_at DESC LIMIT 1',
+                  [row.correlation_id],
+                )
+              ).rows[0].payload;
+              await receiver.consume(result);
+            } else {
+              // Pricing result is an explicit peer fixture; no real price/checkout certification.
+              await receiver.consume({
+                message_id: randomUUID(),
+                schema_version: 1,
+                occurred_at: new Date().toISOString(),
+                correlation_id: row.correlation_id,
+                operation_id: row.operation_id,
+                causation_id: row.message_id,
+                producer: 'pricing-svc',
+                kind: 'result',
+                name: 'pricing.product.initialization.completed',
+                data: {
+                  product_id: productId,
+                  sku_base: row.payload.sku_base,
+                  status: 'READY',
+                  price_version: 1,
+                  vigencia_id: randomUUID(),
+                  code: null,
+                  completed_at: new Date().toISOString(),
+                },
+              });
+            }
+          }
+        };
+        const delivered: Array<Record<string, unknown>> = [];
+        const drain = async () => {
+          for (let index = 0; index < 200; index++) {
+            const result = await relayCatalogDelivery(
+              database,
+              {
+                publish: async (_queue, message) => {
+                  await command.process(message);
+                  delivered.push(message);
+                },
+              },
+              'g6.inventory.from.catalog',
+            );
+            if (result === 'EMPTY') return;
+            expect(result).toBe('CONFIRMED');
+          }
+          throw new Error('REACT_OUTBOX_NOT_DRAINED');
+        };
+        const state = async (
+          id: string,
+          child: string | undefined,
+          action: 'activate' | 'deactivate' | 'reactivate',
+        ) => {
+          await service.state(id, child, action, {}, actor);
+          await drain();
+        };
+        const snapshot = async () =>
+          (
+            await admin.query(
+              'SELECT * FROM inventory.stock_balance ORDER BY sku_id',
+            )
+          ).rows;
+        try {
+          for (const quantity of [20, 0]) {
+            const input = createRequest();
+            const product = await service.createProduct(input, actor);
+            await prepare(product.product_id);
+            await admin.query(
+              'INSERT INTO inventory.stock_balance(sku_id,location_id,on_hand) VALUES($1,$2,$3) ON CONFLICT(sku_id,location_id) DO UPDATE SET on_hand=EXCLUDED.on_hand',
+              [input.skuBase, location, quantity],
+            );
+            const before = await snapshot();
+            await state(product.product_id, undefined, 'activate');
+            await state(product.product_id, undefined, 'deactivate');
+            expect(
+              (
+                await availability.consultarDisponibilidadComercial(
+                  [input.skuBase],
+                  'MARKETPLACE',
+                )
+              ).items[0].status,
+            ).toBe('INDETERMINADO');
+            await state(product.product_id, undefined, 'reactivate');
+            for (const channel of ['MARKETPLACE', 'RETAIL'] as const)
+              expect(
+                (
+                  await availability.consultarDisponibilidadComercial(
+                    [input.skuBase],
+                    channel,
+                  )
+                ).items[0].status,
+              ).toBe(quantity ? 'DISPONIBLE' : 'AGOTADO');
+            expect(await snapshot()).toEqual(before);
+            expect(
+              (
+                await admin.query(
+                  'SELECT count(*)::int n FROM catalog.activation_checks WHERE product_id=$1',
+                  [product.product_id],
+                )
+              ).rows[0].n,
+            ).toBe(2);
+          }
+          const parent = await service.createProduct(
+            createRequest(true),
+            actor,
+          );
+          const children = [];
+          for (const value of ['M', 'L'])
+            children.push(
+              await service.createVariant(
+                parent.product_id,
+                {
+                  sku: 'REACT-' + randomUUID(),
+                  atributosIdentificadores: [
+                    {
+                      caracteristica_id: 'size',
+                      nombre: 'Size',
+                      valor_id: value,
+                      valor: value,
+                    },
+                  ],
+                  imagenUrl: 'https://example.test/variant',
+                  perfilFisico: fullProfile,
+                },
+                actor,
+              ),
+            );
+          await prepare(parent.product_id);
+          for (const child of children)
+            await state(parent.product_id, child.variant_id, 'activate');
+          await state(parent.product_id, undefined, 'activate');
+          await state(parent.product_id, children[0].variant_id, 'deactivate');
+          let rows = (
+            await admin.query(
+              'SELECT sku_id,active FROM inventory.sku_lifecycle WHERE product_id=$1 ORDER BY sku_id',
+              [parent.product_id],
+            )
+          ).rows;
+          expect(rows.filter((row) => row.active)).toHaveLength(1);
+          await state(parent.product_id, children[1].variant_id, 'deactivate');
+          expect(
+            (
+              await admin.query(
+                'SELECT estado FROM catalog.products WHERE id=$1',
+                [parent.product_id],
+              )
+            ).rows[0].estado,
+          ).toBe('INACTIVO');
+          await state(parent.product_id, children[0].variant_id, 'reactivate');
+          expect(
+            (
+              await admin.query(
+                'SELECT active FROM inventory.sku_lifecycle WHERE product_id=$1',
+                [parent.product_id],
+              )
+            ).rows.every((row) => !row.active),
+          ).toBe(true);
+          await state(parent.product_id, undefined, 'reactivate');
+          rows = (
+            await admin.query(
+              'SELECT sku_id,active FROM inventory.sku_lifecycle WHERE product_id=$1',
+              [parent.product_id],
+            )
+          ).rows;
+          expect(rows.filter((row) => row.active)).toHaveLength(1);
+          const individual = (
+            await admin.query(
+              'SELECT id,estado FROM catalog.variants WHERE product_id=$1 ORDER BY id',
+              [parent.product_id],
+            )
+          ).rows;
+          await state(parent.product_id, undefined, 'deactivate');
+          await state(parent.product_id, undefined, 'reactivate');
+          expect(
+            (
+              await admin.query(
+                'SELECT id,estado FROM catalog.variants WHERE product_id=$1 ORDER BY id',
+                [parent.product_id],
+              )
+            ).rows,
+          ).toEqual(individual);
+          expect(
+            delivered.some(
+              (message) =>
+                message.name === 'catalog.sku.commercial-state.changed',
+            ),
+          ).toBe(true);
+          expect(
+            (
+              await admin.query(
+                "SELECT count(*)::int n FROM catalog.outbox_delivery d JOIN catalog.outbox o USING(message_id) WHERE o.event_name='catalog.sku.commercial-state.changed' AND d.published_at IS NULL",
+              )
+            ).rows[0].n,
+          ).toBe(0);
+        } finally {
+          await inventory.onModuleDestroy();
+        }
+      }, 30000);
+
       it('H5 BULK-JOINT: durable Bulk Catalog Bulk round trip and redelivery', async () => {
         vi.stubEnv('MESSAGING_PROVIDER', 'AZURE_SERVICE_BUS');
         vi.stubEnv(

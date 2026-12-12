@@ -441,7 +441,15 @@ suite('inventory-svc integración real PostgreSQL + RabbitMQ', () => {
           '-d',
           'inventory_it',
         ],
-        inventoryCandidateMigration,
+        inventoryCandidateMigration +
+          '\n' +
+          (await readFile(
+            new URL(
+              '../migrations/20261212_0002_commercial_state_version.sql',
+              import.meta.url,
+            ),
+            'utf8',
+          )),
       );
       docker(
         [
@@ -2218,6 +2226,87 @@ GRANT inventory_app TO inventory_test;`,
         ).rowCount,
       ).toBe(0);
     }, 20_000);
+
+    it('REACT reproduce y recupera disponibilidad sin modificar saldo ni reservas', async () => {
+      const sku = await seedStock(`react-${randomUUID()}`, 20);
+      await reserve(sku, 2);
+      const command = realCommandService();
+      const productId = randomUUID();
+      const previousGate =
+        process.env.INVENTORY_CATALOG_SKU_DEACTIVATION_ENABLED;
+      process.env.INVENTORY_CATALOG_SKU_DEACTIVATION_ENABLED = 'true';
+      const snapshot = async () => ({
+        stock: (
+          await database.query(
+            'SELECT * FROM inventory.stock_balance WHERE sku_id=$1',
+            [sku],
+          )
+        ).rows,
+        reservations: (
+          await database.query(
+            'SELECT * FROM inventory.reservations ORDER BY reservation_id',
+          )
+        ).rows,
+        kardex: (
+          await database.query(
+            'SELECT * FROM inventory.kardex WHERE sku_id=$1 ORDER BY id',
+            [sku],
+          )
+        ).rows,
+      });
+      try {
+        const before = await snapshot();
+        const old = catalogPr185SkuDeactivatedEvent({
+          sku,
+          productId,
+          skuVersion: 900,
+          changedAt: new Date().toISOString(),
+        });
+        await command.process(old);
+        expect(
+          await new DrizzleSkuLifecycleRepository(database).findInactiveSkus([
+            sku,
+          ]),
+        ).toEqual(new Set([sku]));
+        const event = {
+          ...old,
+          message_id: randomUUID(),
+          operation_id: randomUUID(),
+          name: 'catalog.sku.commercial-state.changed',
+          data: {
+            sku,
+            product_id: productId,
+            product_version: 4,
+            active: true,
+            changed_at: new Date().toISOString(),
+          },
+        };
+        expect(await command.process(event)).toEqual({ duplicate: false });
+        expect(await command.process(event)).toEqual({ duplicate: true });
+        await command.process({
+          ...old,
+          message_id: randomUUID(),
+          operation_id: randomUUID(),
+        });
+        await command.process({
+          ...event,
+          message_id: randomUUID(),
+          operation_id: randomUUID(),
+          data: { ...event.data, product_version: 3, active: false },
+        });
+        expect(
+          await new DrizzleSkuLifecycleRepository(database).findInactiveSkus([
+            sku,
+          ]),
+        ).toEqual(new Set());
+        expect(await snapshot()).toEqual(before);
+      } finally {
+        if (previousGate === undefined)
+          delete process.env.INVENTORY_CATALOG_SKU_DEACTIVATION_ENABLED;
+        else
+          process.env.INVENTORY_CATALOG_SKU_DEACTIVATION_ENABLED = previousGate;
+      }
+    });
 
     it('evento Catalog tipado versiona lifecycle, no toca stock y preserva reservas previas', async () => {
       const sku = await seedStock(`sku-deactivate-${randomUUID()}`, 20);

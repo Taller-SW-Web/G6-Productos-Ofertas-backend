@@ -834,7 +834,7 @@ export class CombosSvcService {
       throw new ComboError(404, 'COMBO_NO_ENCONTRADO', 'Combo no encontrado');
     const projections = await this.repository.projections(id);
     const byItemId = new Map(projections.map((item) => [item.id, item]));
-    const components = aggregate.components.map((item) => {
+    let components = aggregate.components.map((item) => {
       const projection = byItemId.get(item.id);
       const status =
         projection?.catalogDeactivated === true
@@ -845,6 +845,48 @@ export class CombosSvcService {
             : 'INDETERMINADO';
       return { sku: item.sku, status } as const;
     });
+    // Reuse the existing authoritative Catalog context read. Deactivation
+    // projections are hints; they must not permanently veto a reactivated SKU.
+    if (
+      process.env.COMBOS_CATALOG_URL &&
+      process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED === 'true'
+    ) {
+      const catalog = new CatalogSkuContextClient(
+        process.env.COMBOS_CATALOG_URL,
+        (signal) => this.serviceBearer('catalogo:leer', signal),
+        fetch,
+        () => this.identity?.invalidate('catalogo:leer'),
+      );
+      const correlationId = randomUUID();
+      const signal = AbortSignal.timeout(20000);
+      components = await mapWithConcurrency(
+        aggregate.components,
+        5,
+        async (item) => {
+          try {
+            const context = await catalog.getContextForMapping(
+              item.sku,
+              correlationId,
+              signal,
+            );
+            return {
+              sku: item.sku,
+              status:
+                context.active && context.eligible ? 'ACTIVO' : 'INACTIVO',
+            } as const;
+          } catch (error) {
+            return {
+              sku: item.sku,
+              status:
+                error instanceof IntegrationFailure &&
+                error.reason === 'SKU_NO_ENCONTRADO'
+                  ? 'INACTIVO'
+                  : 'INDETERMINADO',
+            } as const;
+          }
+        },
+      );
+    }
     const commercialEligibility =
       aggregate.combo.status === 'INACTIVO' ||
       components.some((item) => item.status === 'INACTIVO')

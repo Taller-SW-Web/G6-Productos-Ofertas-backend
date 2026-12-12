@@ -67,6 +67,7 @@ describe.skipIf(!isolatedHarnessEnabled)(
     let catalogDelayMs = 0;
     const skuProductMap = new Map<string, string>();
     const missingSkus = new Set<string>();
+    const inactiveSkus = new Set<string>();
     const backup: Record<string, string | undefined> = {};
     const envKeys = [
       'COMBOS_CATALOG_URL',
@@ -152,7 +153,7 @@ describe.skipIf(!isolatedHarnessEnabled)(
             productId:
               skuProductMap.get(sku) ?? '00000000-0000-4000-8000-000000000099',
             isVariant: false,
-            active: true,
+            active: !inactiveSkus.has(sku),
             eligible: true,
           }),
         );
@@ -379,6 +380,7 @@ describe.skipIf(!isolatedHarnessEnabled)(
       // Catalog's deactivation must follow the observation made on creation.
       const deactivatedAt = await nextCatalogEventTime();
 
+      inactiveSkus.add(skuA);
       const skuDeactivated = makeSbMessage({
         message_id: `r05-sku-${randomUUID()}`,
         schema_version: 1,
@@ -509,6 +511,8 @@ describe.skipIf(!isolatedHarnessEnabled)(
       expect(inboxAfter404.rowCount).toBe(0);
 
       // T02: Recovery succeeds and deactivates both sku1 and sku2
+      inactiveSkus.add(sku1);
+      inactiveSkus.add(sku2);
       missingSkus.delete(sku1);
       await consumer.processServiceBusDelivery(
         'g6.combos.from.catalog',
@@ -522,6 +526,16 @@ describe.skipIf(!isolatedHarnessEnabled)(
       expect(
         (await service.evaluateEligibility(combo2Id)).commercialEligibility,
       ).toBe('INELEGIBLE');
+      // REACT-15: the durable deactivation projection must not veto a later
+      // authoritative reactivation. The combo's manager-owned status is unchanged.
+      inactiveSkus.delete(sku1);
+      inactiveSkus.delete(sku2);
+      expect(
+        (await service.evaluateEligibility(comboId)).commercialEligibility,
+      ).toBe('ELEGIBLE');
+      expect(
+        (await service.evaluateEligibility(combo2Id)).commercialEligibility,
+      ).toBe('ELEGIBLE');
     });
 
     it('T04 + T06 + T07: handles multi-location out-of-order R12, Inbox duplicates/conflicts, and ACK loss after commit', async () => {

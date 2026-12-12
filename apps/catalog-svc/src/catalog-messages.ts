@@ -53,6 +53,7 @@ export const catalogProduced = [
   'inventory.sku.initialization.requested',
   'catalog.product.deactivated',
   'catalog.sku.deactivated',
+  'catalog.sku.commercial-state.changed',
   'catalog.master.deactivation.checked',
   'catalog.bulk.upsert.completed',
   'catalog.bulk.upsert.rejected',
@@ -94,6 +95,24 @@ export function assertCatalogPublication(message: CatalogEnvelope): void {
   )
     throw new InvalidCatalogMessage();
   const data = message.data;
+  if (message.name === 'catalog.sku.commercial-state.changed') {
+    if (
+      message.kind !== 'event' ||
+      !UUID.test(String(message.operation_id)) ||
+      Object.keys(data).sort().join(',') !==
+        'active,changed_at,product_id,product_version,sku' ||
+      !UUID.test(String(data.product_id)) ||
+      typeof data.sku !== 'string' ||
+      !data.sku.trim() ||
+      typeof data.active !== 'boolean' ||
+      !Number.isSafeInteger(data.product_version) ||
+      Number(data.product_version) < 1 ||
+      typeof data.changed_at !== 'string' ||
+      !Number.isFinite(Date.parse(data.changed_at))
+    )
+      throw new InvalidCatalogMessage();
+  }
+
   if (message.name.startsWith('catalog.bulk.upsert.')) {
     if (
       message.kind !== 'result' ||
@@ -262,7 +281,8 @@ export function envelope(
     producer: 'catalog-svc',
     kind: name.endsWith('.requested')
       ? 'command'
-      : name.endsWith('.deactivated')
+      : name.endsWith('.deactivated') ||
+          name === 'catalog.sku.commercial-state.changed'
         ? 'event'
         : 'result',
     name,
