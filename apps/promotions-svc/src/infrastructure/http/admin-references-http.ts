@@ -1,7 +1,9 @@
-import type {
-  AdminReferences,
-  AdminReferenceRequest,
-  ActiveAdminReferences,
+import {
+  ADMIN_REFERENCE_CONCURRENCY,
+  adminReferenceDeadlineMs,
+  type AdminReferences,
+  type AdminReferenceRequest,
+  type ActiveAdminReferences,
 } from '../../domain/admin-references.js';
 import { CommercialDependencyError } from '../../domain/commercial-context.js';
 import { valid, object } from '../../http/http-validation.js';
@@ -23,6 +25,7 @@ export class HttpAdminReferences implements AdminReferences {
   ): Promise<ActiveAdminReferences> {
     try {
       signal.throwIfAborted();
+      const deadlineMs = adminReferenceDeadlineMs(request);
       return await withDeadline(async (timeout) => {
         const readController = new AbortController();
         const bounded = AbortSignal.any([
@@ -102,7 +105,7 @@ export class HttpAdminReferences implements AdminReferences {
           throw error;
         }
         return { products, skus, categories };
-      }, 4000);
+      }, deadlineMs);
     } catch {
       throw new CommercialDependencyError(
         'referencias administrativas',
@@ -117,6 +120,7 @@ async function limitedAdminReads<T>(
   items: readonly T[],
   parent: AbortSignal,
   read: (item: T, signal: AbortSignal) => Promise<void>,
+  concurrency = ADMIN_REFERENCE_CONCURRENCY,
 ): Promise<void> {
   if (!items.length) return;
   const controller = new AbortController();
@@ -124,7 +128,7 @@ async function limitedAdminReads<T>(
   let next = 0;
   try {
     await Promise.all(
-      Array.from({ length: Math.min(4, items.length) }, async () => {
+      Array.from({ length: Math.min(concurrency, items.length) }, async () => {
         while (next < items.length) {
           signal.throwIfAborted();
           const index = next++;
