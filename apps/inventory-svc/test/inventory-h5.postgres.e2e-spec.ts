@@ -240,6 +240,7 @@ GRANT inventory_app TO inventory_test;`,
     const sku = 'STOCK-INICIAL-G6';
     let catalogSku = sku;
     let estado = 'BORRADOR';
+    let preparationAvailable = true;
     let inventoryStatus = 'COMPLETED';
     let catalogReads = 0;
     let transactionCount = () => 0;
@@ -266,6 +267,10 @@ GRANT inventory_app TO inventory_test;`,
       }
       res.setHeader('content-type', 'application/json');
       if (req.url === `/api/v1/productos/${productId}/preparacion`) {
+        if (!preparationAvailable) {
+          res.writeHead(503).end();
+          return;
+        }
         res.end(
           JSON.stringify({
             product_id: productId,
@@ -355,7 +360,16 @@ GRANT inventory_app TO inventory_test;`,
       await send()
         .expect(422)
         .expect(({ body }) => expect(body.code).toBe('PRODUCTO_NO_BORRADOR'));
+
+      preparationAvailable = false;
+      await send()
+        .expect(422)
+        .expect(({ body }) => expect(body.code).toBe('PRODUCTO_NO_BORRADOR'));
       estado = 'BORRADOR';
+      await send()
+        .expect(503)
+        .expect(({ body }) => expect(body.code).toBe('SERVICIO_NO_DISPONIBLE'));
+      preparationAvailable = true;
 
       const outbox = vi.spyOn(app.get(OutboxService), 'stockChanged');
       outbox.mockRejectedValueOnce(new Error('Outbox de prueba no disponible'));

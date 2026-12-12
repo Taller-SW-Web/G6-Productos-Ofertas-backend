@@ -34,20 +34,33 @@ export class StockInitialCatalogService {
     authorization: string,
     correlationId: string,
   ): Promise<void> {
-    // Read the product last. Its status at this read is the validation point.
+    // Read the product last, even if preparation is unavailable.
     const preparation = await this.read(
       `/api/v1/productos/${productId}/preparacion`,
       authorization,
       correlationId,
-    );
+    ).catch((error: unknown) => {
+      if (
+        error instanceof ProblemDetailsException &&
+        error.problem.status === 503
+      )
+        return undefined;
+      throw error;
+    });
     const product = await this.read(
       `/api/v1/productos/administracion/${productId}`,
       authorization,
       correlationId,
     );
-    if (product.productId !== productId || preparation.product_id !== productId)
+    if (
+      product.productId !== productId ||
+      (preparation && preparation.product_id !== productId)
+    )
       throw unavailable(correlationId);
-    if (product.tieneVariantes === true || preparation.tiene_variantes === true)
+    if (
+      product.tieneVariantes === true ||
+      preparation?.tiene_variantes === true
+    )
       throw rejection(
         422,
         'SKU_NO_ELEGIBLE_STOCK_INICIAL',
@@ -56,7 +69,7 @@ export class StockInitialCatalogService {
       );
     if (
       product.tieneVariantes !== false ||
-      preparation.tiene_variantes !== false
+      (preparation && preparation.tiene_variantes !== false)
     )
       throw unavailable(correlationId);
     if (product.skuBase !== sku)
@@ -73,6 +86,7 @@ export class StockInitialCatalogService {
         'El producto debe estar en borrador',
         correlationId,
       );
+    if (!preparation) throw unavailable(correlationId);
     if (
       !preparation.inventario ||
       typeof preparation.inventario !== 'object' ||
