@@ -8,6 +8,9 @@ import { InventoryAdminController } from './inventory-admin.controller.js';
 import { StockInitialController } from './stock-initial/stock-initial.controller.js';
 import { StockInitialService } from './stock-initial/stock-initial.service.js';
 import { StockInitialCatalogService } from './stock-initial/stock-initial-catalog.service.js';
+import { ManualStockAdjustmentController } from './stock-adjustment/manual-stock-adjustment.controller.js';
+import { ManualStockAdjustmentService } from './stock-adjustment/manual-stock-adjustment.service.js';
+import { ManualStockAdjustmentCatalogService } from './stock-adjustment/manual-stock-adjustment-catalog.service.js';
 import { InventorySvcService } from './inventory-svc.service.js';
 import { DatabaseService } from './database/database.service.js';
 import { IdempotencyService } from './idempotency/idempotency.service.js';
@@ -71,12 +74,15 @@ import { OfflineReconciliationService } from './conciliacion/offline-reconciliat
     InventoryCouponEvidenceController,
     InventoryAdminController,
     StockInitialController,
+    ManualStockAdjustmentController,
   ],
   providers: [
     telemetryLifecycle,
     InventorySvcService,
     StockInitialService,
     StockInitialCatalogService,
+    ManualStockAdjustmentService,
+    ManualStockAdjustmentCatalogService,
     DatabaseService,
     IdempotencyService,
     KardexService,

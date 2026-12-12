@@ -185,33 +185,13 @@ export class AbsoluteStockAdjustmentService {
       const delta = input.target_on_hand - balance.on_hand;
       const nextVersion = balance.stock_version + (delta === 0 ? 0 : 1);
       if (delta !== 0) {
-        const affected = await this.stock.updateStock(
-          client,
-          input.sku,
-          input.location_id,
-          {
-            on_hand: input.target_on_hand,
-            stock_version: nextVersion,
-          },
-        );
-        if (affected !== 1) {
-          throw new Error(
-            'El ajuste absoluto no actualizó exactamente un saldo',
-          );
-        }
-        await this.kardex.recordMovement(client, {
-          sku_id: input.sku,
+        await this.commitStockDeltaInTransaction(client, {
+          sku: input.sku,
           location_id: input.location_id,
-          operation_type: 'AJUSTE_ABSOLUTO',
+          balance,
+          target_on_hand: input.target_on_hand,
+          next_version: nextVersion,
           operation_id: input.operation_id,
-          quantity: delta,
-          on_hand_before: balance.on_hand,
-          on_hand_after: input.target_on_hand,
-          reserved_before: balance.reserved,
-          reserved_after: balance.reserved,
-          blocked_before: balance.blocked,
-          blocked_after: balance.blocked,
-          stock_version: nextVersion,
           correlation_id: correlationId,
         });
       }
@@ -244,6 +224,59 @@ export class AbsoluteStockAdjustmentService {
       }
       return result;
     }
+  }
+
+  /**
+   * Shared transactional helper that updates stock_balance and records the
+   * signed AJUSTE_ABSOLUTO movement in Kardex. Caller owns locking, validation,
+   * operations persistence, and outbox publication.
+   */
+  async commitStockDeltaInTransaction(
+    client: IDatabaseClient,
+    params: {
+      sku: string;
+      location_id: string;
+      balance: {
+        on_hand: number;
+        reserved: number;
+        blocked: number;
+      };
+      target_on_hand: number;
+      next_version: number;
+      operation_id: string;
+      movement_id?: string;
+      correlation_id: string;
+    },
+  ): Promise<void> {
+    const delta = params.target_on_hand - params.balance.on_hand;
+    const affected = await this.stock.updateStock(
+      client,
+      params.sku,
+      params.location_id,
+      {
+        on_hand: params.target_on_hand,
+        stock_version: params.next_version,
+      },
+    );
+    if (affected !== 1) {
+      throw new Error('El ajuste absoluto no actualizó exactamente un saldo');
+    }
+    await this.kardex.recordMovement(client, {
+      ...(params.movement_id ? { id: params.movement_id } : {}),
+      sku_id: params.sku,
+      location_id: params.location_id,
+      operation_type: 'AJUSTE_ABSOLUTO',
+      operation_id: params.operation_id,
+      quantity: delta,
+      on_hand_before: params.balance.on_hand,
+      on_hand_after: params.target_on_hand,
+      reserved_before: params.balance.reserved,
+      reserved_after: params.balance.reserved,
+      blocked_before: params.balance.blocked,
+      blocked_after: params.balance.blocked,
+      stock_version: params.next_version,
+      correlation_id: params.correlation_id,
+    });
   }
 
   private validate(input: AbsoluteStockAdjustment): void {
