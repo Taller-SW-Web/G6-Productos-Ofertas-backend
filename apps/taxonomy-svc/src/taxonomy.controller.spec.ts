@@ -748,7 +748,8 @@ describe('listarCategorias y listarMarcas: seguridad HTTP contractual', () => {
     } finally {
       if (prevDir === undefined) delete process.env.TAXONOMY_LOGO_DIRECTORY;
       else process.env.TAXONOMY_LOGO_DIRECTORY = prevDir;
-      if (prevBase === undefined) delete process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL;
+      if (prevBase === undefined)
+        delete process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL;
       else process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL = prevBase;
     }
   });
