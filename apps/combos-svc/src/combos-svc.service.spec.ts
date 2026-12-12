@@ -1,7 +1,9 @@
+import { Logger } from '@nestjs/common';
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { vi } from 'vitest';
 import { ComboError, CombosSvcService } from './combos-svc.service.js';
+import { IntegrationFailure } from './integrations/catalog-sku-context.client.js';
 import type { CombosDatabase } from './persistence/combos.database.js';
 import type { CombosRepository } from './persistence/combos.repository.js';
 import type { CombosServiceIdentity } from './integrations/combos-service-identity.js';
@@ -274,5 +276,222 @@ describe('CombosSvcService validateReferences parallelization', () => {
       status: 404,
       code: 'COMBO_NO_ENCONTRADO',
     });
+  });
+
+  it('rechaza con 503 y traza stage=config cuando falta COMBOS_CATALOG_CONTEXT_AUTHORIZED o URLs (P0-COMBOS-503)', async () => {
+    delete process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED;
+    const errorSpy = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      const { service, repository } = makeService();
+      await expect(
+        service.create(
+          {
+            nombre: 'Combo Sin Autorizacion',
+            precioCombo: 150,
+            componentes: [
+              { sku: 'SKU-1', cantidad: 1 },
+              { sku: 'SKU-2', cantidad: 1 },
+            ],
+          },
+          '3d241431-5e0c-444d-9108-456c0fb041a9',
+        ),
+      ).rejects.toMatchObject({ status: 503, code: 'SERVICIO_NO_DISPONIBLE' });
+      expect(repository.create).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledOnce();
+      const logged = JSON.parse(String(errorSpy.mock.calls[0]?.[0])) as Record<
+        string,
+        unknown
+      >;
+      expect(logged).toEqual({
+        event: 'combos_dependency_unavailable',
+        stage: 'config',
+        dependency: 'COMBOS_CONFIG',
+        reason: 'CATALOG_CONTEXT_NOT_AUTHORIZED',
+        correlation_id: '3d241431-5e0c-444d-9108-456c0fb041a9',
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('traza stage=m2m_token en 503 cuando falla la emisión M2M sin filtrar credenciales', async () => {
+    const errorSpy = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      const repository = { create: vi.fn() } as unknown as CombosRepository;
+      const identity = {
+        authorization: vi.fn(async () => {
+          throw new IntegrationFailure('CATALOG', 'AUTH_UNAVAILABLE');
+        }),
+        invalidate: vi.fn(),
+      } as unknown as CombosServiceIdentity;
+      const service = new CombosSvcService(
+        {} as CombosDatabase,
+        repository,
+        identity,
+      );
+      await expect(
+        service.create(
+          {
+            nombre: 'Combo M2M Fail',
+            precioCombo: 150,
+            componentes: [
+              { sku: 'SKU-1', cantidad: 1 },
+              { sku: 'SKU-2', cantidad: 1 },
+            ],
+          },
+          'corr-m2m-fail',
+        ),
+      ).rejects.toMatchObject({ status: 503, code: 'SERVICIO_NO_DISPONIBLE' });
+      expect(errorSpy).toHaveBeenCalledOnce();
+      const rawLog = String(errorSpy.mock.calls[0]?.[0]);
+      expect(JSON.parse(rawLog)).toEqual({
+        event: 'combos_dependency_unavailable',
+        stage: 'm2m_token',
+        dependency: 'CATALOG',
+        reason: 'AUTH_UNAVAILABLE',
+        correlation_id: 'corr-m2m-fail',
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it.each([
+    [401, 'SERVICE_AUTHENTICATION_FAILED'],
+    [403, 'SERVICE_AUTHORIZATION_FAILED'],
+    [503, 'UNAVAILABLE'],
+  ])(
+    'traza stage=catalog para Catalog %i en 503',
+    async (statusCode, expectedReason) => {
+      catalogStatus = statusCode;
+      const errorSpy = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      try {
+        const { service, repository } = makeService();
+        await expect(
+          service.create(
+            {
+              nombre: 'Combo Catalog Fail',
+              precioCombo: 150,
+              componentes: [
+                { sku: 'SKU-1', cantidad: 1 },
+                { sku: 'SKU-2', cantidad: 1 },
+              ],
+            },
+            `corr-cat-${statusCode}`,
+          ),
+        ).rejects.toMatchObject({
+          status: 503,
+          code: 'SERVICIO_NO_DISPONIBLE',
+        });
+        expect(repository.create).not.toHaveBeenCalled();
+        expect(JSON.parse(String(errorSpy.mock.calls[0]?.[0]))).toEqual({
+          event: 'combos_dependency_unavailable',
+          stage: 'catalog',
+          dependency: 'CATALOG',
+          reason: expectedReason,
+          upstream_status: statusCode,
+          correlation_id: `corr-cat-${statusCode}`,
+        });
+      } finally {
+        errorSpy.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    [401, 'SERVICE_AUTH_REJECTED'],
+    [403, 'SERVICE_AUTH_REJECTED'],
+    [503, 'UNAVAILABLE'],
+  ])(
+    'traza stage=pricing para Pricing %i en 503',
+    async (statusCode, expectedReason) => {
+      pricingStatus = statusCode;
+      const errorSpy = vi
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      try {
+        const { service, repository } = makeService();
+        await expect(
+          service.create(
+            {
+              nombre: 'Combo Pricing Status Fail',
+              precioCombo: 150,
+              componentes: [
+                { sku: 'SKU-1', cantidad: 1 },
+                { sku: 'SKU-2', cantidad: 1 },
+              ],
+            },
+            `corr-pri-${statusCode}`,
+          ),
+        ).rejects.toMatchObject({
+          status: 503,
+          code: 'SERVICIO_NO_DISPONIBLE',
+        });
+        expect(repository.create).not.toHaveBeenCalled();
+        expect(JSON.parse(String(errorSpy.mock.calls[0]?.[0]))).toEqual({
+          event: 'combos_dependency_unavailable',
+          stage: 'pricing',
+          dependency: 'PRICING',
+          reason: expectedReason,
+          upstream_status: statusCode,
+          correlation_id: `corr-pri-${statusCode}`,
+        });
+      } finally {
+        errorSpy.mockRestore();
+      }
+    },
+  );
+
+  it('distingue configuración comercial de conectividad comprobada en readiness sin bloquear el arranque ni filtrar secretos', async () => {
+    const db = {
+      readyDetailed: vi.fn(async () => ({
+        available: true,
+        permissionsOk: true,
+      })),
+    } as unknown as CombosDatabase;
+    const service = new CombosSvcService(db, {} as CombosRepository);
+
+    delete process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED;
+    process.env.NODE_ENV = 'production';
+    process.env.G6_SECURITY_MODE = 'G7_AUTHENTICATED';
+    delete process.env.COMBOS_G7_TOKEN_URL;
+    delete process.env.COMBOS_G7_CLIENT_SECRET;
+
+    const misconfigured = await service.readiness('disabled');
+    expect(misconfigured).toEqual({
+      status: 'ok',
+      service: 'combos-svc',
+      dependencies: {
+        postgres: 'ok',
+        commercial_integration_config: 'misconfigured',
+        commercial_connectivity: 'not_probed',
+      },
+      commercial_integration_reasons: [
+        'CATALOG_CONTEXT_NOT_AUTHORIZED',
+        'MISSING_M2M_CREDENTIALS',
+      ],
+    });
+
+    process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED = 'true';
+    process.env.COMBOS_G7_TOKEN_URL = 'https://g7.example/api/v1/auth/token';
+    process.env.COMBOS_G7_CLIENT_SECRET = 'super-secret-fixture';
+    const configured = await service.readiness('disabled');
+    expect(configured).toEqual({
+      status: 'ok',
+      service: 'combos-svc',
+      dependencies: {
+        postgres: 'ok',
+        commercial_integration_config: 'configured',
+        commercial_connectivity: 'not_probed',
+      },
+    });
+    expect(JSON.stringify(misconfigured)).not.toContain('super-secret-fixture');
+    expect(JSON.stringify(configured)).not.toContain('super-secret-fixture');
   });
 });
