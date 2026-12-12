@@ -195,10 +195,7 @@ export class CombosSvcService {
     const commercial = evaluateCommercial
       ? this.commercialIntegrationDiagnostics()
       : undefined;
-    const ready =
-      postgresReady &&
-      (!brokerRequired || brokerReady) &&
-      (!commercial || commercial.ready);
+    const ready = postgresReady && (!brokerRequired || brokerReady);
     return {
       status: ready ? 'ok' : 'error',
       service: 'combos-svc',
@@ -214,7 +211,12 @@ export class CombosSvcService {
           ? { [brokerKey]: brokerReady ? 'ok' : 'error' }
           : {}),
         ...(commercial
-          ? { commercial_integration: commercial.ready ? 'ok' : 'error' }
+          ? {
+              commercial_integration_config: commercial.ready
+                ? 'configured'
+                : 'misconfigured',
+              commercial_connectivity: 'not_probed',
+            }
           : {}),
       },
       ...(commercial && !commercial.ready

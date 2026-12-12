@@ -442,7 +442,7 @@ describe('CombosSvcService validateReferences parallelization', () => {
     },
   );
 
-  it('reporta commercial_integration en readiness cuando la configuración comercial es incompleta en producción o parcial', async () => {
+  it('distingue configuración comercial de conectividad comprobada en readiness sin bloquear el arranque ni filtrar secretos', async () => {
     const db = {
       readyDetailed: vi.fn(async () => ({
         available: true,
@@ -457,13 +457,14 @@ describe('CombosSvcService validateReferences parallelization', () => {
     delete process.env.COMBOS_G7_TOKEN_URL;
     delete process.env.COMBOS_G7_CLIENT_SECRET;
 
-    const notReady = await service.readiness('disabled');
-    expect(notReady).toEqual({
-      status: 'error',
+    const misconfigured = await service.readiness('disabled');
+    expect(misconfigured).toEqual({
+      status: 'ok',
       service: 'combos-svc',
       dependencies: {
         postgres: 'ok',
-        commercial_integration: 'error',
+        commercial_integration_config: 'misconfigured',
+        commercial_connectivity: 'not_probed',
       },
       commercial_integration_reasons: [
         'CATALOG_CONTEXT_NOT_AUTHORIZED',
@@ -474,15 +475,17 @@ describe('CombosSvcService validateReferences parallelization', () => {
     process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED = 'true';
     process.env.COMBOS_G7_TOKEN_URL = 'https://g7.example/api/v1/auth/token';
     process.env.COMBOS_G7_CLIENT_SECRET = 'super-secret-fixture';
-    const ready = await service.readiness('disabled');
-    expect(ready).toEqual({
+    const configured = await service.readiness('disabled');
+    expect(configured).toEqual({
       status: 'ok',
       service: 'combos-svc',
       dependencies: {
         postgres: 'ok',
-        commercial_integration: 'ok',
+        commercial_integration_config: 'configured',
+        commercial_connectivity: 'not_probed',
       },
     });
-    expect(JSON.stringify(notReady)).not.toContain('super-secret-fixture');
+    expect(JSON.stringify(misconfigured)).not.toContain('super-secret-fixture');
+    expect(JSON.stringify(configured)).not.toContain('super-secret-fixture');
   });
 });
