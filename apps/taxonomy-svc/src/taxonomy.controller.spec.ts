@@ -716,6 +716,43 @@ describe('listarCategorias y listarMarcas: seguridad HTTP contractual', () => {
       .expect(422);
     expect(depth.body.code).toBe('PROFUNDIDAD_CATEGORIA_EXCEDIDA');
   });
+  it('crea marca sin logo (solo nombre) y responde 201 con logoUrl null', async () => {
+    const human =
+      'Bearer ' +
+      token({ tipo: 'acceso', sub: randomUUID(), roles: ['GESTOR_COMERCIAL'] });
+    const prevDir = process.env.TAXONOMY_LOGO_DIRECTORY;
+    const prevBase = process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL;
+    delete process.env.TAXONOMY_LOGO_DIRECTORY;
+    delete process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL;
+    brandWrite.crear.mockResolvedValueOnce({
+      estado: 'OK',
+      marca: {
+        marcaId: '11111111-1111-4111-8111-111111111111',
+        nombre: 'Marca sin logo',
+        estado: 'ACTIVO',
+        version: 0,
+        logoUrl: null,
+      },
+    });
+    try {
+      const res = await request(app.getHttpServer())
+        .post('/api/v1/marcas')
+        .set('Authorization', human)
+        .field('nombre', 'Marca sin logo')
+        .expect(201);
+      expect(brandWrite.crear).toHaveBeenCalledWith(
+        expect.objectContaining({ nombre: 'Marca sin logo' }),
+      );
+      expect(brandWrite.crear.mock.calls.at(-1)?.[0]?.logoUrl).toBeUndefined();
+      expect(res.body.logoUrl).toBeNull();
+    } finally {
+      if (prevDir === undefined) delete process.env.TAXONOMY_LOGO_DIRECTORY;
+      else process.env.TAXONOMY_LOGO_DIRECTORY = prevDir;
+      if (prevBase === undefined) delete process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL;
+      else process.env.TAXONOMY_LOGO_PUBLIC_BASE_URL = prevBase;
+    }
+  });
+
   it('crear y actualizar marcas requieren usuario y aceptan multipart', async () => {
     const human =
       'Bearer ' +
