@@ -25,7 +25,10 @@ function unavailable(correlationId: string): ProblemDetailsException {
   });
 }
 
-function notFound(title: string, correlationId: string): ProblemDetailsException {
+function notFound(
+  title: string,
+  correlationId: string,
+): ProblemDetailsException {
   return new ProblemDetailsException({
     type: '/errores/sku-no-encontrado',
     title,
