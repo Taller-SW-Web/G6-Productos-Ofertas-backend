@@ -131,10 +131,15 @@ export class UserAuthGuard implements CanActivate {
 
     if (requiredCapability) {
       const granted =
+        requiredCapability !== INVENTORY_CAPABILITIES.STOCK_INICIAL_REGISTRAR &&
         (process.env.G6_SECURITY_MODE ?? 'G7_AUTHENTICATED') ===
-        'SIMULATED_AUTH'
+          'SIMULATED_AUTH'
           ? this.collectCapabilities(payload)
-          : this.localTransferCapabilities(payload.sub ?? '', correlationId);
+          : this.localCapabilities(
+              payload.sub ?? '',
+              requiredCapability,
+              correlationId,
+            );
       if (!granted.has(requiredCapability)) {
         throw ProblemDetailsException.scopeInsuficiente(
           `Capacidad insuficiente. Se requiere '${requiredCapability}'`,
@@ -148,13 +153,25 @@ export class UserAuthGuard implements CanActivate {
     return true;
   }
 
-  private localTransferCapabilities(
+  private localCapabilities(
     subject: string,
+    requiredCapability: string,
     correlationId?: string,
   ): Set<string> {
-    const raw = process.env.INVENTORY_G7_TRANSFER_GRANTS;
+    const isStockInitial =
+      requiredCapability === INVENTORY_CAPABILITIES.STOCK_INICIAL_REGISTRAR;
+    const raw = isStockInitial
+      ? process.env.INVENTORY_G7_STOCK_INITIAL_GRANTS
+      : process.env.INVENTORY_G7_TRANSFER_GRANTS;
     if (!raw?.trim()) return new Set();
-    const allowed = new Set<string>(Object.values(INVENTORY_CAPABILITIES));
+    const allowed = new Set<string>(
+      isStockInitial
+        ? [INVENTORY_CAPABILITIES.STOCK_INICIAL_REGISTRAR]
+        : [
+            INVENTORY_CAPABILITIES.TRASLADOS_LEER,
+            INVENTORY_CAPABILITIES.TRASLADOS_RECIBIR,
+          ],
+    );
     const uuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     try {

@@ -18,6 +18,7 @@ export class DrizzleKardexRepository implements IKardexRepository {
     const db = client?.drizzle ?? this.databaseService.getDrizzle();
     if (db) {
       await db.insert(schema.kardex).values({
+        id: movement.id,
         sku_id: movement.sku_id,
         location_id: movement.location_id,
         operation_type: movement.operation_type as any,
@@ -41,12 +42,12 @@ export class DrizzleKardexRepository implements IKardexRepository {
         sku_id, location_id, operation_type, operation_id, reservation_id,
         quantity, on_hand_before, on_hand_after,
         reserved_before, reserved_after, blocked_before, blocked_after,
-        stock_version, correlation_id
+        stock_version, correlation_id, id
       ) VALUES (
         $1, $2, $3, $4, $5,
         $6, $7, $8,
         $9, $10, $11, $12,
-        $13, $14
+        $13, $14, COALESCE($15::uuid, gen_random_uuid())
       )
     `;
     await client.query(sql, [
@@ -64,6 +65,7 @@ export class DrizzleKardexRepository implements IKardexRepository {
       movement.blocked_after,
       movement.stock_version,
       movement.correlation_id ?? null,
+      movement.id ?? null,
     ]);
   }
 }

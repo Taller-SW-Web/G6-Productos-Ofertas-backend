@@ -34,6 +34,7 @@ export const operationTypeEnum = inventorySchema.enum('operation_type', [
   'CONCILIACION_OFFLINE',
   'RECEPCION_TRASLADO',
   'INICIALIZACION_SKU',
+  'ENTRADA_INICIAL_MANUAL',
 ]);
 
 export const operationStatusEnum = inventorySchema.enum('operation_status', [

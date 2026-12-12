@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -49,6 +50,7 @@ describe('inventory-svc H5 + H01/H02 PostgreSQL 17 descartable', () => {
   const dockerLabel = `inventory.h5.pg.run=${runId}`;
   const pgContainer = `inventory-h5-pg-${runId}`;
   let pgUrl = '';
+  const nativeTestUrl = process.env.G6_INVENTORY_TEST_PG_URL;
 
   function docker(args: string[], input?: string): string {
     return execFileSync('docker', args, {
@@ -60,6 +62,7 @@ describe('inventory-svc H5 + H01/H02 PostgreSQL 17 descartable', () => {
   }
 
   function cleanupContainer(): void {
+    if (nativeTestUrl) return;
     try {
       const labels = JSON.parse(
         docker(['inspect', '--format', '{{json .Config.Labels}}', pgContainer]),
@@ -72,37 +75,81 @@ describe('inventory-svc H5 + H01/H02 PostgreSQL 17 descartable', () => {
     }
   }
 
+  function psql(user: string, sql: string): void {
+    if (nativeTestUrl) {
+      const url = new URL(nativeTestUrl);
+      url.username = user;
+      execFileSync('psql', [url.toString(), '-v', 'ON_ERROR_STOP=1'], {
+        input: sql,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      return;
+    }
+    docker(
+      [
+        'exec',
+        '-i',
+        pgContainer,
+        'psql',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-U',
+        user,
+        '-d',
+        'inventory_it',
+      ],
+      sql,
+    );
+  }
+
   beforeAll(async () => {
     const password = randomBytes(24).toString('hex');
     try {
-      docker([
-        'run',
-        '-d',
-        '--name',
-        pgContainer,
-        '--label',
-        dockerLabel,
-        '-p',
-        '127.0.0.1::5432',
-        '-e',
-        'POSTGRES_USER=inventory_test',
-        '-e',
-        `POSTGRES_PASSWORD=${password}`,
-        '-e',
-        'POSTGRES_DB=inventory_it',
-        'postgres:17-alpine',
-      ]);
-      const pgPort = docker(['port', pgContainer, '5432/tcp'])
-        .split(':')
-        .at(-1);
-      if (!pgPort)
-        throw new Error('Docker no asignó puerto loopback a PostgreSQL.');
-      pgUrl = `postgresql://inventory_test:${password}@127.0.0.1:${pgPort}/inventory_it?sslmode=disable`;
+      if (nativeTestUrl) {
+        const url = new URL(nativeTestUrl);
+        if (
+          url.protocol !== 'postgresql:' ||
+          url.hostname !== '127.0.0.1' ||
+          url.pathname !== '/inventory_it' ||
+          url.username !== 'inventory_test' ||
+          !url.port
+        ) {
+          throw new Error(
+            'G6_INVENTORY_TEST_PG_URL debe apuntar a una instancia desechable local inventory_it.',
+          );
+        }
+        pgUrl = nativeTestUrl;
+      } else {
+        docker([
+          'run',
+          '-d',
+          '--name',
+          pgContainer,
+          '--label',
+          dockerLabel,
+          '-p',
+          '127.0.0.1::5432',
+          '-e',
+          'POSTGRES_USER=inventory_test',
+          '-e',
+          `POSTGRES_PASSWORD=${password}`,
+          '-e',
+          'POSTGRES_DB=inventory_it',
+          'postgres:17-alpine',
+        ]);
+        const pgPort = docker(['port', pgContainer, '5432/tcp'])
+          .split(':')
+          .at(-1);
+        if (!pgPort)
+          throw new Error('Docker no asignó puerto loopback a PostgreSQL.');
+        pgUrl = `postgresql://inventory_test:${password}@127.0.0.1:${pgPort}/inventory_it?sslmode=disable`;
 
-      await waitForContainer(
-        pgContainer,
-        'pg_isready -h 127.0.0.1 -U inventory_test -d inventory_it',
-      );
+        await waitForContainer(
+          pgContainer,
+          'pg_isready -h 127.0.0.1 -U inventory_test -d inventory_it',
+        );
+      }
 
       const docsRoot = process.env.G6_DOCS_ROOT
         ? pathToFileURL(
@@ -134,27 +181,19 @@ describe('inventory-svc H5 + H01/H02 PostgreSQL 17 descartable', () => {
         ),
         'utf8',
       );
-
-      const psql = (user: string, sqlInput: string) =>
-        docker(
-          [
-            'exec',
-            '-i',
-            pgContainer,
-            'psql',
-            '-v',
-            'ON_ERROR_STOP=1',
-            '-U',
-            user,
-            '-d',
-            'inventory_it',
-          ],
-          sqlInput,
-        );
+      const manualInitialStockMigration = await readFile(
+        new URL(
+          '../migrations/20261212_0003_entrada_inicial_manual.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      );
 
       psql('inventory_test', initial);
       psql('inventory_test', `BEGIN;\n${incremental}\nCOMMIT;`);
       psql('inventory_test', inventoryCandidateMigration);
+      psql('inventory_test', manualInitialStockMigration);
+      psql('inventory_test', manualInitialStockMigration);
       psql(
         'inventory_test',
         `DO $$
@@ -190,6 +229,316 @@ GRANT inventory_app TO inventory_test;`,
     cleanupContainer();
   }, 60_000);
 
+  it('stock inicial manual G6: valida Catálogo, permiso, idempotencia y concurrencia en PostgreSQL', async () => {
+    const {
+      rows: [lurin],
+    } = await database.query<{ id: string }>(
+      "INSERT INTO inventory.locations(code, name, type, active) VALUES ('ALM-LURIN', 'Lurín prueba', 'ALMACEN', true) RETURNING id",
+    );
+    const actor = randomUUID();
+    const productId = randomUUID();
+    const sku = 'STOCK-INICIAL-G6';
+    let catalogSku = sku;
+    let estado = 'BORRADOR';
+    let preparationAvailable = true;
+    let inventoryStatus = 'COMPLETED';
+    let catalogReads = 0;
+    let transactionCount = () => 0;
+    const transactionsAtCatalogRead: number[] = [];
+    let onProductRead: (() => void) | undefined;
+    const token = (sub: string) =>
+      createCryptographicJwt({
+        tipo: 'acceso',
+        sub,
+        roles: ['GESTOR_COMERCIAL'],
+        scope: '',
+        includeAudience: false,
+      });
+    const managerToken = token(actor);
+    const catalog = createServer((req, res) => {
+      catalogReads++;
+      transactionsAtCatalogRead.push(transactionCount());
+      if (
+        req.method !== 'GET' ||
+        req.headers.authorization !== `Bearer ${managerToken}`
+      ) {
+        res.writeHead(403).end();
+        return;
+      }
+      res.setHeader('content-type', 'application/json');
+      if (req.url === `/api/v1/productos/${productId}/preparacion`) {
+        if (!preparationAvailable) {
+          res.writeHead(503).end();
+          return;
+        }
+        res.end(
+          JSON.stringify({
+            product_id: productId,
+            tiene_variantes: false,
+            inventario: { status: inventoryStatus },
+          }),
+        );
+      } else if (req.url === `/api/v1/productos/administracion/${productId}`) {
+        res.end(
+          JSON.stringify({
+            productId,
+            skuBase: catalogSku,
+            tieneVariantes: false,
+            estado,
+          }),
+        );
+        onProductRead?.();
+      } else {
+        res.writeHead(404).end();
+      }
+    });
+    await new Promise<void>((resolve) =>
+      catalog.listen(0, '127.0.0.1', resolve),
+    );
+    const address = catalog.address();
+    if (!address || typeof address === 'string')
+      throw new Error('Catálogo de prueba no inició');
+    vi.stubEnv('INVENTORY_CATALOG_ORIGIN', `http://127.0.0.1:${address.port}`);
+    vi.stubEnv('G7_JWT_ISSUER', TEST_ISSUER);
+    vi.stubEnv(
+      'INVENTORY_G7_STOCK_INITIAL_GRANTS',
+      JSON.stringify({ [actor]: ['INVENTARIO_STOCK_INICIAL_REGISTRAR'] }),
+    );
+    InventoryAuthGuard.setTrustedPublicKey(TEST_PUBLIC_KEY);
+    let app: INestApplication | undefined;
+    try {
+      const module = await Test.createTestingModule({
+        imports: [InventorySvcModule],
+      })
+        .overrideProvider(InventoryWorkersService)
+        .useValue({})
+        .compile();
+      app = module.createNestApplication();
+      app.useGlobalFilters(new ProblemDetailsFilter());
+      await app.listen(0, '127.0.0.1');
+      const transaction = vi.spyOn(app.get(DatabaseService), 'transaction');
+      transactionCount = () => transaction.mock.calls.length;
+      const client = request(await app.getUrl());
+      const payload = {
+        operation_id: randomUUID(),
+        product_id: productId,
+        sku,
+        quantity: 10,
+        source_ref: 'Acta inicial G6',
+      };
+      const send = (
+        body = payload,
+        bearer = managerToken,
+        key = body.operation_id,
+      ) =>
+        client
+          .post('/api/v1/inventario/administracion/stock-inicial')
+          .auth(bearer, { type: 'bearer' })
+          .set('Idempotency-Key', key)
+          .send(body);
+      await send(payload, token(randomUUID())).expect(403);
+      await send(payload, managerToken, randomUUID()).expect(400);
+      await send({ ...payload, quantity: 0 }).expect(400);
+      await send({ ...payload, product_id: randomUUID() })
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe('SKU_NO_ENCONTRADO'));
+      await send({ ...payload, sku: 'NO-EXISTE' })
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe('SKU_NO_ENCONTRADO'));
+      inventoryStatus = 'PENDING';
+      const readsBeforeValidation = catalogReads;
+      const transactionsBeforeValidation = transactionCount();
+      await send()
+        .expect(422)
+        .expect(({ body }) => expect(body.code).toBe('SKU_NO_PREPARADO'));
+      expect(transactionsAtCatalogRead.slice(readsBeforeValidation)).toEqual([
+        transactionsBeforeValidation,
+        transactionsBeforeValidation,
+      ]);
+      inventoryStatus = 'COMPLETED';
+      estado = 'ACTIVO';
+      await send()
+        .expect(422)
+        .expect(({ body }) => expect(body.code).toBe('PRODUCTO_NO_BORRADOR'));
+
+      preparationAvailable = false;
+      await send()
+        .expect(422)
+        .expect(({ body }) => expect(body.code).toBe('PRODUCTO_NO_BORRADOR'));
+      estado = 'BORRADOR';
+      await send()
+        .expect(503)
+        .expect(({ body }) => expect(body.code).toBe('SERVICIO_NO_DISPONIBLE'));
+      preparationAvailable = true;
+
+      const outbox = vi.spyOn(app.get(OutboxService), 'stockChanged');
+      outbox.mockRejectedValueOnce(new Error('Outbox de prueba no disponible'));
+      try {
+        await send().expect(500);
+      } finally {
+        outbox.mockRestore();
+      }
+      expect(
+        (
+          await database.query(
+            'SELECT sku_id FROM inventory.stock_balance WHERE sku_id = $1',
+            [sku],
+          )
+        ).rowCount,
+      ).toBe(0);
+
+      const competitor = { ...payload, operation_id: randomUUID() };
+      const results = await Promise.all([send(), send(competitor)]);
+      expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+      const success = results.find((result) => result.status === 200)!;
+      const successfulInput =
+        success.body.operation_id === payload.operation_id
+          ? payload
+          : competitor;
+      expect(success.body).toMatchObject({
+        sku,
+        movement_id: expect.any(String),
+        source_ref: payload.source_ref,
+        location_id: lurin.id,
+        on_hand: 10,
+        reserved: 0,
+        blocked: 0,
+        available: 10,
+        stock_version: 1,
+      });
+      expect(results.find((result) => result.status === 409)?.body.code).toBe(
+        'STOCK_INICIAL_YA_REGISTRADO',
+      );
+
+      estado = 'ACTIVO';
+      const readsBeforeReplay = catalogReads;
+      const replays = await Promise.all([
+        send(successfulInput).expect(200),
+        send(successfulInput).expect(200),
+      ]);
+      expect(replays.map((replay) => replay.body)).toEqual([
+        success.body,
+        success.body,
+      ]);
+      await send({ ...successfulInput, source_ref: 'Otra entrada' }).expect(
+        409,
+      );
+      expect(catalogReads).toBe(readsBeforeReplay);
+      expect(
+        (
+          await database.query(
+            'SELECT * FROM inventory.kardex WHERE sku_id = $1',
+            [sku],
+          )
+        ).rows,
+      ).toMatchObject([
+        {
+          id: success.body.movement_id,
+          operation_type: 'ENTRADA_INICIAL_MANUAL',
+          quantity: 10,
+          on_hand_before: 0,
+          on_hand_after: 10,
+        },
+      ]);
+      expect(
+        (
+          await database.query(
+            'SELECT * FROM inventory.outbox WHERE aggregate_id = $1',
+            [sku],
+          )
+        ).rows,
+      ).toMatchObject([{ event_type: 'inventory.stock.changed' }]);
+      expect(
+        (
+          await database.query(
+            'SELECT client_id, operation_type, request_payload, result_payload FROM inventory.inventory_operations WHERE operation_id = $1',
+            [successfulInput.operation_id],
+          )
+        ).rows,
+      ).toMatchObject([
+        {
+          client_id: actor,
+          operation_type: 'ENTRADA_INICIAL_MANUAL',
+          request_payload: { source_ref: payload.source_ref },
+          result_payload: success.body,
+        },
+      ]);
+
+      await database.query(
+        'UPDATE inventory.stock_balance SET on_hand = 0, stock_version = 0 WHERE sku_id = $1',
+        [sku],
+      );
+      estado = 'BORRADOR';
+      const blocked = await send({
+        ...payload,
+        operation_id: randomUUID(),
+      }).expect(409);
+      expect(blocked.body.code).toBe('STOCK_INICIAL_YA_REGISTRADO');
+      expect(
+        (
+          await database.query(
+            'SELECT on_hand FROM inventory.stock_balance WHERE sku_id = $1',
+            [sku],
+          )
+        ).rows,
+      ).toEqual([{ on_hand: 0 }]);
+
+      catalogSku = 'STOCK-INICIAL-REPLAY-G6';
+      const inFlightPayload = {
+        ...payload,
+        sku: catalogSku,
+        operation_id: randomUUID(),
+      };
+      const writing = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const activeRead = Promise.withResolvers<void>();
+      const outboxService = app.get(OutboxService);
+      const stockChanged = outboxService.stockChanged.bind(outboxService);
+      const pausedOutbox = vi.spyOn(outboxService, 'stockChanged');
+      pausedOutbox.mockImplementationOnce(async (...args) => {
+        writing.resolve();
+        await finish.promise;
+        return stockChanged(...args);
+      });
+      try {
+        const first = send(inFlightPayload)
+          .expect(200)
+          .then((response) => response);
+        await Promise.race([
+          writing.promise,
+          first.then(() => {
+            throw new Error('El primer intento no alcanzó el Outbox');
+          }),
+        ]);
+        estado = 'ACTIVO';
+        onProductRead = activeRead.resolve;
+        const retry = send(inFlightPayload)
+          .expect(200)
+          .then((response) => response);
+        await Promise.race([
+          activeRead.promise,
+          retry.then(() => {
+            throw new Error('El reintento no consultó Catálogo');
+          }),
+        ]);
+        finish.resolve();
+        const [originalResult, replayedResult] = await Promise.all([
+          first,
+          retry,
+        ]);
+        expect(replayedResult.body).toEqual(originalResult.body);
+      } finally {
+        finish.resolve();
+        pausedOutbox.mockRestore();
+      }
+    } finally {
+      await app?.close();
+      await new Promise<void>((resolve) => catalog.close(() => resolve()));
+      InventoryAuthGuard.setTrustedPublicKey(null);
+      vi.unstubAllEnvs();
+    }
+  }, 45_000);
+
   describe('Azure Service Bus H5 — outbox_delivery y Store con PostgreSQL desechable', () => {
     const deliveryStore = new InventoryDeliveryStore(database);
 
@@ -212,19 +561,8 @@ GRANT inventory_app TO inventory_test;`,
 
     it('R10 se rechaza con el check físico anterior y se registra tras la migración incremental repetible', async () => {
       const eventId = randomUUID();
-      docker(
-        [
-          'exec',
-          '-i',
-          pgContainer,
-          'psql',
-          '-v',
-          'ON_ERROR_STOP=1',
-          '-U',
-          'inventory_test',
-          '-d',
-          'inventory_it',
-        ],
+      psql(
+        'inventory_test',
         `ALTER TABLE inventory.outbox_delivery DROP CONSTRAINT ck_inventory_delivery_route;
          ALTER TABLE inventory.outbox_delivery ADD CONSTRAINT ck_inventory_delivery_route CHECK (
            route_version = 1 AND transport = 'AZURE_SERVICE_BUS' AND
@@ -253,21 +591,7 @@ GRANT inventory_app TO inventory_test;`,
         'utf8',
       );
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        docker(
-          [
-            'exec',
-            '-i',
-            pgContainer,
-            'psql',
-            '-v',
-            'ON_ERROR_STOP=1',
-            '-U',
-            'po_inventory_owner',
-            '-d',
-            'inventory_it',
-          ],
-          migration,
-        );
+        psql('po_inventory_owner', migration);
       }
       await database.query(
         `INSERT INTO inventory.outbox_delivery (message_id, destination)

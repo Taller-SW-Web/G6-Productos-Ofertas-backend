@@ -123,6 +123,73 @@ export const H6_ROUTES: readonly ContractRoute[] = [
       },
     },
   },
+  {
+    method: 'POST',
+    path: '/api/v1/inventario/administracion/stock-inicial',
+    operationId: 'registrarStockInicial',
+    service: 'inventory-svc',
+    security: ['userBearer'],
+    role: 'GESTOR_COMERCIAL',
+    introspection: false,
+    headers: [
+      { name: 'x-correlation-id', required: false },
+      { name: 'idempotency-key', required: true, minLength: 36, maxLength: 36 },
+    ],
+    requestTypes: ['application/json'],
+    responses: {
+      '200': { types: ['application/json'], codes: [], headers: [] },
+      '400': {
+        types: ['application/problem+json'],
+        codes: ['VALIDACION'],
+        headers: [],
+      },
+      '401': {
+        types: ['application/problem+json'],
+        codes: ['TOKEN_INVALIDO'],
+        headers: [],
+      },
+      '403': {
+        types: ['application/problem+json'],
+        codes: ['SCOPE_INSUFICIENTE'],
+        headers: [],
+      },
+      '409': {
+        types: ['application/problem+json'],
+        codes: ['IDEMPOTENCY_CONFLICT', 'STOCK_INICIAL_YA_REGISTRADO'],
+        headers: [],
+      },
+      '404': {
+        types: ['application/problem+json'],
+        codes: ['SKU_NO_ENCONTRADO'],
+        headers: [],
+      },
+      '422': {
+        types: ['application/problem+json'],
+        codes: [
+          'PRODUCTO_NO_BORRADOR',
+          'SKU_NO_PREPARADO',
+          'SKU_NO_ELEGIBLE_STOCK_INICIAL',
+          'UBICACION_NO_ENCONTRADA',
+        ],
+        headers: [],
+      },
+      '429': {
+        types: ['application/problem+json'],
+        codes: ['RATE_LIMIT_EXCEDIDO'],
+        headers: [],
+      },
+      '500': {
+        types: ['application/problem+json'],
+        codes: ['ERROR_INTERNO'],
+        headers: [],
+      },
+      '503': {
+        types: ['application/problem+json'],
+        codes: ['SERVICIO_NO_DISPONIBLE'],
+        headers: [],
+      },
+    },
+  },
 ];
 
 /** Extensiones de códigos Problem H6 aplicadas en runtime sin alterar CONTRACT_ROUTES H5 congelado. */
