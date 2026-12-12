@@ -1,8 +1,18 @@
 import { createServer } from 'node:http';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import type { Request } from 'express';
 import { HttpAdminReferences } from './admin-references-http.js';
 import type { InternalHttpOptions } from './internal-http.js';
+import {
+  ADMIN_REFERENCE_BASE_TIMEOUT_MS,
+  ADMIN_REFERENCE_MAX_TIMEOUT_MS,
+  adminReferenceDeadlineMs,
+  type AdminReferences,
+} from '../../domain/admin-references.js';
 import { CommercialDependencyError } from '../../domain/commercial-context.js';
+import { PromotionsWriteService } from '../../http/write-service.js';
+import type { PromotionsPersistence } from '../persistence/promotions-persistence.js';
 
 async function fixture(
   work: (client: HttpAdminReferences, calls: string[]) => Promise<void>,
@@ -23,6 +33,8 @@ async function fixture(
         ? 'Bearer synthetic-own-service-token'
         : undefined,
     );
+    const productMatch = path.match(/^\/api\/v1\/productos\/([^/?]+)/);
+    const productId = productMatch ? decodeURIComponent(productMatch[1]) : 'P';
     const raw = path.includes('/skus/')
       ? {
           sku: '0001',
@@ -34,9 +46,9 @@ async function fixture(
       : path.includes('/categorias/')
         ? { categoriaId: 'C', nombre: 'Category', estado: 'ACTIVO', version: 1 }
         : {
-            product_id: 'P',
-            name: 'P',
-            slug: 'p',
+            product_id: productId,
+            name: productId,
+            slug: productId.toLowerCase(),
             categoria_id: 'C',
             marca_id: 'M',
             tipo_producto_id: 'T',
@@ -47,6 +59,7 @@ async function fixture(
           };
     const value = change(path, raw);
     const send = () => {
+      if (res.writableEnded || res.destroyed) return;
       res.writeHead(value.status ?? 200, {
         'content-type': 'application/json',
       });
@@ -253,5 +266,136 @@ describe('Authoritative HTTP admin references #74', () => {
           ? { status: 503, body: { code: 'SERVICIO_NO_DISPONIBLE' } }
           : { body, delayMs: 3500 },
     );
+  });
+  it('scales admin reference deadline with batch size and caps at 30s', () => {
+    expect(
+      adminReferenceDeadlineMs({ products: ['P1'], skus: [], categories: [] }),
+    ).toBe(ADMIN_REFERENCE_BASE_TIMEOUT_MS);
+    const sixty = Array.from({ length: 60 }, (_, i) => `P-${i + 1}`);
+    expect(
+      adminReferenceDeadlineMs({
+        products: [...sixty, 'P-1'],
+        skus: [],
+        categories: [],
+      }),
+    ).toBe(8_500);
+    expect(
+      adminReferenceDeadlineMs({
+        products: Array.from({ length: 300 }, (_, i) => `P-${i + 1}`),
+        skus: [],
+        categories: [],
+      }),
+    ).toBe(ADMIN_REFERENCE_MAX_TIMEOUT_MS);
+  });
+  it('verifies 60 products concurrently within the scaled deadline', async () => {
+    const productIds = Array.from({ length: 60 }, (_, i) => `PROD-${i + 1}`);
+    await fixture(
+      async (client, calls) => {
+        const started = performance.now();
+        const result = await client.verify(
+          { products: productIds, skus: [], categories: [] },
+          new AbortController().signal,
+        );
+        const elapsed = performance.now() - started;
+        expect(result.products.size).toBe(60);
+        expect(calls).toHaveLength(60);
+        // Sequential 60 * 50 ms = 3000 ms; concurrency 12 completes well under 1.5s.
+        expect(elapsed).toBeLessThan(1_500);
+      },
+      (_path, body) => ({ body, delayMs: 50 }),
+    );
+  });
+  it('allows PromotionsWriteService to complete a 60-product creation beyond the old 2.5s cap', async () => {
+    vi.useFakeTimers();
+    try {
+      const productIds = Array.from({ length: 60 }, (_, i) => `PROD-${i + 1}`);
+      const promoId = randomUUID();
+      const now = '2026-12-12T15:00:00.000Z';
+      const createdRow = {
+        id: promoId,
+        name: '10 % en todo el catálogo',
+        discountType: 'PORCENTAJE',
+        discountValue: '10',
+        modality: 'CUPON',
+        state: 'ACTIVO',
+        validFrom: now,
+        validUntil: '2027-01-01T05:00:00.000Z',
+        priority: 1,
+        enabledChannels: ['MARKETPLACE', 'CHATBOT', 'RETAIL', 'VENTAS'],
+        firstActivatedAt: now,
+        createdAt: now,
+        updatedAt: now,
+        scopes: productIds.map((productId) => ({ productId, sku: null })),
+        policy: {
+          pricingOffer: true,
+          automaticPromotion: true,
+          coupon: true,
+        },
+        hasCoupons: false,
+        hasCouponUses: false,
+      };
+      const persistence = {
+        read: vi.fn(),
+        transaction: vi.fn(async (work) =>
+          work({
+            promotions: {
+              create: vi.fn(async () => ({ id: promoId })),
+            },
+            queries: {
+              promotion: vi.fn(async () => createdRow),
+            },
+          }),
+        ),
+      } as unknown as PromotionsPersistence;
+      const references: AdminReferences = {
+        verify: (req, signal) =>
+          new Promise((resolve, reject) => {
+            const onAbort = () => reject(new Error('ABORTED'));
+            signal.addEventListener('abort', onAbort, { once: true });
+            // 3500 ms exceeds the old hardcoded 2500 ms cap but fits the scaled deadline.
+            setTimeout(() => {
+              signal.removeEventListener('abort', onAbort);
+              resolve({
+                products: new Set(req.products),
+                skus: new Set(req.skus),
+                categories: new Set(req.categories),
+              });
+            }, 3_500);
+          }),
+      };
+      const service = new PromotionsWriteService(persistence, references);
+      const req = {
+        params: {},
+        header: () => randomUUID(),
+        body: {
+          nombre: '10 % en todo el catálogo',
+          tipoDescuento: 'PORCENTAJE',
+          valor: 10,
+          modalidad: 'CUPON',
+          estado: 'ACTIVO',
+          validFrom: now,
+          validUntil: '2027-01-01T05:00:00.000Z',
+          prioridad: 1,
+          canalesHabilitados: ['MARKETPLACE', 'CHATBOT', 'RETAIL', 'VENTAS'],
+          alcance: { productIds, skus: [] },
+          politicaCombinacion: {
+            ofertaPricing: true,
+            promocionAutomatica: true,
+            cupon: true,
+          },
+        },
+      } as unknown as Request;
+
+      const pending = service.execute('crearPromocion', req);
+      await vi.advanceTimersByTimeAsync(3_600);
+      const result = (await pending) as {
+        promotionId: string;
+        alcance: { productIds: string[] };
+      };
+      expect(result.promotionId).toBe(promoId);
+      expect(result.alcance.productIds).toHaveLength(60);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

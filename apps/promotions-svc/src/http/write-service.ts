@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import {
   ADMIN_REFERENCES,
+  adminReferenceDeadlineMs,
   type AdminReferences,
   type AdminReferenceRequest,
   type ActiveAdminReferences,
@@ -255,6 +256,7 @@ export class PromotionsWriteService {
   ): Promise<ActiveAdminReferences> {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadlineMs = adminReferenceDeadlineMs(request);
     try {
       return await Promise.race([
         this.references.verify(request, controller.signal),
@@ -262,7 +264,7 @@ export class PromotionsWriteService {
           timer = setTimeout(() => {
             controller.abort();
             reject(new Error('REFERENCE_TIMEOUT'));
-          }, 2500);
+          }, deadlineMs);
         }),
       ]);
     } catch {
