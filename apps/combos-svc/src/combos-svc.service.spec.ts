@@ -385,7 +385,10 @@ describe('CombosSvcService validateReferences parallelization', () => {
             },
             `corr-cat-${statusCode}`,
           ),
-        ).rejects.toMatchObject({ status: 503, code: 'SERVICIO_NO_DISPONIBLE' });
+        ).rejects.toMatchObject({
+          status: 503,
+          code: 'SERVICIO_NO_DISPONIBLE',
+        });
         expect(repository.create).not.toHaveBeenCalled();
         expect(JSON.parse(String(errorSpy.mock.calls[0]?.[0]))).toEqual({
           event: 'combos_dependency_unavailable',
@@ -426,7 +429,10 @@ describe('CombosSvcService validateReferences parallelization', () => {
             },
             `corr-pri-${statusCode}`,
           ),
-        ).rejects.toMatchObject({ status: 503, code: 'SERVICIO_NO_DISPONIBLE' });
+        ).rejects.toMatchObject({
+          status: 503,
+          code: 'SERVICIO_NO_DISPONIBLE',
+        });
         expect(repository.create).not.toHaveBeenCalled();
         expect(JSON.parse(String(errorSpy.mock.calls[0]?.[0]))).toEqual({
           event: 'combos_dependency_unavailable',

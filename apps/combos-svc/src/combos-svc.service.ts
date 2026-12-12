@@ -97,7 +97,9 @@ export class CombosSvcService {
         stage,
         dependency,
         reason,
-        ...(upstreamStatus === undefined ? {} : { upstream_status: upstreamStatus }),
+        ...(upstreamStatus === undefined
+          ? {}
+          : { upstream_status: upstreamStatus }),
         correlation_id: correlationId,
       }),
     );
@@ -189,8 +191,8 @@ export class CombosSvcService {
       process.env.NODE_ENV === 'production' ||
       Boolean(
         process.env.COMBOS_CATALOG_URL?.trim() ||
-          process.env.COMBOS_PRICING_URL?.trim() ||
-          process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== undefined,
+        process.env.COMBOS_PRICING_URL?.trim() ||
+        process.env.COMBOS_CATALOG_CONTEXT_AUTHORIZED !== undefined,
       );
     const commercial = evaluateCommercial
       ? this.commercialIntegrationDiagnostics()
