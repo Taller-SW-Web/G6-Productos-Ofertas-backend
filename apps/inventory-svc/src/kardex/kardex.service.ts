@@ -4,6 +4,7 @@ import { KARDEX_REPOSITORY } from '../repositories/interfaces/repository.tokens.
 import type { IKardexRepository } from '../repositories/interfaces/kardex.repository.interface.js';
 
 export interface KardexEntry {
+  id?: string;
   sku_id: string;
   location_id: string;
   operation_type:
@@ -17,7 +18,8 @@ export interface KardexEntry {
     | 'REINTEGRO'
     | 'CONCILIACION_OFFLINE'
     | 'RECEPCION_TRASLADO'
-    | 'INICIALIZACION_SKU';
+    | 'INICIALIZACION_SKU'
+    | 'ENTRADA_INICIAL_MANUAL';
   operation_id?: string | null;
   reservation_id?: string | null;
   quantity: number;
@@ -47,6 +49,7 @@ export class KardexService {
     }
 
     await this.kardexRepository.createMovement(client, {
+      ...(entry.id ? { id: entry.id } : {}),
       sku_id: entry.sku_id,
       location_id: entry.location_id,
       operation_type: entry.operation_type,

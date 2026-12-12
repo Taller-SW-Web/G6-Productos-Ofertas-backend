@@ -19,9 +19,13 @@ interface ParsedOpenApiOp {
 }
 
 describe('Gateway parity with coordinated H6 OpenAPI operations', () => {
-  it('registers subirImagenProducto and reactivarCombo cleanly in H6_ROUTES without duplicating H5/G5 routes', () => {
+  it('registers H6 operations without duplicating H5/G5 routes', () => {
     const h6Ids = H6_ROUTES.map((route) => route.operationId);
-    expect(h6Ids).toEqual(['subirImagenProducto', 'reactivarCombo']);
+    expect(h6Ids).toEqual([
+      'subirImagenProducto',
+      'reactivarCombo',
+      'registrarStockInicial',
+    ]);
 
     const baseIds = new Set(CONTRACT_ROUTES.map((route) => route.operationId));
     const g5Ids = new Set(G5_H5_ROUTES.map((route) => route.operationId));
@@ -85,7 +89,7 @@ print(json.dumps({"version": doc["info"]["version"], "operations": ops}))
     ) as { version: string; operations: ParsedOpenApiOp[] };
 
     expect(parsed.version).toBe('0.7.0-rc.3');
-    expect(parsed.operations).toHaveLength(159);
+    expect(parsed.operations).toHaveLength(160);
     const byId = new Map(parsed.operations.map((o) => [o.operationId, o]));
 
     for (const route of H6_ROUTES) {
