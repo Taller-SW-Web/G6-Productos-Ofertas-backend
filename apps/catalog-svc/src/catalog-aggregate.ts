@@ -31,7 +31,7 @@ function physical(
   state: string,
   profile: CatalogAggregate['profile'],
 ): PhysicalSkuData | null {
-  if (!profile || state === 'BORRADOR') return null;
+  if (!profile) return null;
   const values = [
     profile.pesoKg,
     profile.largo,
@@ -41,7 +41,12 @@ function physical(
   if (!values.every((v) => Number.isFinite(v) && v > 0)) return null;
   return {
     sku,
-    estado: state === 'ACTIVA' || state === 'ACTIVO' ? 'ACTIVO' : 'INACTIVO',
+    estado:
+      state === 'BORRADOR'
+        ? 'BORRADOR'
+        : state === 'ACTIVA' || state === 'ACTIVO'
+          ? 'ACTIVO'
+          : 'INACTIVO',
     pesoKg: values[0]!,
     dimensionesCm: { largo: values[1]!, ancho: values[2]!, alto: values[3]! },
     actualizadoEn: profile.updatedAt.toISOString(),

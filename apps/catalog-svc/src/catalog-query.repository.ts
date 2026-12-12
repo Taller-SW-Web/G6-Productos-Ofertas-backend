@@ -787,17 +787,15 @@ export class CatalogQueryRepository {
         : null;
       const weight = profile ? numericValues([profile.weight])?.[0] : undefined;
       const physicalProfile =
-        profile &&
-        profile.updatedAt &&
-        dimensions &&
-        weight !== undefined &&
-        row.status !== 'BORRADOR'
+        profile && profile.updatedAt && dimensions && weight !== undefined
           ? {
               sku: row.sku,
               estado:
-                row.status === 'ACTIVA'
-                  ? ('ACTIVO' as const)
-                  : ('INACTIVO' as const),
+                row.status === 'BORRADOR'
+                  ? ('BORRADOR' as const)
+                  : row.status === 'ACTIVA'
+                    ? ('ACTIVO' as const)
+                    : ('INACTIVO' as const),
               pesoKg: weight,
               dimensionesCm: {
                 largo: dimensions[0]!,

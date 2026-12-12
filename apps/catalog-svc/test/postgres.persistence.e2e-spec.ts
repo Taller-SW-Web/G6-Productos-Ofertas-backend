@@ -7755,6 +7755,360 @@ GRANT USAGE ON SCHEMA bulk TO bulk_fixture_app; GRANT SELECT,INSERT,UPDATE,DELET
       expect(await barcode.resolve(code)).toBeNull();
     });
 
+    it('FIS-01..16: perfiles BORRADOR persistidos, HTTP administrativo y activación de tallas', async () => {
+      const http = new CatalogGatewayHarness();
+      await http.start(persistenceSettings, {}, false, [], false, true);
+      const manager = http.token({ aud: undefined, scope: undefined });
+      const call = async (
+        method: string,
+        path: string,
+        body: unknown,
+        status = 200,
+        token = manager,
+      ) => {
+        const response = await http.call(method, path, body, token);
+        expect(
+          response.status,
+          method + ' ' + path + ': ' + JSON.stringify(response.body),
+        ).toBe(status);
+        return response.body;
+      };
+      const image = async () => {
+        const id = randomUUID();
+        await http.seedManagedImage(id);
+        await database.transaction((tx) =>
+          tx.insert(catalogManagedImages).values({
+            id,
+            object_path: `products/0000000000000050/${id}.png`,
+            public_url: `https://assets.local.test/catalog/products/0000000000000050/${id}.png`,
+            mime_type: 'image/png',
+            size_bytes: 128,
+            sha256: 'b'.repeat(64),
+            actor_sub: '00000000-0000-4000-8000-000000000050',
+            status: 'PENDIENTE',
+          }),
+        );
+        return id;
+      };
+      const measures = [
+        { pesoKg: 0.185, dimensionesCm: { largo: 32, ancho: 23, alto: 3 } },
+        { pesoKg: 0.2, dimensionesCm: { largo: 34, ancho: 25, alto: 3 } },
+      ];
+      try {
+        const parent = await call(
+          'POST',
+          '/productos',
+          {
+            ...createRequest(true),
+            nombre: 'Arsenal fixture descartable',
+            imagenes: [{ imageId: await image(), principal: true }],
+          },
+          201,
+        );
+        const path = '/productos/' + parent.product_id;
+        const children: Array<{ variant_id: string; sku: string }> = [];
+        for (const [index, size] of ['M', 'L'].entries()) {
+          const child = await call(
+            'POST',
+            path + '/variantes',
+            {
+              sku: 'FIS-' + size + '-' + randomUUID(),
+              atributosIdentificadores: [
+                {
+                  caracteristica_id: 'size',
+                  nombre: 'Size',
+                  valor_id: null,
+                  valor: size,
+                },
+              ],
+              imageId: await image(),
+              perfilFisico: measures[index],
+            },
+            201,
+          );
+          children.push(child);
+          const stored = await database.read((tx) =>
+            tx
+              .select({
+                peso: skuPhysicalProfiles.peso_kg,
+                largo: skuPhysicalProfiles.largo_cm,
+                ancho: skuPhysicalProfiles.ancho_cm,
+                alto: skuPhysicalProfiles.alto_cm,
+              })
+              .from(skuPhysicalProfiles)
+              .innerJoin(
+                skuIdentity,
+                eq(skuIdentity.id, skuPhysicalProfiles.sku_identity_id),
+              )
+              .where(eq(skuIdentity.variant_id, child.variant_id)),
+          );
+          expect(
+            stored.map((row) => [
+              Number(row.peso),
+              Number(row.largo),
+              Number(row.ancho),
+              Number(row.alto),
+            ]),
+            'FIS-01 SQL inicial',
+          ).toEqual([
+            [
+              measures[index]!.pesoKg,
+              measures[index]!.dimensionesCm.largo,
+              measures[index]!.dimensionesCm.ancho,
+              3,
+            ],
+          ]);
+          expect.soft(child, 'FIS-01 respuesta alta').toMatchObject({
+            status: 'BORRADOR',
+            physical_profile: { estado: 'BORRADOR', ...measures[index] },
+          });
+          const detail = await call(
+            'GET',
+            path + '/variantes/' + child.variant_id,
+            undefined,
+          );
+          expect.soft(detail, 'FIS-02 detalle').toMatchObject({
+            physical_profile: { estado: 'BORRADOR', ...measures[index] },
+          });
+        }
+        const list = await call(
+          'GET',
+          path + '/variantes?estado=BORRADOR',
+          undefined,
+        );
+        for (const [index, child] of children.entries())
+          expect.soft(list.items, 'FIS-03 listado').toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                variant_id: child.variant_id,
+                physical_profile: expect.objectContaining({
+                  estado: 'BORRADOR',
+                  ...measures[index],
+                }),
+              }),
+            ]),
+          );
+        const edited = {
+          pesoKg: 0.19,
+          dimensionesCm: { largo: 33, ancho: 24, alto: 4 },
+        };
+        const edit = await call(
+          'PATCH',
+          path + '/variantes/' + children[0]!.variant_id,
+          { perfilFisico: edited },
+        );
+        expect.soft(edit, 'FIS-04 respuesta edición').toMatchObject({
+          physical_profile: { estado: 'BORRADOR', ...edited },
+        });
+        expect
+          .soft(
+            await call(
+              'GET',
+              path + '/variantes/' + children[0]!.variant_id,
+              undefined,
+            ),
+            'FIS-05 recarga',
+          )
+          .toMatchObject({
+            physical_profile: { estado: 'BORRADOR', ...edited },
+          });
+        expect
+          .soft(
+            await call(
+              'GET',
+              path + '/variantes/' + children[1]!.variant_id,
+              undefined,
+            ),
+            'FIS-10 perfiles independientes',
+          )
+          .toMatchObject({ physical_profile: { ...measures[1] } });
+        const buyer = http.token({
+          tipo: 'servicio',
+          sub: 'modulo-marketplace',
+          roles: undefined,
+          scope: 'catalogo:leer',
+        });
+        await call('GET', path + '?canal=MARKETPLACE', undefined, 404, buyer);
+        for (const [index, profile] of [
+          undefined,
+          { pesoKg: 0.185 },
+        ].entries()) {
+          const child = await call(
+            'POST',
+            path + '/variantes',
+            {
+              sku: 'FIS-INCOMPLETO-' + randomUUID(),
+              atributosIdentificadores: [
+                {
+                  caracteristica_id: 'size',
+                  nombre: 'Size',
+                  valor_id: null,
+                  valor: 'incomplete-' + index,
+                },
+              ],
+              imageId: await image(),
+              ...(profile ? { perfilFisico: profile } : {}),
+            },
+            201,
+          );
+          expect(child).toMatchObject({
+            status: 'BORRADOR',
+            physical_profile: null,
+          });
+          await complete(parent.product_id);
+          await call(
+            'POST',
+            path + '/variantes/' + child.variant_id + '/activar',
+            undefined,
+            422,
+          );
+        }
+        for (const invalid of [0, -1])
+          for (const field of ['pesoKg', 'largo', 'ancho', 'alto']) {
+            const profile = {
+              pesoKg: 0.185,
+              dimensionesCm: { largo: 32, ancho: 23, alto: 3 },
+            };
+            if (field === 'pesoKg') profile.pesoKg = invalid;
+            else
+              profile.dimensionesCm[field as 'largo' | 'ancho' | 'alto'] =
+                invalid;
+            expect(
+              await call(
+                'PATCH',
+                path + '/variantes/' + children[0]!.variant_id,
+                { perfilFisico: profile },
+                422,
+              ),
+            ).toMatchObject({ code: 'PERFIL_FISICO_INVALIDO' });
+          }
+        const preparation = await call('GET', path + '/preparacion', undefined);
+        for (const child of children)
+          expect(preparation.variantes).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                variant_id: child.variant_id,
+                inventario: expect.objectContaining({ status: 'COMPLETED' }),
+              }),
+            ]),
+          );
+        if (process.env.CATALOG_REAL_FRONTEND_ROOT) {
+          const fixture = join(directory, 'fis-browser.json');
+          writeFileSync(
+            fixture,
+            JSON.stringify({
+              frontend: process.env.CATALOG_REAL_FRONTEND_ROOT,
+              apiOrigin: http.gatewayOrigin,
+              jwt: manager,
+              productId: parent.product_id,
+              children,
+            }),
+          );
+          const result = await new Promise<number>((resolveExit, reject) => {
+            const child = spawn(
+              process.execPath,
+              [
+                'apps/catalog-svc/test/support/fis-frontend-browser.mjs',
+                fixture,
+              ],
+              { windowsHide: true, stdio: 'inherit', timeout: 120000 },
+            );
+            child.once('error', reject);
+            child.once('exit', (code) => resolveExit(code ?? 1));
+          });
+          expect(result, 'FIS-16 navegador real').toBe(0);
+        }
+        for (const child of children)
+          expect(
+            await call(
+              'POST',
+              path + '/variantes/' + child.variant_id + '/activar',
+              undefined,
+            ),
+          ).toMatchObject({ status: 'ACTIVA' });
+        expect(await call('POST', path + '/activar', {})).toMatchObject({
+          status: 'ACTIVO',
+        });
+        for (const child of children)
+          await call(
+            'POST',
+            path + '/variantes/' + child.variant_id + '/desactivar',
+            undefined,
+          );
+        for (const child of children)
+          await call(
+            'POST',
+            path + '/variantes/' + child.variant_id + '/reactivar',
+            undefined,
+          );
+        await call('POST', path + '/reactivar', {});
+        for (const [index, child] of children.entries())
+          expect(
+            await call(
+              'GET',
+              path + '/variantes/' + child.variant_id,
+              undefined,
+            ),
+          ).toMatchObject({
+            status: 'ACTIVA',
+            physical_profile: {
+              estado: 'ACTIVO',
+              ...(index === 0 ? edited : measures[index]),
+            },
+          });
+        const dispatch = http.token({
+          tipo: 'servicio',
+          sub: 'modulo-despacho',
+          roles: undefined,
+          scope: 'productos:fisicos:leer',
+        });
+        const physical = await call(
+          'POST',
+          '/productos/datos-fisicos/consulta',
+          { skus: children.map((child) => child.sku) },
+          200,
+          dispatch,
+        );
+        expect(physical.productos).toEqual(
+          expect.arrayContaining(
+            children.map((child, index) =>
+              expect.objectContaining({
+                sku: child.sku,
+                estado: 'ACTIVO',
+                ...(index === 0 ? edited : measures[index]),
+              }),
+            ),
+          ),
+        );
+        const simple = await call(
+          'POST',
+          '/productos',
+          {
+            ...createRequest(),
+            imagenes: [{ imageId: await image(), principal: true }],
+          },
+          201,
+        );
+        expect.soft(simple, 'FIS-15 simple BORRADOR').toMatchObject({
+          status: 'BORRADOR',
+          perfil_fisico: { estado: 'BORRADOR', ...fullProfile },
+        });
+        await complete(simple.product_id);
+        expect(
+          await call(
+            'POST',
+            '/productos/' + simple.product_id + '/activar',
+            {},
+          ),
+        ).toMatchObject({
+          status: 'ACTIVO',
+          perfil_fisico: { estado: 'ACTIVO', ...fullProfile },
+        });
+      } finally {
+        await http.close();
+      }
+    }, 180000);
+
     it('REACT-09 conserva política histórica y recupera padre/variante mediante subida oficial', async () => {
       const directory = mkdtempSync(join(tmpdir(), 'g6-react-images-'));
       const storage = new CatalogImageStorageService({
