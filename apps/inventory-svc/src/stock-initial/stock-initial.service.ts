@@ -1,4 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { IDatabaseClient } from '../database/database.interface.js';
 import { DatabaseService } from '../database/database.service.js';
 import { ProblemDetailsException } from '../errors/inventory.errors.js';
 import { IdempotencyService } from '../idempotency/idempotency.service.js';
@@ -15,17 +17,20 @@ import { StockInitialCatalogService } from './stock-initial-catalog.service.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCATION_CODE = 'ALM-LURIN';
 const INTENTION = 'stock-inicial-manual';
+const OPERATION_TYPE = 'ENTRADA_INICIAL_MANUAL';
 
 interface StockInitialInput {
   operation_id: string;
   product_id: string;
   sku: string;
   quantity: number;
-  reference: string;
+  source_ref: string;
 }
 
 export interface StockInitialResult {
   operation_id: string;
+  movement_id: string;
+  source_ref: string;
   sku: string;
   location_id: string;
   on_hand: number;
@@ -46,7 +51,7 @@ function parseInput(
       correlationId,
     );
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid();
-  const { operation_id, product_id, sku, quantity, reference, ...extra } =
+  const { operation_id, product_id, sku, quantity, source_ref, ...extra } =
     body as Record<string, unknown>;
   if (
     Object.keys(extra).length ||
@@ -64,10 +69,10 @@ function parseInput(
     !Number.isInteger(quantity) ||
     quantity < 1 ||
     quantity > 2_147_483_647 ||
-    typeof reference !== 'string' ||
-    !reference.trim() ||
-    reference.length > 200 ||
-    reference.includes('\0') ||
+    typeof source_ref !== 'string' ||
+    !source_ref.trim() ||
+    source_ref.length > 200 ||
+    source_ref.includes('\0') ||
     (correlationId !== undefined && !UUID.test(correlationId))
   )
     throw invalid();
@@ -76,7 +81,7 @@ function parseInput(
     product_id: product_id.toLowerCase(),
     sku,
     quantity,
-    reference: reference.trim(),
+    source_ref: source_ref.trim(),
   };
 }
 
@@ -106,8 +111,7 @@ export class StockInitialService {
     const correlation = correlationId ?? operationId;
     const fingerprint = this.idempotency.computeFingerprint(input);
 
-    return this.database.transaction(async (client) => {
-      await this.operations.lockIdempotencyKey(client, operationId);
+    const readReplay = async (client?: IDatabaseClient) => {
       const previous = await this.operations.findByOperationIdOrIdempotencyKey(
         operationId,
         operationId,
@@ -134,19 +138,39 @@ export class StockInitialService {
         if (
           !result ||
           result.operation_id !== operationId ||
-          result.sku !== input.sku
+          result.sku !== input.sku ||
+          result.source_ref !== input.source_ref ||
+          !UUID.test(result.movement_id)
         ) {
           throw new Error('Resultado durable de stock inicial inconsistente');
         }
         return result;
       }
+      return null;
+    };
 
-      await this.catalog.assertPreparedDraft(
+    const replay = await readReplay();
+    if (replay) return replay;
+
+    const eligibility = await this.catalog
+      .assertPreparedDraft(
         input.product_id,
         input.sku,
         authorization,
         correlation,
+      )
+      .then(
+        () => ({ valid: true as const }),
+        (error: unknown) => ({ valid: false as const, error }),
       );
+
+    return this.database.transaction(async (client) => {
+      await this.operations.lockIdempotencyKey(client, operationId);
+      // Another request may have committed while Catalog was responding.
+      const committed = await readReplay(client);
+      if (committed) return committed;
+      if (!eligibility.valid) throw eligibility.error;
+
       const {
         rows: [location],
       } = await client.query<{ id: string }>(
@@ -202,6 +226,8 @@ export class StockInitialService {
       if (updated !== 1) throw new Error('No se actualizó el saldo bloqueado');
       const result: StockInitialResult = {
         operation_id: operationId,
+        movement_id: randomUUID(),
+        source_ref: input.source_ref,
         sku: input.sku,
         location_id: location.id,
         on_hand: input.quantity,
@@ -211,7 +237,7 @@ export class StockInitialService {
         stock_version: 1,
       };
       await this.operations.create(client, {
-        operation_type: 'AJUSTE_ABSOLUTO',
+        operation_type: OPERATION_TYPE,
         intention: INTENTION,
         status: 'APLICADO',
         operation_id: operationId,
@@ -223,9 +249,10 @@ export class StockInitialService {
         correlation_id: correlation,
       });
       await this.kardex.recordMovement(client, {
+        id: result.movement_id,
         sku_id: input.sku,
         location_id: location.id,
-        operation_type: 'AJUSTE_ABSOLUTO',
+        operation_type: OPERATION_TYPE,
         operation_id: operationId,
         quantity: input.quantity,
         on_hand_before: 0,

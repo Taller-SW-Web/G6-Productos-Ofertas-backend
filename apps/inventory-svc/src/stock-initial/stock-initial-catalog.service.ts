@@ -11,12 +11,17 @@ function unavailable(correlationId: string): ProblemDetailsException {
   });
 }
 
-function ineligible(correlationId: string): ProblemDetailsException {
+function rejection(
+  status: 404 | 422,
+  code: string,
+  title: string,
+  correlationId: string,
+): ProblemDetailsException {
   return new ProblemDetailsException({
-    type: '/errores/sku-no-elegible-stock-inicial',
-    title: 'SKU no elegible para stock inicial',
-    status: 422,
-    code: 'SKU_NO_ELEGIBLE_STOCK_INICIAL',
+    type: '/errores/' + code.toLowerCase().replaceAll('_', '-'),
+    title,
+    status,
+    code,
     correlationId,
   });
 }
@@ -35,29 +40,50 @@ export class StockInitialCatalogService {
       authorization,
       correlationId,
     );
-    if (
-      preparation.product_id !== productId ||
-      preparation.tiene_variantes !== false ||
-      !preparation.inventario ||
-      typeof preparation.inventario !== 'object' ||
-      Reflect.get(preparation.inventario, 'status') !== 'COMPLETED'
-    ) {
-      throw ineligible(correlationId);
-    }
-
     const product = await this.read(
       `/api/v1/productos/administracion/${productId}`,
       authorization,
       correlationId,
     );
+    if (product.productId !== productId || preparation.product_id !== productId)
+      throw unavailable(correlationId);
+    if (product.tieneVariantes === true || preparation.tiene_variantes === true)
+      throw rejection(
+        422,
+        'SKU_NO_ELEGIBLE_STOCK_INICIAL',
+        'La entrada manual requiere un producto simple',
+        correlationId,
+      );
     if (
-      product.productId !== productId ||
-      product.skuBase !== sku ||
       product.tieneVariantes !== false ||
-      product.estado !== 'BORRADOR'
-    ) {
-      throw ineligible(correlationId);
-    }
+      preparation.tiene_variantes !== false
+    )
+      throw unavailable(correlationId);
+    if (product.skuBase !== sku)
+      throw rejection(
+        404,
+        'SKU_NO_ENCONTRADO',
+        'El SKU no existe para el producto indicado',
+        correlationId,
+      );
+    if (product.estado !== 'BORRADOR')
+      throw rejection(
+        422,
+        'PRODUCTO_NO_BORRADOR',
+        'El producto debe estar en borrador',
+        correlationId,
+      );
+    if (
+      !preparation.inventario ||
+      typeof preparation.inventario !== 'object' ||
+      Reflect.get(preparation.inventario, 'status') !== 'COMPLETED'
+    )
+      throw rejection(
+        422,
+        'SKU_NO_PREPARADO',
+        'El SKU aún no está preparado en Inventario',
+        correlationId,
+      );
   }
 
   private async read(
@@ -82,7 +108,13 @@ export class StockInitialCatalogService {
         signal: AbortSignal.timeout(5_000),
         headers: { authorization, 'x-correlation-id': correlationId },
       });
-      if (response.status === 404) throw ineligible(correlationId);
+      if (response.status === 404)
+        throw rejection(
+          404,
+          'SKU_NO_ENCONTRADO',
+          'El SKU no existe para el producto indicado',
+          correlationId,
+        );
       if (!response.ok) throw unavailable(correlationId);
       const body: unknown = await response.json();
       if (!body || typeof body !== 'object' || Array.isArray(body)) {

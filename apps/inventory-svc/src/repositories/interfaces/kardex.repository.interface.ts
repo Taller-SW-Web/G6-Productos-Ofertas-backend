@@ -1,6 +1,7 @@
 import { IDatabaseClient } from '../../database/database.interface.js';
 
 export interface NewKardexMovement {
+  id?: string;
   sku_id: string;
   location_id: string;
   operation_type: string;

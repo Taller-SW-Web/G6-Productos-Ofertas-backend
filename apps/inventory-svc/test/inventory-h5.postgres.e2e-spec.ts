@@ -181,10 +181,19 @@ describe('inventory-svc H5 + H01/H02 PostgreSQL 17 descartable', () => {
         ),
         'utf8',
       );
+      const manualInitialStockMigration = await readFile(
+        new URL(
+          '../migrations/20261212_0003_entrada_inicial_manual.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      );
 
       psql('inventory_test', initial);
       psql('inventory_test', `BEGIN;\n${incremental}\nCOMMIT;`);
       psql('inventory_test', inventoryCandidateMigration);
+      psql('inventory_test', manualInitialStockMigration);
+      psql('inventory_test', manualInitialStockMigration);
       psql(
         'inventory_test',
         `DO $$
@@ -229,8 +238,13 @@ GRANT inventory_app TO inventory_test;`,
     const actor = randomUUID();
     const productId = randomUUID();
     const sku = 'STOCK-INICIAL-G6';
+    let catalogSku = sku;
     let estado = 'BORRADOR';
     let inventoryStatus = 'COMPLETED';
+    let catalogReads = 0;
+    let transactionCount = () => 0;
+    const transactionsAtCatalogRead: number[] = [];
+    let onProductRead: (() => void) | undefined;
     const token = (sub: string) =>
       createCryptographicJwt({
         tipo: 'acceso',
@@ -241,6 +255,8 @@ GRANT inventory_app TO inventory_test;`,
       });
     const managerToken = token(actor);
     const catalog = createServer((req, res) => {
+      catalogReads++;
+      transactionsAtCatalogRead.push(transactionCount());
       if (
         req.method !== 'GET' ||
         req.headers.authorization !== `Bearer ${managerToken}`
@@ -261,11 +277,12 @@ GRANT inventory_app TO inventory_test;`,
         res.end(
           JSON.stringify({
             productId,
-            skuBase: sku,
+            skuBase: catalogSku,
             tieneVariantes: false,
             estado,
           }),
         );
+        onProductRead?.();
       } else {
         res.writeHead(404).end();
       }
@@ -294,13 +311,15 @@ GRANT inventory_app TO inventory_test;`,
       app = module.createNestApplication();
       app.useGlobalFilters(new ProblemDetailsFilter());
       await app.listen(0, '127.0.0.1');
+      const transaction = vi.spyOn(app.get(DatabaseService), 'transaction');
+      transactionCount = () => transaction.mock.calls.length;
       const client = request(await app.getUrl());
       const payload = {
         operation_id: randomUUID(),
         product_id: productId,
         sku,
         quantity: 10,
-        reference: 'Acta inicial G6',
+        source_ref: 'Acta inicial G6',
       };
       const send = (
         body = payload,
@@ -315,11 +334,27 @@ GRANT inventory_app TO inventory_test;`,
       await send(payload, token(randomUUID())).expect(403);
       await send(payload, managerToken, randomUUID()).expect(400);
       await send({ ...payload, quantity: 0 }).expect(400);
+      await send({ ...payload, product_id: randomUUID() })
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe('SKU_NO_ENCONTRADO'));
+      await send({ ...payload, sku: 'NO-EXISTE' })
+        .expect(404)
+        .expect(({ body }) => expect(body.code).toBe('SKU_NO_ENCONTRADO'));
       inventoryStatus = 'PENDING';
-      await send().expect(422);
+      const readsBeforeValidation = catalogReads;
+      const transactionsBeforeValidation = transactionCount();
+      await send()
+        .expect(422)
+        .expect(({ body }) => expect(body.code).toBe('SKU_NO_PREPARADO'));
+      expect(transactionsAtCatalogRead.slice(readsBeforeValidation)).toEqual([
+        transactionsBeforeValidation,
+        transactionsBeforeValidation,
+      ]);
       inventoryStatus = 'COMPLETED';
       estado = 'ACTIVO';
-      await send().expect(422);
+      await send()
+        .expect(422)
+        .expect(({ body }) => expect(body.code).toBe('PRODUCTO_NO_BORRADOR'));
       estado = 'BORRADOR';
 
       const outbox = vi.spyOn(app.get(OutboxService), 'stockChanged');
@@ -348,6 +383,8 @@ GRANT inventory_app TO inventory_test;`,
           : competitor;
       expect(success.body).toMatchObject({
         sku,
+        movement_id: expect.any(String),
+        source_ref: payload.source_ref,
         location_id: lurin.id,
         on_hand: 10,
         reserved: 0,
@@ -360,6 +397,7 @@ GRANT inventory_app TO inventory_test;`,
       );
 
       estado = 'ACTIVO';
+      const readsBeforeReplay = catalogReads;
       const replays = await Promise.all([
         send(successfulInput).expect(200),
         send(successfulInput).expect(200),
@@ -368,7 +406,10 @@ GRANT inventory_app TO inventory_test;`,
         success.body,
         success.body,
       ]);
-      await send({ ...successfulInput, reference: 'Otra entrada' }).expect(409);
+      await send({ ...successfulInput, source_ref: 'Otra entrada' }).expect(
+        409,
+      );
+      expect(catalogReads).toBe(readsBeforeReplay);
       expect(
         (
           await database.query(
@@ -376,7 +417,15 @@ GRANT inventory_app TO inventory_test;`,
             [sku],
           )
         ).rows,
-      ).toMatchObject([{ quantity: 10, on_hand_before: 0, on_hand_after: 10 }]);
+      ).toMatchObject([
+        {
+          id: success.body.movement_id,
+          operation_type: 'ENTRADA_INICIAL_MANUAL',
+          quantity: 10,
+          on_hand_before: 0,
+          on_hand_after: 10,
+        },
+      ]);
       expect(
         (
           await database.query(
@@ -388,12 +437,17 @@ GRANT inventory_app TO inventory_test;`,
       expect(
         (
           await database.query(
-            'SELECT client_id, request_payload FROM inventory.inventory_operations WHERE operation_id = $1',
+            'SELECT client_id, operation_type, request_payload, result_payload FROM inventory.inventory_operations WHERE operation_id = $1',
             [successfulInput.operation_id],
           )
         ).rows,
       ).toMatchObject([
-        { client_id: actor, request_payload: { reference: payload.reference } },
+        {
+          client_id: actor,
+          operation_type: 'ENTRADA_INICIAL_MANUAL',
+          request_payload: { source_ref: payload.source_ref },
+          result_payload: success.body,
+        },
       ]);
 
       await database.query(
@@ -414,6 +468,55 @@ GRANT inventory_app TO inventory_test;`,
           )
         ).rows,
       ).toEqual([{ on_hand: 0 }]);
+
+      catalogSku = 'STOCK-INICIAL-REPLAY-G6';
+      const inFlightPayload = {
+        ...payload,
+        sku: catalogSku,
+        operation_id: randomUUID(),
+      };
+      const writing = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
+      const activeRead = Promise.withResolvers<void>();
+      const outboxService = app.get(OutboxService);
+      const stockChanged = outboxService.stockChanged.bind(outboxService);
+      const pausedOutbox = vi.spyOn(outboxService, 'stockChanged');
+      pausedOutbox.mockImplementationOnce(async (...args) => {
+        writing.resolve();
+        await finish.promise;
+        return stockChanged(...args);
+      });
+      try {
+        const first = send(inFlightPayload)
+          .expect(200)
+          .then((response) => response);
+        await Promise.race([
+          writing.promise,
+          first.then(() => {
+            throw new Error('El primer intento no alcanzó el Outbox');
+          }),
+        ]);
+        estado = 'ACTIVO';
+        onProductRead = activeRead.resolve;
+        const retry = send(inFlightPayload)
+          .expect(200)
+          .then((response) => response);
+        await Promise.race([
+          activeRead.promise,
+          retry.then(() => {
+            throw new Error('El reintento no consultó Catálogo');
+          }),
+        ]);
+        finish.resolve();
+        const [originalResult, replayedResult] = await Promise.all([
+          first,
+          retry,
+        ]);
+        expect(replayedResult.body).toEqual(originalResult.body);
+      } finally {
+        finish.resolve();
+        pausedOutbox.mockRestore();
+      }
     } finally {
       await app?.close();
       await new Promise<void>((resolve) => catalog.close(() => resolve()));

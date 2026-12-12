@@ -970,7 +970,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 89410026c6d46fdde68bfcaa7e13709387452648
+        ref: b2ed725c03db665e56dc0aab65ec572482eea277
         path: .ci/docs-apim-h6
         persist-credentials: 'false'
     - name: Verificar inventarios del Gateway H6 con y sin G5
@@ -1056,7 +1056,7 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: Taller-SW-Web/G6-Productos-Ofertas-docs
-        ref: 89410026c6d46fdde68bfcaa7e13709387452648
+        ref: b2ed725c03db665e56dc0aab65ec572482eea277
         path: .ci/G6-Productos-Ofertas-docs-h6
         persist-credentials: 'false'
     - name: Configurar Node.js y Python 3.12

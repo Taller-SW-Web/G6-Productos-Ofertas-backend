@@ -158,9 +158,19 @@ export const H6_ROUTES: readonly ContractRoute[] = [
         codes: ['IDEMPOTENCY_CONFLICT', 'STOCK_INICIAL_YA_REGISTRADO'],
         headers: [],
       },
+      '404': {
+        types: ['application/problem+json'],
+        codes: ['SKU_NO_ENCONTRADO'],
+        headers: [],
+      },
       '422': {
         types: ['application/problem+json'],
-        codes: ['SKU_NO_ELEGIBLE_STOCK_INICIAL', 'UBICACION_NO_ENCONTRADA'],
+        codes: [
+          'PRODUCTO_NO_BORRADOR',
+          'SKU_NO_PREPARADO',
+          'SKU_NO_ELEGIBLE_STOCK_INICIAL',
+          'UBICACION_NO_ENCONTRADA',
+        ],
         headers: [],
       },
       '429': {
